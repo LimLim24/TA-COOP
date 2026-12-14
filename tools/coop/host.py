@@ -14,6 +14,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import tailnet
+
 
 class Game:
     """One private, serial, real-time connection to the local game."""
@@ -294,7 +296,9 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--game-dir", type=Path)
     source.add_argument("--archives", type=Path, help="Folder of loose game archives")
-    parser.add_argument("--bind", default="127.0.0.1", help="Host's private LAN IPv4 address")
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--bind", default="127.0.0.1", help="Host's private LAN IPv4 address")
+    network.add_argument("--tailscale", action="store_true", help="Use this machine's Tailscale IP")
     args = parser.parse_args()
     ip = ipaddress.IPv4Address(args.bind)
     if not ip.is_loopback and not private_address(ip):
@@ -304,18 +308,19 @@ def main():
         print("Player 2 invite (trusted network only):", link, flush=True)
         print("Choose Single Player and start or load a campaign. Exit the game to stop sharing.")
 
-    run(args.game, args.game_dir, args.archives, str(ip), ready)
+    run(args.game, args.game_dir, args.archives, "Tailscale" if args.tailscale else str(ip), ready)
 
 
 def run(game, game_dir, archives, address, ready):
     """Keep both the private game pipe and the public invite alive until game exit."""
+    endpoint = (tailnet.require_ip(), tailnet.PORT) if address == "Tailscale" else (address, 0)
     with tempfile.TemporaryDirectory(prefix="ta-coop-") as empty:
         cmd = command(game, game_dir, archives, empty)
         with subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"
         ) as process:
             try:
-                server, link = serve(Mission(Game(process)), (address, 0))
+                server, link = serve(Mission(Game(process)), endpoint)
                 try:
                     ready(link)
                     process.wait()
