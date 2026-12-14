@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+"""Assemble the portable Windows x64 game from verified upstream binaries."""
+
+import hashlib
+from pathlib import Path, PurePosixPath
+import shutil
+import tarfile
+import urllib.request
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+CACHE = Path("cache")
+GAME = "https://github.com/open-annihilation/open-annihilation/releases/download/v0.9.7/open-annihilation-v0.9.7-windows-x64.zip"
+PYTHON = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+OUTPUT = Path("TA-COOP-Windows-x64.zip")
+
+
+def obtain(name, url, digest):
+    CACHE.mkdir(exist_ok=True)
+    path = CACHE / name
+    if not path.exists():
+        with urllib.request.urlopen(url, timeout=120) as response, path.open("wb") as out:
+            shutil.copyfileobj(response, out)
+    with path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            path.unlink()
+            raise ValueError("Checksum failed for " + name)
+    return path
+
+
+def build():
+    engine = obtain("game.zip", GAME, "c07221e73b213ef8d1f030ac27710c75d3eb19f4f20c15fd07ea7922c31efd58")
+    runtime = obtain("runtime.tar.gz", PYTHON, "7e10570ab4d0c7b21560f86ddf8b2214f4192a9ec4428c57b8250adab68755cd")
+    root = "TA-COOP/"
+    with zipfile.ZipFile(OUTPUT, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as out:
+        with zipfile.ZipFile(engine) as game:
+            for entry in game.infolist():
+                if not entry.is_dir():
+                    out.writestr(root + "engine/" + entry.filename.split("/", 1)[1], game.read(entry))
+        with tarfile.open(runtime) as archive:
+            for entry in archive:
+                if entry.isfile():
+                    out.writestr(root + entry.name, archive.extractfile(entry).read())
+        for name in ("portable.py", "guest.html", "host.py", "launch.py", "README.md"):
+            out.write(HERE / name, root + "coop/" + name)
+        out.write(HERE.parents[1] / "LICENSE", root + "coop/LICENSE")
+        for name, option in (("Play", ""), ("Host co-op", "--host"), ("Change game folder", "--choose")):
+            script = ('@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\n'
+                      'if not exist "python\\pythonw.exe" (echo Extract the entire ZIP first. & pause & exit /b 1)\r\n'
+                      'set "PYTHONHOME="\r\nset "PYTHONPATH="\r\n'
+                      'set "TCL_LIBRARY=%~dp0python\\tcl\\tcl8.6"\r\n'
+                      'set "TK_LIBRARY=%~dp0python\\tcl\\tk8.6"\r\n'
+                      'start "" "python\\pythonw.exe" -E -s -B "coop\\portable.py" ' + option + '\r\n')
+            out.writestr(root + name + ".cmd", script)
+        out.writestr(root + "Game Data/Put your original archives here.txt",
+                     "Optional. Play can also open your existing Total Annihilation folder.\r\n")
+        out.writestr(root + "Start here.txt",
+                     "Extract everything first. Double-click Play for single player.\r\n"
+                     "Select your original game folder if asked. Use Change game folder to switch.\r\n"
+                     "For a trusted LAN, open Host co-op, choose the LAN address and launch.\r\n"
+                     "Copy the invite to player two. The guest uses a browser tactical map.\r\n"
+                     "Choose Single Player > New Campaign on the host. Exit the game to stop sharing.\r\n"
+                     "This build uses Open Annihilation v0.9.7 and portable Python 3.12.16.\r\n"
+                     "Engine source: https://github.com/open-annihilation/open-annihilation/tree/v0.9.7\r\n"
+                     "Runtime: " + PYTHON + "\r\n")
+    with zipfile.ZipFile(OUTPUT) as package:
+        names = set(package.namelist())
+        for path in ("Play.cmd", "Host co-op.cmd", "engine/open-annihilation.exe", "python/pythonw.exe",
+                     "python/python.exe", "python/DLLs/_tkinter.pyd", "python/tcl/tcl8.6/init.tcl",
+                     "python/tcl/tk8.6/tk.tcl", "coop/portable.py", "coop/guest.html"):
+            if root + path not in names:
+                raise ValueError("Incomplete bundle: " + path)
+        if any(".." in PurePosixPath(p).parts or not p.startswith(root) for p in names):
+            raise ValueError("Unexpected archive path")
+        if package.testzip() is not None:
+            raise ValueError("Corrupt ZIP")
+
+
+if __name__ == "__main__":
+    build()
