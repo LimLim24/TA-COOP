@@ -109,12 +109,14 @@ jobs:
       # commit: the programs and every file the build put beside them,
       # without the tests and the linker's own files. It is not a release
       # package (docs/development/releasing.md): it is unsigned, keeps its
-      # assertions, and needs the Visual C++ runtime installed.
+      # assertions, and needs the Visual C++ runtime installed. The folder is
+      # staged outside the checkout, where the licensing check reads every
+      # file.
       - name: Stage the Windows game folder
         if: runner.os == 'Windows' && matrix.build_type == 'Check'
         shell: bash
         run: |
-          folder=package/open-annihilation-windows-x64-check
+          folder="$RUNNER_TEMP/package/open-annihilation-windows-x64-check"
           mkdir -p "$folder"
           cp -R build/Check/. "$folder/"
           find "$folder" -type f \( -name '*-test.exe' -o -name '*-test-*.exe' -o -name '*.pdb' \
@@ -127,7 +129,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: open-annihilation-windows-x64-check
-          path: package
+          path: ${{ runner.temp }}/package
           retention-days: 14
       # Without a game installation the checks that start the game on game
       # data are not registered and the game-data tests skip.
