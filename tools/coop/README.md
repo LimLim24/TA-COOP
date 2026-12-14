@@ -8,11 +8,20 @@ latest order normally replaces the previous one.
 
 ## Portable Windows download
 
-On the Releases page download **TA-COOP-Windows-x64.zip**, extract the whole
-folder and double-click **Play.cmd**. Choose your existing game folder once
-if prompted. You can also put the original HPI and CCX files in the
-**Game Data** folder. Use **Change game folder.cmd** to pick a different
-installation. The Game Data folder takes priority on later launches.
+Extract **TA-COOP-Windows-x64.zip** from Releases. Put your own **TA-Data.zip**
+beside **Play.cmd** and double-click **Play.cmd**. The host uses the same ZIP.
+Keep it for future releases. You can also keep it one folder above the game
+so multiple extracted versions can share it.
+
+To make the ZIP once, run **Make game data.cmd**. It looks for a local
+installation and asks for a folder only if it cannot find one. Alternatively,
+zip your original HPI, CCX, GP3 and UFO files together, including totala1.hpi
+and the campaign maps. Name that file **TA-Data.zip**. Keep it private.
+The launcher unpacks game archives into a temporary folder for each session.
+Allow enough free disk space for a copy. Other files are ignored.
+
+Without a ZIP the launcher still checks for an installed game and loose files
+in **Game Data**. **Change game folder.cmd** lets you override the ZIP for one run.
 
 For co-op, open **Host co-op.cmd**, choose the host LAN address and click
 **Launch game**. Share **Copy link** with the other player on your trusted LAN.
