@@ -239,8 +239,19 @@ void test_ultrawide() {
     };
     OA_CHECK(dm::offered_sizes(report, Use::full_screen) == sizes);
     // A window also takes 1600x1200, which fits the desktop.
-    std::vector<Size> window = sizes;
-    window.insert(window.begin() + 5, Size{1600, 1200});
+    const std::vector<Size> window{
+        {640, 480},
+        {800, 600},
+        {1024, 768},
+        {1280, 1024},
+        {1600, 900},
+        {1600, 1200},
+        {1680, 1050},
+        {1920, 1080},
+        {2560, 1080},
+        {2560, 1440},
+        {3440, 1440},
+    };
     OA_CHECK(dm::offered_sizes(report, Use::window) == window);
     OA_CHECK(dm::mode_for(report, {3440, 1440}) == std::optional<std::size_t>{0});
     DisplayReport at_sixty = report;
