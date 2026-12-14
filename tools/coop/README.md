@@ -1,0 +1,80 @@
+# Two-player campaign co-op
+
+The host plays the original mission in Open Annihilation. The guest uses a
+browser on the same network to command units on a live tactical map. You
+share the army, commander, resources, objectives and outcome. Each player
+has their own view and selection. If you both command the same unit, the
+latest order normally replaces the previous one.
+
+## Start on Windows
+
+1. Install [Open Annihilation 0.9.7](https://github.com/open-annihilation/open-annihilation/releases/tag/v0.9.7)
+   and [Python 3.12 or later](https://www.python.org/downloads/windows/) with Tcl/Tk.
+   Keep your own Total Annihilation data on the host. No Python packages are needed.
+2. Keep this folder together and double-click [launch.py](launch.py).
+   Alternatively run `py launch.py` from this folder.
+3. Browse to **open-annihilation.exe**. Leave the second field empty if your
+   game already opens the campaign normally. For loose original files, choose
+   the folder containing your HPI and CCX archives. Use one copy of each.
+4. Pick the host PC's private LAN address for a second computer.
+   The default **127.0.0.1** is for testing in a browser on the host.
+   Click **Launch game**. If Windows asks, allow access on your private network only.
+5. Click **Copy link** and give the full link to your partner. They open it
+   in a desktop browser. They need no game install. On the host, go to
+   **Single Player → New Campaign**, choose ARM or CORE, then start the mission
+   from its briefing. The guest screen waits for play to begin.
+6. The host handles briefings, pausing, saves and mission changes. Keep the
+   game focused or set its inactive-window option to **Keep playing**.
+   Exit the game to expire the invite.
+
+The link grants control to anyone who has it for this game session. Use
+only a trusted LAN. Traffic uses plain HTTP. Do not forward the port.
+The link also works in a local skirmish. Close this session before playing
+online. The game control pipe stays on the host.
+
+## Guest controls
+
+- Green marks your army. Other visible units are red. Gold dots show
+  metal on maps with sparse deposits. Shading shows current sight. Terrain
+  is a height overview of the whole map, including unexplored terrain.
+- Click or drag to select up to 64 units. Shift adds units. Esc clears.
+  Use the wheel to zoom, middle-drag to pan, or **Find army** to recentre.
+- Right-click to move or attack. Choose an order button to use the next
+  left click as its destination or target. Hold Shift to queue. **Stop**
+  acts immediately on selected units.
+- Select one builder and choose a structure, then click its site.
+  A factory's production menu queues one unit at a time. The game decides
+  whether the site and orders are legal.
+- Start by splitting the scouting and base-building duties. The guest
+  has a tactical view with periodic updates, without the native game
+  graphics, cinematics, build previews or every command.
+
+## Command line
+
+From this folder, with a configured installation on the same PC, run
+
+```sh
+python host.py /path/to/open-annihilation
+```
+
+For loose archives and a second PC, substitute your paths and host address.
+
+```powershell
+py host.py "C:\Games\OA\open-annihilation.exe" --archives "C:\Games\TA" --bind 192.168.1.20
+```
+
+Use `--game-dir` instead of `--archives` for a regular installation.
+The launcher passes each loose archive to the engine separately. It does
+not copy original game files into this repository.
+
+## Check both campaigns
+
+Run [check_missions.py](check_missions.py) with the game executable and
+archive directory as arguments. It uses dummy video and audio, isolated
+preferences and the [game protocol](../../docs/mcp.md). It checks the
+menu, authentication, map and visibility data, refused commands, movement
+and stop in the opening ARM and CORE missions. It exits without saving.
+
+```sh
+python check_missions.py /path/to/open-annihilation /path/to/archives
+```

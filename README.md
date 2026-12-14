@@ -1,3 +1,5 @@
+**[Play the two-player campaign](tools/coop/README.md)** · One native host and one browser tactical map on a trusted LAN.
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/open-annihilation/branding/main/logos/open-annihilation-header.png" alt="Open Annihilation" width="760">
 </p>

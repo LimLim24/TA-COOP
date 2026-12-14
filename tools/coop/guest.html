@@ -1,0 +1,526 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+     SPDX-License-Identifier: GPL-3.0-only
+-->
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TA • Campaign co-op</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0a1215;
+      color: #e9f3ed;
+      font: 15px system-ui;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      height: 100dvh;
+    }
+    header,
+    footer {
+      padding: 14px 20px;
+      background: #121e22;
+      border-block: 1px solid #29393d;
+    }
+    header,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    b {
+      color: #83efbc;
+      font: 700 12px monospace;
+      letter-spacing: 2px;
+    }
+    strong {
+      font-size: 18px;
+    }
+    #budget {
+      margin-left: auto;
+      font: 14px monospace;
+      color: #fac680;
+    }
+    main {
+      position: relative;
+      overflow: hidden;
+    }
+    canvas {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    #message {
+      position: absolute;
+      left: 50%;
+      top: 44%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      color: #a8c7c8;
+    }
+    button,
+    select {
+      font: inherit;
+      padding: 9px 14px;
+      border: 1px solid #3d5157;
+      border-radius: 5px;
+      background: #1c3036;
+      color: inherit;
+      cursor: pointer;
+      max-width: 100%;
+    }
+    button:hover,
+    select:hover {
+      border-color: #83efbc;
+    }
+    button.active {
+      background: #83efbc;
+      color: #081d18;
+    }
+    #readout {
+      margin: 0 0 12px;
+      color: #cde1df;
+    }
+    #note {
+      color: #fac680;
+      margin-left: 10px;
+    }
+    small {
+      display: block;
+      color: #95acaf;
+      margin-top: 10px;
+    }
+    nav {
+      gap: 6px;
+    }
+    @media (max-width: 680px) {
+      header,
+      footer {
+        padding: 8px;
+      }
+      button,
+      select {
+        padding: 6px;
+        font-size: 13px;
+      }
+      small {
+        font-size: 11px;
+      }
+    }
+  </style>
+  <header>
+    <b>PLAYER 02</b><strong id="title">Campaign co-op</strong><span id="budget"></span>
+    <button id="army">Find army</button><button id="fit">Fit map</button>
+  </header>
+  <main>
+    <canvas id="field" aria-label="Mission map"></canvas>
+    <div id="message">Connecting…</div>
+  </main>
+  <footer>
+    <div id="readout"><span id="selection">No units selected</span><span id="note"></span></div>
+    <nav id="orders"></nav>
+    <small
+      >Click or drag to select · Shift adds or queues · Right-click moves or attacks · Wheel zooms ·
+      Middle-drag pans · Esc clears</small
+    >
+  </footer>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id),
+      field = $("field"),
+      ctx = field.getContext("2d");
+    const token = location.hash.slice(1),
+      terrain = document.createElement("canvas");
+    let view = null,
+      map = null,
+      types = {},
+      chosen = new Set(),
+      mode = "select",
+      product = "",
+      scale = 1,
+      x = 0,
+      y = 0,
+      drag = null,
+      flash = null;
+    const owned = (u) => u.owner === view.me,
+      units = () => view?.units || [],
+      selected = () => units().filter((u) => chosen.has(u.id));
+    const xy = (u) => [x + u.position[0] * scale, y + u.position[2] * scale];
+    async function api(path, data) {
+      const r = await fetch("/" + path, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+        signal: AbortSignal.timeout(12000),
+      });
+      const result = await r.json();
+      if (!r.ok) throw Error(result.error);
+      return result;
+    }
+    function fit() {
+      if (!map) return;
+      scale = Math.min(field.width / map.width, field.height / map.height) * 0.97;
+      x = (field.width - map.width * scale) / 2;
+      y = (field.height - map.height * scale) / 2;
+      draw();
+    }
+    new ResizeObserver(() => {
+      const w = field.clientWidth,
+        h = field.clientHeight;
+      x += (w - field.width) / 2;
+      y += (h - field.height) / 2;
+      field.width = w;
+      field.height = h;
+      draw();
+    }).observe(field);
+    $("fit").onclick = fit;
+    function focusArmy() {
+      if (!view) return;
+      const group = chosen.size ? selected() : units().filter(owned);
+      if (!group.length) return;
+      const xs = group.map((u) => u.position[0]),
+        zs = group.map((u) => u.position[2]);
+      const left = Math.min(...xs),
+        right = Math.max(...xs),
+        top = Math.min(...zs),
+        bottom = Math.max(...zs);
+      scale = Math.min(field.width / (right - left + 380), field.height / (bottom - top + 300), 3);
+      x = (field.width - (left + right) * scale) / 2;
+      y = (field.height - (top + bottom) * scale) / 2;
+      draw();
+    }
+    $("army").onclick = focusArmy;
+    const fog = document.createElement("canvas");
+    function vision(v) {
+      fog.width = v.w;
+      fog.height = v.h;
+      const g = fog.getContext("2d"),
+        img = g.createImageData(v.w, v.h);
+      let index = 0;
+      for (const [count, lit] of v.runs) {
+        for (let j = 0; j < count; j++) img.data.set([2, 10, 18, lit ? 0 : 146], 4 * index++);
+      }
+      g.putImageData(img, 0, 0);
+    }
+    function landscape(m) {
+      terrain.width = m.cells_x;
+      terrain.height = m.cells_z;
+      const g = terrain.getContext("2d"),
+        img = g.createImageData(m.cells_x, m.cells_z);
+      m.heights.forEach((h, i) => {
+        const t = h - m.sea,
+          slope = 2 * h - (m.heights[i - 1] ?? h) - (m.heights[i - m.cells_x] ?? h);
+        const shade = Math.max(-34, Math.min(60, slope * 2 + t * 0.28));
+        img.data.set(
+          t < 0
+            ? [16, 53 + t * 0.22, 74 + t * 0.25, 255]
+            : [48 + shade, 76 + shade, 65 + shade, 255],
+          i * 4,
+        );
+      });
+      g.putImageData(img, 0, 0);
+    }
+    function draw() {
+      ctx.clearRect(0, 0, field.width, field.height);
+      if (!map || !view) return;
+      ctx.drawImage(terrain, x, y, map.width * scale, map.height * scale);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, map.width * scale, map.height * scale);
+      ctx.clip();
+      ctx.strokeStyle = "#cbf7ff22";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const step = scale < 0.4 ? 512 : 128;
+      for (let i = 0; i < map.width; i += step) {
+        ctx.moveTo(x + i * scale, y);
+        ctx.lineTo(x + i * scale, y + map.height * scale);
+      }
+      for (let i = 0; i < map.height; i += step) {
+        ctx.moveTo(x, y + i * scale);
+        ctx.lineTo(x + map.width * scale, y + i * scale);
+      }
+      ctx.stroke();
+      if (map.metal.length < 3000) {
+        ctx.fillStyle = "#fcd28b";
+        for (const ore of map.metal)
+          ctx.fillRect(
+            x + (ore.x + 0.5) * map.cell * scale - 1.5,
+            y + (ore.z + 0.5) * map.cell * scale - 1.5,
+            3,
+            3,
+          );
+      }
+      ctx.drawImage(fog, x, y, map.width * scale, map.height * scale);
+      ctx.restore();
+      for (const u of units()) {
+        const [a, b] = xy(u),
+          mine = owned(u),
+          commander = /^(arm|cor)com$/i.test(u.type);
+        const r = commander ? 11 : scale > 0.6 ? 8 : 5;
+        ctx.save();
+        ctx.translate(a, b);
+        if (chosen.has(u.id)) {
+          ctx.strokeStyle = "white";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, r + 4, 0, 7);
+          ctx.stroke();
+        }
+        ctx.fillStyle = mine ? "#79ffbf" : "#ff806d";
+        ctx.strokeStyle = "#091320";
+        ctx.lineWidth = 1.5;
+        if (!mine) ctx.rotate(Math.PI / 4);
+        ctx.beginPath();
+        if (mine && types[u.type]?.speed) ctx.arc(0, 0, r, 0, 7);
+        else ctx.rect(-r, -r, r * 2, r * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        if (mine && r >= 8) {
+          ctx.font = "bold 10px monospace";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#081d18";
+          ctx.fillText(commander ? "★" : (u.name || u.type).charAt(0), a, b + 3);
+        }
+        if (commander || chosen.has(u.id)) {
+          ctx.font = "bold 12px system-ui";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = "#071419";
+          ctx.fillStyle = "white";
+          const label = u.name || u.type;
+          ctx.strokeText(label, a, b - r - 7);
+          ctx.fillText(label, a, b - r - 7);
+        }
+      }
+      if (drag && !drag.pan) {
+        ctx.strokeStyle = "#83efbc";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(drag.a, drag.b, drag.c - drag.a, drag.d - drag.b);
+      }
+      if (flash) {
+        ctx.strokeStyle = "#ffd184";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x + scale * flash[0], y + scale * flash[1], 10, 0, 7);
+        ctx.stroke();
+      }
+    }
+    function summary() {
+      const list = selected(),
+        u = list[0];
+      $("selection").textContent =
+        list.length === 1
+          ? (u.name || u.type) + "  ·  " + u.health + " HP  ·  " + u.order
+          : list.length
+            ? list.length + " selected"
+            : "Select green units to give orders";
+    }
+    function controls(next = "select") {
+      mode = next;
+      summary();
+      const panel = $("orders");
+      panel.replaceChildren();
+      for (const kind of [
+        "select",
+        "move",
+        "attack",
+        "patrol",
+        "guard",
+        "repair",
+        "reclaim",
+        "stop",
+      ]) {
+        const b = document.createElement("button");
+        b.textContent = kind[0].toUpperCase() + kind.slice(1);
+        b.classList.toggle("active", kind === mode);
+        b.onclick = () => (kind === "stop" ? issue(kind, {}, false) : controls(kind));
+        panel.append(b);
+      }
+      const builder = chosen.size === 1 ? types[selected()[0]?.type] : null;
+      if (builder?.builds.length) {
+        const menu = document.createElement("select");
+        menu.add(new Option(builder.speed ? "Build…" : "Produce…", ""));
+        for (const name of builder.builds) menu.add(new Option(types[name]?.name || name, name));
+        if (mode === "build") menu.value = product;
+        menu.onchange = () => {
+          product = menu.value;
+          if (!product) return controls();
+          if (builder.speed) {
+            controls("build");
+            $("note").textContent = "Choose a build site";
+          } else issue("factory", { type: product }, true);
+        };
+        panel.append(menu);
+      }
+      draw();
+    }
+    async function issue(kind, extra, append) {
+      if (!chosen.size || !view) {
+        $("note").textContent = "Select your units first";
+        return;
+      }
+      const epoch = view.epoch;
+      try {
+        const r = await api("order", { epoch, kind, units: [...chosen], append, ...extra });
+        if (epoch !== view?.epoch) return;
+        $("note").textContent = kind + " · tick " + r.applied;
+        flash = extra.point;
+        setTimeout(() => {
+          flash = null;
+          draw();
+        }, 750);
+        if (!append || kind === "factory") controls();
+        else draw();
+      } catch (err) {
+        $("note").textContent = err.message;
+      }
+    }
+    field.oncontextmenu = (e) => e.preventDefault();
+    field.onpointerdown = (e) => {
+      if (!view) return;
+      field.setPointerCapture(e.pointerId);
+      drag = { a: e.offsetX, b: e.offsetY, c: e.offsetX, d: e.offsetY, pan: e.button === 1 };
+    };
+    field.onpointermove = (e) => {
+      if (!drag) return;
+      if (drag.pan) {
+        x += e.offsetX - drag.c;
+        y += e.offsetY - drag.d;
+      }
+      drag.c = e.offsetX;
+      drag.d = e.offsetY;
+      draw();
+    };
+    field.onpointercancel = () => {
+      drag = null;
+      draw();
+    };
+    field.onpointerup = (e) => {
+      const box = drag;
+      drag = null;
+      if (!box || !view || box.pan) return;
+      const a = e.offsetX,
+        b = e.offsetY,
+        point = [Math.floor((a - x) / scale), Math.floor((b - y) / scale)];
+      let hit = null,
+        best = 14;
+      for (const u of units()) {
+        const [i, j] = xy(u),
+          dist = Math.hypot(a - i, b - j);
+        if (dist < best) {
+          best = dist;
+          hit = u;
+        }
+      }
+      const kind = e.button === 2 ? (hit && !owned(hit) ? "attack" : "move") : mode;
+      if (kind === "select") {
+        if (!e.shiftKey) chosen.clear();
+        if (Math.hypot(box.a - a, box.b - b) > 5) {
+          for (const u of units()) {
+            const [i, j] = xy(u);
+            if (
+              owned(u) &&
+              (i - box.a) * (i - a) <= 0 &&
+              (j - box.b) * (j - b) <= 0 &&
+              chosen.size < 64
+            )
+              chosen.add(u.id);
+          }
+        } else if (hit && owned(hit)) {
+          if (chosen.has(hit.id)) chosen.delete(hit.id);
+          else if (chosen.size < 64) chosen.add(hit.id);
+        }
+        $("note").textContent = "";
+        controls();
+        return;
+      }
+      const target = hit && ["attack", "guard", "repair", "reclaim"].includes(kind);
+      issue(
+        kind,
+        target ? { target: hit.id } : kind === "build" ? { point, type: product } : { point },
+        e.shiftKey,
+      );
+    };
+    field.onwheel = (e) => {
+      e.preventDefault();
+      if (!map) return;
+      const before = scale,
+        base = Math.min(field.width / map.width, field.height / map.height);
+      scale = Math.max(base * 0.8, Math.min(base * 32, scale * (e.deltaY < 0 ? 1.25 : 0.8)));
+      x = e.offsetX - ((e.offsetX - x) * scale) / before;
+      y = e.offsetY - ((e.offsetY - y) * scale) / before;
+      draw();
+    };
+    onkeydown = (e) => {
+      if (e.key === "Escape") {
+        chosen.clear();
+        controls();
+      }
+    };
+    function clearView(message) {
+      view = null;
+      map = null;
+      drag = null;
+      chosen.clear();
+      $("message").textContent = message;
+      $("title").textContent = "Campaign co-op";
+      $("budget").textContent = "";
+      $("note").textContent = "";
+      controls();
+    }
+    async function poll() {
+      try {
+        const data = await api("state", { epoch: view?.epoch });
+        if (data.waiting)
+          clearView(
+            (data.outcome ? data.outcome + " · " : "") + "Waiting for the host to start a mission",
+          );
+        else {
+          view = data;
+          vision(data.visibility);
+          $("message").textContent = "";
+          if (data.terrain) {
+            map = data.terrain;
+            types = data.catalog;
+            chosen.clear();
+            drag = null;
+            flash = null;
+            $("note").textContent = "";
+            landscape(map);
+            fit();
+            focusArmy();
+            controls();
+          }
+          const alive = selected().filter(owned);
+          if (alive.length !== chosen.size) {
+            chosen = new Set(alive.map((u) => u.id));
+            controls();
+          }
+          $("title").textContent = (map.name || "Campaign") + (view.paused ? " · Paused" : "");
+          const eco = view.economy;
+          $("budget").textContent = eco
+            ? "Metal " +
+              Math.floor(eco.metal.amount) +
+              "   /   Energy " +
+              Math.floor(eco.energy.amount)
+            : "";
+          summary();
+          draw();
+        }
+      } catch (err) {
+        clearView(err.message);
+      }
+      setTimeout(poll, view ? 180 : 950);
+    }
+    if (token) poll();
+    else clearView("Open the full invite from the host.");
+  </script>
+</html>
