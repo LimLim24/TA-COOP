@@ -59,6 +59,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure Unix
         if: runner.os != 'Windows'
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install"
@@ -130,6 +138,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure Unix
         if: runner.os != 'Windows'
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install-3.2.0"
@@ -201,6 +217,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure
         run: >-
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Check -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON
@@ -238,6 +262,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DOA_RECORD_EXTENSION_HOOKS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install"
       - name: Build
@@ -269,6 +301,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOA_SANITIZERS=ON -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install"
       - name: Build
