@@ -521,6 +521,13 @@ if(BUILD_TESTING)
   target_link_libraries(oa-app-photo-clipboard-test PRIVATE oa-formats-png oa-present-photo
     SDL3::SDL3 oa-test-support oa-options)
   add_test(NAME app-photo-clipboard COMMAND oa-app-photo-clipboard-test)
+  # The test starts SDL's video for its clipboard and opens no window. Linux
+  # has no video to start where no display server runs, so there it takes
+  # SDL's dummy driver.
+  if(UNIX AND NOT APPLE)
+    set_tests_properties(app-photo-clipboard PROPERTIES
+      ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy")
+  endif()
 endif()
 # The game's three icons (branding/, made by tools/make_icons.py), each
 # embedded as a PNG file. The 256-pixel pictures: the app icon is the
