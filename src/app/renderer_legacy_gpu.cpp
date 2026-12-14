@@ -2718,9 +2718,13 @@ ViewportBounds viewport_bounds(SDL_GPUDevice* device) {
         else if (driver != nullptr && std::strcmp(driver, "direct3d12") == 0)
             bounds = {kDirectViewport, kWideCornerMin, kWideCornerMax};
         else if (driver != nullptr && std::strcmp(driver, "vulkan") == 0) {
+            // An SDL before 3.4.0 does not tell the card's name, and
+            // without a name the viewport is the floor.
+            const char* name = "";
+#if SDL_VERSION_ATLEAST(3, 4, 0)
             const SDL_PropertiesID properties = SDL_GetGPUDeviceProperties(device);
-            const char* name =
-                SDL_GetStringProperty(properties, SDL_PROP_GPU_DEVICE_NAME_STRING, "");
+            name = SDL_GetStringProperty(properties, SDL_PROP_GPU_DEVICE_NAME_STRING, "");
+#endif
             bounds = vulkan_viewport(name);
         }
     }
