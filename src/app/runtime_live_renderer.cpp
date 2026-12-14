@@ -738,8 +738,9 @@ SDL_Texture* Runtime::compose_turned_overlay() {
     using bench_timers::Span;
     using bench_timers::Stage;
     const Span timed(Stage::card_overlay);
-    const uint32_t width = match_world_cpu_.width;
-    const uint32_t height = match_world_cpu_.height;
+    // Read only on SDL 3.4.0 and later, which wraps a card's texture.
+    [[maybe_unused]] const uint32_t width = match_world_cpu_.width;
+    [[maybe_unused]] const uint32_t height = match_world_cpu_.height;
     std::string error;
     SDL_GPUTexture* composed = send_turned_overlay(error) ? live.turned([](auto& parts) {
         return std::remove_cvref_t<decltype(parts)>::composed(parts.gpu);
