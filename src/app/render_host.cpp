@@ -1093,11 +1093,12 @@ namespace {
 /// Says whether SDL's GPU renderer can take the window from a walked driver
 /// and give it back with neither made again: the drivers that draw on the
 /// interfaces SDL's GPU devices draw on. An OpenGL renderer's window is made
-/// again for Vulkan and back, SDL's software renderer draws on none.
+/// again for Vulkan and back, SDL's software renderer draws on none. Asked
+/// only on SDL 3.4.0 and later, which hands a renderer's device over.
 ///
 /// @param driver SDL's name for the walked driver
 /// @return true for Metal, D3D11, D3D12, Vulkan and SDL's GPU renderer
-bool card_presentation_driver(std::string_view driver) noexcept {
+[[maybe_unused]] bool card_presentation_driver(std::string_view driver) noexcept {
     return driver == "metal" || driver == "direct3d11" || driver == "direct3d12" ||
            driver == "vulkan" || driver == "gpu";
 }
