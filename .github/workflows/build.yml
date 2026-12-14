@@ -14,6 +14,9 @@ env:
   # src/app/demo_installer.cpp recognises by this SHA-256.
   DEMO_INSTALLER_URL: https://archive.org/download/TotalAnnihilation_201405/Total%20Annihilation.exe
   DEMO_INSTALLER_SHA256: 5e41cf05226c274b4ac9e4398f74f6b321506bd7a4317ee1744ff7aceba34c49
+# The Linux jobs name Ubuntu 24.04 and not ubuntu-latest: with warnings as
+# errors, the engine's sources and tests do not yet compile under the GCC 15
+# that Ubuntu 26.04 brings.
 jobs:
   # Every platform in two build types: Debug, and Check, which is optimised
   # but keeps assertions and must compute the same results bit for bit, so
@@ -26,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, windows-latest, ubuntu-24.04]
         build_type: [Debug, Check]
     name: build (${{ matrix.os }}, ${{ matrix.build_type }})
     runs-on: ${{ matrix.os }}
@@ -118,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, windows-latest, ubuntu-24.04]
     name: SDL 3.2.0 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:
@@ -174,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-24.04]
     name: demo (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     env:
@@ -247,8 +250,8 @@ jobs:
   # other hook, skips here and runs only where OA_GAME_DIR names an
   # installation. The rest of the suite runs as in the build job.
   extension-recorder:
-    name: extension recorder (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: extension recorder (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -278,8 +281,8 @@ jobs:
         run: ctest --test-dir build --output-on-failure --no-tests=error
 
   sanitizers:
-    name: sanitizers (ubuntu-latest, clang)
-    runs-on: ubuntu-latest
+    name: sanitizers (ubuntu-24.04, clang)
+    runs-on: ubuntu-24.04
     env:
       CC: clang
       CXX: clang++
