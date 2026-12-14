@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 name: Windows campaign download
 on:
+  pull_request:
+    paths: [".github/workflows/ta-coop-release.yml", "tools/coop/**"]
   release:
     types: [published]
   workflow_dispatch:
@@ -43,7 +45,7 @@ jobs:
           retention-days: 3
   attach:
     needs: package
-    if: github.event_name == 'release' || inputs.tag != ''
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
