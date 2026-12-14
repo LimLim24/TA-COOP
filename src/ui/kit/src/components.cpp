@@ -1824,7 +1824,7 @@ KeptCoverage<IconKey>& kept_icons() {
 /// @param work_out returns its coverage, key.columns times key.rows bytes
 /// @return the bytes, until the thread asks for another icon's
 template <typename WorkOut>
-const std::vector<uint8_t>& kept_icon_coverage(const IconKey& key, WorkOut&& work_out) {
+const std::vector<uint8_t>& kept_icon_coverage(IconKey key, WorkOut&& work_out) {
     const std::size_t bytes =
         static_cast<std::size_t>(key.columns) * static_cast<std::size_t>(key.rows);
     return kept_icons().coverage(key, bytes, std::forward<WorkOut>(work_out));
