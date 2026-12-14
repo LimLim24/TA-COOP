@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+name: Windows campaign download
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to attach this build to (blank for an artifact only)
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Bundle portable engine and campaign launcher
+        run: python tools/coop/package_windows.py
+      - name: Smoke test the extracted Windows package
+        shell: pwsh
+        run: |
+          Expand-Archive TA-COOP-Windows-x64.zip -DestinationPath 'test build'
+          Set-Location 'test build/TA-COOP'
+          $env:TCL_LIBRARY = "$pwd\python\tcl\tcl8.6"
+          $env:TK_LIBRARY = "$pwd\python\tcl\tk8.6"
+          & .\python\python.exe -E -s -B .\coop\portable.py --check
+          if ($LASTEXITCODE -ne 0) { throw "Launcher check failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-windows
+          path: TA-COOP-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 3
+  attach:
+    needs: package
+    if: github.event_name == 'release' || inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-windows
+      - name: Attach the playable ZIP to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" TA-COOP-Windows-x64.zip --clobber

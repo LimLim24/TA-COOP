@@ -256,9 +256,11 @@ def serve(mission, address):
     return server, f"http://{server.server_address[0]}:{server.server_port}/#{token}"
 
 
-def command(game, game_dir, archives, empty):
+def command(game, game_dir, archives, empty, *, guest=True):
     """Use the installed game or mount a directory of original archives in name order."""
-    cmd = [str(game.resolve()), "--mcp", "--mcp-clock", "realtime"]
+    cmd = [str(game.resolve())]
+    if guest:
+        cmd.extend(["--mcp", "--mcp-clock", "realtime"])
     if archives:
         files = sorted(
             (

@@ -24,7 +24,7 @@ def addresses():
     return choices
 
 
-def main():
+def main(engine=None, archives_folder=None):
     root = tk.Tk()
     root.title("TA • Campaign co-op")
     root.resizable(False, False)
@@ -56,6 +56,10 @@ def main():
     folder = choose(
         4, "Game archives folder (leave blank for an existing install)", filedialog.askdirectory
     )
+    if engine:
+        exe.set(str(engine))
+    if archives_folder:
+        folder.set(str(archives_folder))
     ips = addresses()
     ip = tk.StringVar(value=ips[0])
     ttk.Label(panel, text="Host address • choose your LAN address for a second PC").grid(

@@ -6,7 +6,31 @@ share the army, commander, resources, objectives and outcome. Each player
 has their own view and selection. If you both command the same unit, the
 latest order normally replaces the previous one.
 
-## Start on Windows
+## Portable Windows download
+
+On the Releases page download **TA-COOP-Windows-x64.zip**, extract the whole
+folder and double-click **Play.cmd**. Choose your existing game folder once
+if prompted. You can also put the original HPI and CCX files in the
+**Game Data** folder. Use **Change game folder.cmd** to pick a different
+installation. The Game Data folder takes priority on later launches.
+
+For co-op, open **Host co-op.cmd**, choose the host LAN address and click
+**Launch game**. Share **Copy link** with the other player on your trusted LAN.
+Then open **Single Player → New Campaign**. The guest has a browser tactical map.
+No separate Python or engine install is required.
+
+## Building a release
+
+Publish a GitHub release from a new tag on the updated main branch.
+The Windows campaign download workflow adds the ZIP after checking the
+bundled runtime and engine on Windows. The automatic source archives
+contain source only. For a local build run
+`python tools/coop/package_windows.py` from the repository root with
+Python 3.12. The script bundles the pinned stock 0.9.7 binary and this
+repository's co-op scripts. Native engine edits require a new engine build.
+No original game archives go into the release.
+
+## Start from source on Windows
 
 1. Install [Open Annihilation 0.9.7](https://github.com/open-annihilation/open-annihilation/releases/tag/v0.9.7)
    and [Python 3.12 or later](https://www.python.org/downloads/windows/) with Tcl/Tk.
