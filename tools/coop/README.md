@@ -28,6 +28,30 @@ For co-op, open **Host co-op.cmd**, choose the host LAN address and click
 Then open **Single Player → New Campaign**. The guest has a browser tactical map.
 No separate Python or engine install is required.
 
+## Tailscale co-op with a separate server
+
+Use the same portable build on both machines. Only the gaming PC needs
+TA-Data.zip. The relay is a separate program and uses no ERP account or database.
+
+1. Connect the gaming PC, server and guest device to Tailscale.
+2. On the gaming PC, open **Host co-op.cmd**, choose **Tailscale**, launch,
+   and copy the host invite. Start the campaign as usual.
+3. On the Windows server open **Tailscale relay.cmd**, paste the host invite,
+   click **Start relay**, then copy the new player two link. Leave it running.
+   On a Linux server with Python 3.12, use `python3 tools/coop/relay.py`
+   from the repository, or `python3 coop/relay.py` in the extracted package.
+4. Player two opens the server link in a browser. Stop the relay and exit
+   the game when finished. Each session uses new links.
+
+If using Tailscale access rules, allow only the guest to the relay on TCP
+47831 and the server to the gaming PC on TCP 47831 for this game. Keep
+the guest away from unrelated server ports. No public port forwarding
+or changes to the ERP are needed. The relay uses the local Tailscale CLI
+and requires a visible gaming PC with a standard Tailscale IPv4 address.
+The invite is a secret. Keep both links private. The relay can see game
+orders. If both players already have direct Tailscale access, the guest
+can use the original host invite and skip the server.
+
 ## Building a release
 
 Publish a GitHub release from a new tag on the updated main branch.

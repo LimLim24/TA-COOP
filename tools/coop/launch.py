@@ -12,7 +12,7 @@ from host import private_address, run
 
 
 def addresses():
-    choices = ["127.0.0.1"]
+    choices = ["127.0.0.1", "Tailscale"]
     try:
         addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
     except OSError:
@@ -62,7 +62,7 @@ def main(engine=None, archives_folder=None):
         folder.set(str(archives_folder))
     ips = addresses()
     ip = tk.StringVar(value=ips[0])
-    ttk.Label(panel, text="Host address • choose your LAN address for a second PC").grid(
+    ttk.Label(panel, text="Host address • Tailscale for remote play or a LAN address locally").grid(
         row=6, column=0, columnspan=2, sticky="w"
     )
     ttk.Combobox(panel, values=ips, textvariable=ip, state="readonly").grid(
@@ -72,7 +72,7 @@ def main(engine=None, archives_folder=None):
         panel, text="Use only on a trusted network. Anyone with the link can give orders."
     ).grid(row=8, column=0, columnspan=2, sticky="w")
     invite = tk.StringVar()
-    status = tk.StringVar(value="127.0.0.1 keeps play on this PC.")
+    status = tk.StringVar(value="127.0.0.1 keeps play local. Tailscale uses TCP 47831.")
     ttk.Label(panel, textvariable=status, wraplength=440).grid(
         row=9, column=0, columnspan=2, sticky="w", pady=10
     )

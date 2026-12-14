@@ -67,6 +67,10 @@ def pick():
 
 
 def start():
+    if "--relay" in sys.argv:
+        from relay import desktop
+        desktop()
+        return
     if not ENGINE.is_file():
         raise FileNotFoundError("Extract the complete TA-COOP ZIP before playing.")
     if "--check" in sys.argv:
