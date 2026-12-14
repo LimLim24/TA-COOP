@@ -9,6 +9,7 @@ import sys
 import tempfile
 from tkinter import Tk, filedialog, messagebox
 
+from game_data import NAME, find_pack, make_pack, unpack
 from host import command
 from launch import main as show_host
 
@@ -75,11 +76,28 @@ def start():
         root.destroy()
         subprocess.run([str(ENGINE), "--version"], check=True, cwd=ENGINE.parent)
         return
+    pack = find_pack(ROOT)
+    if "--pack" in sys.argv:
+        folder = next((p for p in candidates() if usable(p)), None) or pick()
+        if folder:
+            make_pack(folder, ROOT / NAME)
+            messagebox.showinfo("TA-COOP", f"Created {NAME} beside Play.cmd. Keep it for future releases.")
+        return
+    if pack and "--choose" not in sys.argv:
+        with tempfile.TemporaryDirectory(prefix="ta-data-") as directory:
+            unpack(pack, directory)
+            play(Path(directory))
+        return
     folder = next((p for p in candidates() if usable(p)), None)
-    if folder is None or "--choose" in sys.argv:
+    if "--choose" in sys.argv:
         folder = pick()
     if folder is None:
+        messagebox.showinfo("TA-COOP", f"Place {NAME} next to Play.cmd or run Make game data.cmd once.")
         return
+    play(folder)
+
+
+def play(folder):
     if "--host" in sys.argv:
         show_host(ENGINE, folder)
         return

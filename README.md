@@ -1,4 +1,4 @@
-**[Windows download](https://github.com/LimLim24/TA-COOP/releases)** · Extract TA-COOP-Windows-x64.zip and open Play.cmd or Host co-op.cmd. Requires original game data.
+**[Windows download](https://github.com/LimLim24/TA-COOP/releases)** · Extract TA-COOP-Windows-x64.zip and open Play.cmd or Host co-op.cmd. Put your own TA-Data.zip beside Play.cmd or run Make game data.cmd once.
 
 **[Play the two-player campaign](tools/coop/README.md)** · One native host and one browser tactical map on a trusted LAN.
 
