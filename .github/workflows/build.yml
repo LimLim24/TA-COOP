@@ -105,6 +105,30 @@ jobs:
             game=build/${{ matrix.build_type }}/open-annihilation.exe
           fi
           "$game" --help | grep "usage: open-annihilation"
+      # The Windows Check build's game folder, for playing a build of this
+      # commit: the programs and every file the build put beside them,
+      # without the tests and the linker's own files. It is not a release
+      # package (docs/development/releasing.md): it is unsigned, keeps its
+      # assertions, and needs the Visual C++ runtime installed.
+      - name: Stage the Windows game folder
+        if: runner.os == 'Windows' && matrix.build_type == 'Check'
+        shell: bash
+        run: |
+          folder=package/open-annihilation-windows-x64-check
+          mkdir -p "$folder"
+          cp -R build/Check/. "$folder/"
+          find "$folder" -type f \( -name '*-test.exe' -o -name '*-test-*.exe' -o -name '*.pdb' \
+            -o -name '*.ilk' -o -name '*.exp' -o -name '*.lib' \) -delete
+          cp LICENSE ATTRIBUTIONS.md "$folder/"
+          find "$folder" -maxdepth 2 | sort
+          du -sh "$folder"
+      - name: Keep the Windows game folder
+        if: runner.os == 'Windows' && matrix.build_type == 'Check'
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-annihilation-windows-x64-check
+          path: package
+          retention-days: 14
       # Without a game installation the checks that start the game on game
       # data are not registered and the game-data tests skip.
       - name: Synthetic conformance and platform smoke tests
