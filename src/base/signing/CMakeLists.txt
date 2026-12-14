@@ -36,12 +36,19 @@ if(BUILD_TESTING)
   # the two as one group the linker searches until nothing more resolves: a
   # linker that reads each library once takes them in the order the
   # registry's own dependency gives, the registry first, and would leave
-  # that reference open. The signing library itself does not link the
-  # registry: a base library does not link data.
+  # that reference open. A linker that offers no such group, Apple's and
+  # Visual Studio's, searches every library for every reference already.
+  # The signing library itself does not link the registry: a base library
+  # does not link data.
   add_executable(oa-base-signing-sealed-key-test tests/sealed_key_test.cpp)
   target_include_directories(oa-base-signing-sealed-key-test SYSTEM PRIVATE ${oa_monocypher_dir})
-  target_link_libraries(oa-base-signing-sealed-key-test PRIVATE
-    "$<LINK_GROUP:RESCAN,oa-base-signing,oa-data-registry>" oa-test-support oa-options)
+  if(CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED)
+    target_link_libraries(oa-base-signing-sealed-key-test PRIVATE
+      "$<LINK_GROUP:RESCAN,oa-base-signing,oa-data-registry>" oa-test-support oa-options)
+  else()
+    target_link_libraries(oa-base-signing-sealed-key-test PRIVATE oa-base-signing oa-data-registry
+      oa-test-support oa-options)
+  endif()
   add_test(NAME base-signing-sealed-key COMMAND oa-base-signing-sealed-key-test)
   set_tests_properties(base-signing-sealed-key PROPERTIES TIMEOUT 60)
 endif()
