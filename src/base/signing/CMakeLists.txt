@@ -42,7 +42,7 @@ if(BUILD_TESTING)
   # does not link data.
   add_executable(oa-base-signing-sealed-key-test tests/sealed_key_test.cpp)
   target_include_directories(oa-base-signing-sealed-key-test SYSTEM PRIVATE ${oa_monocypher_dir})
-  if(CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED)
+  if(CMAKE_LINK_GROUP_USING_RESCAN_SUPPORTED OR CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED)
     target_link_libraries(oa-base-signing-sealed-key-test PRIVATE
       "$<LINK_GROUP:RESCAN,oa-base-signing,oa-data-registry>" oa-test-support oa-options)
   else()
