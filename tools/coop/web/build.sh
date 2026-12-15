@@ -25,6 +25,11 @@ includes="-I$web/reader -Isrc/base/bytes/include -Isrc/formats/hpi/include -Isrc
 reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
   src/formats/hpi/archive.cpp src/formats/sqsh/src/sqsh.cpp src/base/bytes/src/bytes.cpp
   src/formats/tnt/src/tnt.cpp src/formats/ota/src/ota.cpp"
+# The main menu's art: its layout, sprites, background and caption font.
+includes="$includes -Isrc/formats/gaf/include -Isrc/formats/fnt/include -Isrc/formats/tdf/include
+  -Isrc/present/include -Isrc/base/text/include -Isrc/base/game-math/include -Isrc/core/include"
+reader="$reader $web/reader/menu_art.cpp src/formats/gaf/src/gaf.cpp src/formats/fnt/src/font.cpp
+  src/formats/tdf/src/tdf.cpp src/present/src/pcx.cpp"
 inflate="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c
   $zlib/zutil.c $zlib/uncompr.c"
 
@@ -52,14 +57,17 @@ compile_c "$out/zlib-wasm" -target wasm32-wasi -Oz -- $inflate
 
 if [ "${1:-}" = "--native" ]; then
   compile_c "$out/zlib-native" -O2 -- $inflate $zlib/deflate.c $zlib/trees.c $zlib/compress.c
-  # The native programs take the engine's own lock.
-  native="-std=c++20 -O2 -pthread -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
+  # The native programs take the engine's own lock. Sections no call reaches
+  # are dropped, such as the font and picture loaders that need the engine's
+  # whole asset store and screen.
+  native="-std=c++20 -O2 -pthread -ffunction-sections -Wl,--gc-sections -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
   threads="src/base/threads/src/threads.cpp src/base/float-precision/src/float_precision.cpp"
   "$python" -m ziglang c++ $native "$web/reader/native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-native"
   "$python" -m ziglang c++ $native "$web/reader/fixture.cpp" src/formats/hpi/archive.cpp \
     src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
-    src/base/bytes/src/bytes.cpp $threads "$out"/zlib-native/*.o -o "$out/reader-fixture"
+    src/base/bytes/src/bytes.cpp src/present/src/pcx.cpp $threads "$out"/zlib-native/*.o \
+    -o "$out/reader-fixture"
   # The engine's whole asset store, for the order and the bytes it gives.
   "$python" -m ziglang c++ $native -Isrc/formats/zip/include "$web/reader/engine.cpp" \
     src/formats/hpi/archive.cpp src/formats/hpi/asset_store.cpp src/formats/hpi/assets.cpp \

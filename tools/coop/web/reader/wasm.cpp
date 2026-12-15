@@ -8,6 +8,7 @@
 // archives' directories and the last picture.
 
 #include "map_picture.hpp"
+#include "menu_art.hpp"
 #include "mounts.hpp"
 
 #include <algorithm>
@@ -84,6 +85,8 @@ class LocalArchive final : public oa::ArchiveSource {
 std::vector<Candidate> offered;
 std::optional<Mounts> mounts;
 std::optional<MapPicture> picture;
+std::string menu_lines;
+std::vector<uint8_t> menu_pixels;
 const char* last_error = "";
 
 std::optional<std::string_view> text(const char* at, uint32_t length) noexcept {
@@ -131,6 +134,8 @@ int32_t reader_offer(uint32_t file, const char* name, uint32_t name_length, uint
 /// @return the number mounted
 OA_WEB_EXPORT("mount") int32_t reader_mount() {
     picture.reset();
+    menu_lines.clear();
+    menu_pixels.clear();
     mounts = Mounts::open(std::exchange(offered, {}));
     return static_cast<int32_t>(mounts->names().size());
 }
@@ -263,6 +268,35 @@ OA_WEB_EXPORT("picture_text") int32_t reader_picture_text(char* dest, uint32_t r
     return give(
         picture->mission_name + '\n' + picture->planet + '\n' + picture->map_size, dest, room
     );
+}
+
+/// Reads the main menu's art, replacing the last.
+///
+/// @return 0, or -1 before a mount
+OA_WEB_EXPORT("menu_art") int32_t reader_menu_art() {
+    menu_pixels.clear();
+    menu_lines.clear();
+    if (!mounts)
+        return -1;
+    menu_lines =
+        oa::coop::web::describe_menu_art(oa::coop::web::load_menu_art(*mounts), menu_pixels);
+    return 0;
+}
+
+/// Gives the menu art's lines (see oa::coop::web::describe_menu_art).
+///
+/// @return the text's length, whether or not it fitted
+OA_WEB_EXPORT("menu_art_text") int32_t reader_menu_art_text(char* dest, uint32_t room) {
+    return give(menu_lines, dest, room);
+}
+
+/// @return the menu art's pixels, valid until the next menu art or mount
+OA_WEB_EXPORT("menu_art_pixels") const uint8_t* reader_menu_art_pixels() {
+    return menu_pixels.data();
+}
+
+OA_WEB_EXPORT("menu_art_pixel_bytes") uint32_t reader_menu_art_pixel_bytes() {
+    return static_cast<uint32_t>(menu_pixels.size());
 }
 
 /// Gives what was wrong with the last failed read or picture.

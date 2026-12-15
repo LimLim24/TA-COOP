@@ -94,8 +94,10 @@ class Mounts {
     /// Resolves a path to the file the first mount holding it has.
     ///
     /// @param path '\\'- or '/'-separated path
-    /// @return the file, or nullopt when no mount holds one there
-    [[nodiscard]] std::optional<Found> find(std::string_view path) const noexcept;
+    /// @param first the first mount searched; the mounts before it are passed over
+    /// @return the file, or nullopt when no mount from `first` on holds one there
+    [[nodiscard]] std::optional<Found>
+    find(std::string_view path, uint32_t first = 0) const noexcept;
 
     /// Reads part of a found file's decoded bytes.
     ///

@@ -43,6 +43,9 @@ def build():
             "public/worker.js",
             "public/reader.js",
             "public/style.css",
+            "public/menu.js",
+            "public/menu_worker.js",
+            "public/menu.css",
         ):
             path = WEB / name
             out.write(path, path.relative_to(ROOT))

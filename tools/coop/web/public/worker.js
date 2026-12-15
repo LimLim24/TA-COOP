@@ -121,7 +121,14 @@ function picture(map) {
 onmessage = async ({ data }) => {
   try {
     if (data.invite) inviteHeaders = { "X-Room-Invite": data.invite };
-    if (data.frame) {
+    if (data.menuArt) {
+      // Missing or unreadable menu art leaves the menu its own art.
+      let art = null;
+      try {
+        art = reader?.menuArt() ?? null;
+      } catch {}
+      postMessage({ menuArt: art }, art ? [art.pixels.buffer] : []);
+    } else if (data.frame) {
       if (terrain?.map === data.map) terrain.render(data.frame);
     } else if (data.map !== undefined) picture(data.map);
     else postMessage({ done: await sync(data) });

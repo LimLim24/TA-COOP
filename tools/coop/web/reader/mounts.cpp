@@ -141,8 +141,8 @@ uint32_t Mounts::file_records() const noexcept {
     return files;
 }
 
-std::optional<Found> Mounts::find(std::string_view path) const noexcept {
-    for (std::size_t mount = 0; mount < archives_.size(); ++mount) {
+std::optional<Found> Mounts::find(std::string_view path, uint32_t first) const noexcept {
+    for (std::size_t mount = first; mount < archives_.size(); ++mount) {
         const auto node = archives_[mount].lookup(path);
         if (!node)
             continue;

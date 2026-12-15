@@ -26,6 +26,9 @@ STATIC = {
     "/atlas.js": ("atlas.js", "text/javascript"),
     "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
+    "/menu.js": ("menu.js", "text/javascript"),
+    "/menu_worker.js": ("menu_worker.js", "text/javascript"),
+    "/menu.css": ("menu.css", "text/css"),
 }
 SEATS = ("host", "guest")
 

@@ -253,6 +253,10 @@ def check(folder, wasm, chromium, native, synthetic=False):
                     page.fill("#code", code)
                     page.click("#login button")
                     page.wait_for_selector("#room", timeout=8000)
+                    if i == 0:
+                        # The host meets the main menu first; Escape leaves it.
+                        expect(page.locator("#taMenu")).to_be_visible()
+                        page.keyboard.press("Escape")
                     page.click("#sync")
                     expect(page.locator("#sync")).to_be_enabled(timeout=120000)
                     print(

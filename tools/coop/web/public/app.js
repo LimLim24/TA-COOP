@@ -106,6 +106,7 @@ function show(s) {
     el(key).textContent = s.seats[key] + (seat === key ? " · you" : "");
     el(key).classList.toggle("active", s.seats[key] === "verified");
   }
+  TaMenu.state(s);
   if (!loaded) return;
   battleState(s);
   el("role").textContent = s.battle
@@ -222,6 +223,7 @@ async function run(clear) {
       return;
     }
     if (d.frame) return atlas.receive(d.frame);
+    if (d.menuArt !== undefined) return TaMenu.art(d.menuArt);
     if (d.picture) {
       if (d.picture.map === el("map").value) draw(d.picture);
       return;
@@ -253,7 +255,10 @@ async function run(clear) {
         " reused";
     el("sync").textContent = clear ? "Prepare this computer" : "Check again";
     if (clear) el("order").textContent = "";
-    else maps(d);
+    else {
+      maps(d);
+      worker.postMessage({ menuArt: true });
+    }
     try {
       const result = await api("/ready", { version: clear ? null : version });
       if (!result) return;
