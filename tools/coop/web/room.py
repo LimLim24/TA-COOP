@@ -4,7 +4,6 @@
 
 from hashlib import sha256
 from pathlib import Path
-import re
 import secrets
 import webbrowser
 
@@ -31,26 +30,35 @@ def main():
         )
         if origin is None:
             return
+        origin = origin.strip().rstrip("/")
+        local = not origin
+        host = guest = None
+        if local:
+            origin = "http://127.0.0.1:8085"
+        else:
+            host = simpledialog.askstring(
+                "Host account", "Your Tailscale sign-in email", parent=root
+            )
+            if host is None:
+                return
+            guest = simpledialog.askstring(
+                "Guest account", "Your brother’s Tailscale sign-in email", parent=root
+            )
+            if guest is None:
+                return
+        server.player_logins(origin, host, guest)
     finally:
         root.destroy()
-    origin = origin.strip().rstrip("/")
-    local = not origin
-    if local:
-        origin = "http://127.0.0.1:8085"
-    elif not re.fullmatch(r"https://[a-z0-9.-]+\.ts\.net(?::[0-9]+)?", origin):
-        raise ValueError(
-            "Expected your https://machine.tailnet.ts.net address and optional port."
-        )
     codes = {seat: secrets.token_urlsafe(24) for seat in server.SEATS}
     keys = {seat: sha256(code.encode()).hexdigest() for seat, code in codes.items()}
     print("Checking the game files. Please wait…", flush=True)
     wasm = server.ROOT.parents[2] / "build-web/reader.wasm"
     with server.ThreadingHTTPServer(("127.0.0.1", 8085), server.Handler) as http:
-        http.service = server.Service(Path(folder), keys, origin, wasm)
+        http.service = server.Service(Path(folder), keys, origin, wasm, host, guest)
         print("Open", origin)
         for seat, code in codes.items():
             print(seat.title(), "code   ", code)
-        print("Anyone with access and a code can download these archives.")
+        print("Each authorised player can download and keep these archives.")
         print(
             "Share only the guest code. Close this window to end the session.",
             flush=True,

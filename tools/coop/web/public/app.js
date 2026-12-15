@@ -51,8 +51,8 @@ async function api(path, data) {
         }
       : {},
   );
-  if (response.status === 401) {
-    if (path === "/login")
+  if (response.status === 401 || response.status === 403) {
+    if (response.status === 401 && path === "/login")
       throw Error("Check your player code or wait a minute and retry.");
     clearInterval(timer);
     worker?.terminate();
@@ -73,6 +73,10 @@ async function api(path, data) {
     el("room").hidden = true;
     el("login").hidden = false;
     el("intro").textContent = "Use your private player code to connect.";
+    if (response.status === 403) {
+      el("login").hidden = true;
+      error(Error("This Tailscale account is not authorised for the room."));
+    }
     return null;
   }
   if (response.status === 409) throw Error((await response.json()).error);
@@ -308,4 +312,16 @@ el("sync").onclick = () => run(false);
 el("clear").onclick = () => {
   if (confirm("Delete TA-COOP archives cached in this browser?")) run(true);
 };
+// Presence polls do not extend a session. Report real local camera activity
+// at most once per minute, without transmitting the camera coordinates.
+let lastActivity = 0;
+function activity(e) {
+  const now = Date.now();
+  if (e.isTrusted && !el("room").hidden && now - lastActivity >= 60000) {
+    lastActivity = now;
+    api("/activity", {}).catch(error);
+  }
+}
+for (const type of ["pointerdown", "wheel", "keydown"])
+  el("room").addEventListener(type, activity, { passive: true });
 enter().catch(error);

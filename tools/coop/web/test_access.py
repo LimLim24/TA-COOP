@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise the private room through HTTP on loopback with simulated Serve headers."""
+
+from hashlib import sha256
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import secrets
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+from unittest.mock import patch
+
+import server
+
+ORIGIN = "https://room.example.ts.net:8443"
+HOST = "one@example.org"
+GUEST = "two@example.org"
+
+
+class AccessTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        (folder / "data.hpi").write_bytes(b"HAPI\x00\x00\x01\x00fixture")
+        wasm = folder / "reader.wasm"
+        wasm.write_bytes(b"fixture")
+        self.codes = {s: secrets.token_urlsafe(24) for s in server.SEATS}
+        keys = {k: sha256(v.encode()).hexdigest() for k, v in self.codes.items()}
+        self.http = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.addCleanup(self.http.server_close)
+        self.http.service = server.Service(folder, keys, ORIGIN, wasm, HOST, GUEST)
+        self.chunk = "/chunk/" + next(iter(self.http.service.locations))
+        threading.Thread(
+            target=self.http.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        ).start()
+        self.addCleanup(self.http.shutdown)
+
+    def request(self, login, path, body=None, cookie="", origin=ORIGIN):
+        conn = HTTPConnection(*self.http.server_address, timeout=3)
+        try:
+            conn.putrequest("POST" if body is not None else "GET", path, skip_host=True)
+            conn.putheader("Host", ORIGIN.split("//")[1])
+            for value in login if isinstance(login, list) else [login]:
+                if value:
+                    conn.putheader("Tailscale-User-Login", value)
+            if cookie:
+                conn.putheader("Cookie", cookie)
+            payload = None
+            if body is not None:
+                payload = json.dumps(body).encode()
+                conn.putheader("Content-Type", "application/json")
+                conn.putheader("Origin", origin)
+                conn.putheader("Content-Length", str(len(payload)))
+            conn.endheaders(payload)
+            r = conn.getresponse()
+            r.read()
+            return r.status, r.getheader("Set-Cookie", "")
+        finally:
+            conn.close()
+
+    def login(self, user, seat):
+        status, cookie = self.request(user, "/login", {"code": self.codes[seat]})
+        self.assertEqual(status, 200)
+        for flag in ("Secure", "HttpOnly", "SameSite=Strict", "__Host-ta_room="):
+            self.assertIn(flag, cookie)
+        return cookie.split(";")[0]
+
+    def test_missing_unknown_or_ambiguous_identity(self):
+        cookie = self.login(HOST, "host")
+        for user in (None, "third@example.org", [HOST, GUEST], HOST + ",other"):
+            for path in ("/", "/manifest", "/reader.wasm", "/state", self.chunk):
+                self.assertEqual(self.request(user, path, cookie=cookie)[0], 403)
+            self.assertEqual(
+                self.request(user, "/login", {"code": self.codes["host"]})[0], 403
+            )
+
+    def test_session_bound_to_account(self):
+        self.assertEqual(
+            self.request(GUEST, "/login", {"code": self.codes["host"]})[0], 401
+        )
+        cookie = self.login(HOST, "host")
+        for path in ("/manifest", "/reader.wasm", self.chunk):
+            self.assertEqual(self.request(GUEST, path, cookie=cookie)[0], 401)
+            self.assertEqual(self.request(HOST, path, cookie=cookie)[0], 200)
+        self.assertEqual(self.request(GUEST, "/logout", {}, cookie)[0], 401)
+        self.assertEqual(
+            self.request(HOST, "/logout", {}, cookie, origin="https://wrong.invalid")[
+                0
+            ],
+            403,
+        )
+        self.assertEqual(self.request(HOST, "/logout", {}, cookie)[0], 200)
+        self.assertEqual(self.request(HOST, self.chunk, cookie=cookie)[0], 401)
+
+    def test_presence_does_not_renew(self):
+        cookie = self.login(GUEST, "guest")
+        start = self.http.service.sessions["guest"]["activity"]
+        with patch.object(server.time, "monotonic", return_value=start + 1799):
+            self.assertEqual(self.request(GUEST, "/state", cookie=cookie)[0], 200)
+        with patch.object(server.time, "monotonic", return_value=start + 1801):
+            self.assertEqual(self.request(GUEST, self.chunk, cookie=cookie)[0], 401)
+
+    def test_remote_configuration(self):
+        for host, guest in (
+            (None, None),
+            (HOST, None),
+            (HOST, HOST.upper()),
+            ("*", GUEST),
+        ):
+            with self.assertRaises(ValueError):
+                server.player_logins(ORIGIN, host, guest)
+        self.assertEqual(
+            server.player_logins(ORIGIN, HOST, GUEST), {HOST: "host", GUEST: "guest"}
+        )
+
+    def test_separate_limits_and_replacement(self):
+        for _ in range(12):
+            self.request(HOST, "/login", {"code": "wrong"})
+        self.assertEqual(
+            self.request(HOST, "/login", {"code": self.codes["host"]})[0], 401
+        )
+        old = self.login(GUEST, "guest")
+        self.login(GUEST, "guest")
+        self.assertEqual(self.request(GUEST, "/manifest", cookie=old)[0], 401)

@@ -25,7 +25,7 @@ the Windows client for gameplay. No service has been deployed to Tohyee.
 The packaged preview includes Python and the compiled WebAssembly reader.
 Extract it, run **Start map room.cmd** and choose the folder both players
 may access. Leave the address blank for a local preview or provide the
-HTTPS origin of the private proxy described below. The console displays
+HTTPS origin of the private proxy described below. Enter the two different Tailscale sign-in emails when prompted. The console displays
 fresh codes for this session. Closing it stops the room. For persistent
 codes use the manual steps below. Build the ZIP with
 `python tools/coop/web/package_room.py` after building the reader.
@@ -58,7 +58,7 @@ The init command prints the two random player codes once and saves only
 hashes. Give each person their own code privately. Store the keys file
 outside the repo, protect its permissions and rotate both codes by
 initialising a new file and restarting. Each new login replaces that seat's
-session. Sessions expire after eight hours or a restart.
+session. Sessions expire after 30 minutes without interaction or archive transfers, after eight hours total, or on restart. Status polling does not extend them.
 
 Open **http://127.0.0.1:8085** on the server for local testing. Sign in,
 press **Prepare this computer**, then choose a map: its minimap is drawn from
@@ -77,15 +77,38 @@ Choose an unused HTTPS port on the tailnet. For example, on a machine where
 tailscale serve --https=8443 http://127.0.0.1:8085
 ```
 
-Start the Python service with the exact HTTPS origin printed by Serve,
-including any nonstandard port, with no trailing slash. For example, add
-`--origin https://machine.example.ts.net:8443` to the server command above.
-The proxy must preserve the original Host header. Allow only the two intended
-players to reach this port in the tailnet policy. Test sign-in and logout
-through the real proxy before making any game files available. Use a test
-archive first. Avoid Funnel, public port forwarding and changes to existing
-ERP routes. Stop the foreground Serve process and Python to roll back.
-See [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve).
+Enter the exact HTTPS origin printed by Serve, including any nonstandard
+port and no trailing slash. Enter the host and guest Tailscale **login**
+emails in that order. Use two separate accounts and user-owned devices.
+For the manual server, add all three options to the command above.
+
+```sh
+--origin https://machine.example.ts.net:8443 --host-login first@example.com --guest-login second@example.com
+```
+
+**Access boundary.** Only Tailscale Serve should forward to the loopback
+listener. It supplies the authenticated Tailscale-User-Login header. The
+server checks that value against the two accounts on every request, including
+static files. Each account needs its own player code to obtain a session.
+The other account cannot reuse the session. Missing or duplicate login
+headers are denied, including clients on tagged devices with no user identity.
+Local preview has no remote identity check. Never proxy local preview.
+
+Keep port 8085 on 127.0.0.1. Do not expose it on the LAN or via a public
+proxy, Funnel or port forwarding. Trust administrators and processes on the
+server itself, which can contact loopback directly. Avoid running untrusted
+services on that machine. Keep the room separate from ERP. Restrict the
+chosen HTTPS port to the two players in Tailscale policy and check for
+broader existing grants. The application does not edit tailnet policies.
+See [Serve identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers).
+
+Before sharing real data, try the HTTPS link from both approved devices
+and from an unapproved one. The third should get a network denial or HTTP
+403 even with a player code. Stop the proxy and the room to revoke access,
+then rotate player codes before reopening. Previously downloaded files stay
+on each PC. Use Clear local files on each device to remove its browser cache.
+For the simulated proxy regression tests run
+`python -m unittest discover -s tools/coop/web`.
 
 ## Engineering map
 

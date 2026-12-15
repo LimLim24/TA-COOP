@@ -59,13 +59,15 @@ For a local test leave the address blank. Sign in with the displayed host code.
 Try the guest code in another browser profile. Select Prepare this computer.
 
 For remote use set up a private Tailscale HTTPS proxy to 127.0.0.1:8085 first.
+Enter both players' separate Tailscale sign-in emails when prompted.
+Each person needs the matching code too. Use Tailscale Serve only.
 See tools/coop/web/README.md. This program makes no network configuration changes.
 Each launch generates two new codes. Browser caches persist after logout.
 To erase cached files open Archive details and choose Clear local files.
 
 Map viewing and shared pins work. No mission simulation or unit controls yet.
 Game files are not included. Source and licence information:
-https://github.com/LimLim24/TA-COOP/tree/campaign-room
+https://github.com/LimLim24/TA-COOP/tree/private-room
 """ + PYTHON,
         )
     with zipfile.ZipFile("TA-COOP-Map-Room.zip") as check:

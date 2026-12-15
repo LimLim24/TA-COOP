@@ -67,8 +67,30 @@ def catalog(folder):
     return entries, locations
 
 
+def player_logins(origin, host=None, guest=None):
+    """Remote rooms require two explicit Tailscale accounts. Never infer one from a request."""
+    if re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]{1,5}", origin):
+        if host is not None or guest is not None:
+            raise ValueError("Player identities require a Tailscale HTTPS address.")
+        return {}
+    if not re.fullmatch(r"https://[a-z0-9.-]+[.]ts[.]net(?::[0-9]+)?", origin):
+        raise ValueError("Expected the HTTPS address of your Tailscale Serve route.")
+    seats = {}
+    for seat, login in zip(SEATS, (host, guest)):
+        if not isinstance(login, str) or not re.fullmatch(
+            r"[a-zA-Z0-9._+'%-]+@[a-zA-Z0-9.-]+", login.strip()
+        ):
+            raise ValueError("Enter the exact Tailscale sign-in email for each player.")
+        seats[login.strip().lower()] = seat
+    if len(seats) != 2:
+        raise ValueError("Use two different Tailscale accounts.")
+    return seats
+
+
 class Service:
-    def __init__(self, folder, keys, origin, wasm):
+    def __init__(self, folder, keys, origin, wasm, host=None, guest=None):
+        self.accounts = player_logins(origin, host, guest)
+        self.cookie = "__Host-ta_room" if self.accounts else "ta_session"
         self.keys = keys
         self.origin = origin
         self.wasm = wasm.read_bytes()
@@ -79,39 +101,58 @@ class Service:
         self.revision = 0
         self.pins = {}
         self.sessions = {}
-        self.failures = deque()
+        self.failures = {key: deque() for key in (*SEATS, "local")}
         self.lock = threading.Lock()
 
-    def login(self, code):
+    def login(self, code, identity):
+        if self.accounts and identity not in SEATS:
+            return None
         now = time.monotonic()
         with self.lock:
-            while self.failures and self.failures[0] < now - 60:
-                self.failures.popleft()
-            if len(self.failures) >= 12:
+            attempts = self.failures[identity]
+            while attempts and attempts[0] < now - 60:
+                attempts.popleft()
+            if len(attempts) >= 12:
+                return None
+            if not isinstance(code, str) or not code.isascii():
                 return None
             digest = sha256(code.encode()).hexdigest()
             for seat in SEATS:
+                if identity not in ("local", seat):
+                    continue
                 if secrets.compare_digest(self.keys[seat], digest):
                     token = secrets.token_urlsafe(32)
                     self.sessions[seat] = dict(
-                        token=token, expiry=now + 8 * 3600, last=now, ready=False
+                        token=token,
+                        expiry=now + 8 * 3600,
+                        last=now,
+                        activity=now,
+                        ready=False,
                     )
                     return token
-            self.failures.append(now)
+            attempts.append(now)
             return None
 
-    def state(self, token, action="", version=None, data=None):
+    def state(self, token, identity, action="", version=None, data=None):
         now = time.monotonic()
         with self.lock:
             for seat, current in self.sessions.items():
-                if current["expiry"] <= now or not secrets.compare_digest(
-                    current["token"].encode(), token.encode()
+                if identity != (seat if self.accounts else "local"):
+                    continue
+                if (
+                    current["expiry"] <= now
+                    or now - current["activity"] >= 1800
+                    or not secrets.compare_digest(
+                        current["token"].encode(), token.encode()
+                    )
                 ):
                     continue
                 if action == "/logout":
                     del self.sessions[seat]
                     return {"ok": True}
                 current["last"] = now
+                if action:
+                    current["activity"] = now
                 if action == "/ready":
                     current["ready"] = version == self.manifest["version"]
                 if action in ("/select", "/mark"):
@@ -181,6 +222,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
@@ -192,25 +236,49 @@ class Handler(BaseHTTPRequestHandler):
             )
             self.send_header(
                 "Set-Cookie",
-                f"ta_session={cookie}; Path=/; HttpOnly; SameSite=Strict{flags}; Max-Age={28800 if cookie else 0}",
+                f"{self.server.service.cookie}={cookie}; Path=/; HttpOnly; SameSite=Strict{flags}; Max-Age={28800 if cookie else 0}",
             )
         self.end_headers()
         self.wfile.write(body)
 
     def token(self):
         try:
-            return SimpleCookie(self.headers.get("Cookie", ""))["ta_session"].value
+            return SimpleCookie(self.headers.get("Cookie", ""))[
+                self.server.service.cookie
+            ].value
         except (CookieError, KeyError):
             return ""
 
     def permitted(self):
-        return self.headers.get("Host") == urlsplit(self.server.service.origin).netloc
+        service = self.server.service
+        if self.client_address[0] != "127.0.0.1" or self.headers.get_all("Host") != [
+            urlsplit(service.origin).netloc
+        ]:
+            return False
+        # Only Tailscale Serve may forward to this local listener. It strips
+        # caller-supplied identity headers and writes the authenticated login.
+        logins = self.headers.get_all("Tailscale-User-Login", [])
+        if not service.accounts:
+            self.identity = "local"
+            return not logins and not any(
+                key in self.headers
+                for key in (
+                    "Forwarded",
+                    "X-Forwarded-For",
+                    "X-Forwarded-Host",
+                    "X-Forwarded-Proto",
+                )
+            )
+        if len(logins) != 1 or not logins[0].isascii():
+            return False
+        self.identity = service.accounts.get(logins[0].strip().lower())
+        return self.identity is not None
 
     def do_POST(self):
         service = self.server.service
         if (
             not self.permitted()
-            or self.headers.get("Origin") != service.origin
+            or self.headers.get_all("Origin") != [service.origin]
             or self.headers.get_content_type() != "application/json"
         ):
             return self.reply(403, {})
@@ -224,14 +292,16 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.reply(400, {})
         if self.path == "/login":
-            token = service.login(str(data.get("code", "")))
+            token = service.login(data.get("code"), self.identity)
             if not token:
                 return self.reply(401, {})
             return self.reply(200, {"ok": True}, cookie=token)
-        if self.path not in ("/logout", "/ready", "/select", "/mark"):
+        if self.path not in ("/logout", "/ready", "/select", "/mark", "/activity"):
             return self.reply(404, {})
         try:
-            state = service.state(self.token(), self.path, data.get("version"), data)
+            state = service.state(
+                self.token(), self.identity, self.path, data.get("version"), data
+            )
         except ValueError as error:
             return self.reply(409, {"error": str(error)})
         if not state:
@@ -245,7 +315,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             file, mime = STATIC[self.path]
             return self.reply(200, (ROOT / "public" / file).read_bytes(), mime)
-        state = service.state(self.token())
+        action = "/transfer" if self.path.startswith("/chunk/") else ""
+        state = service.state(self.token(), self.identity, action)
         if not state:
             return self.reply(401, {})
         if self.path == "/state":
@@ -282,6 +353,8 @@ def main():
     parser.add_argument("--data", type=Path)
     parser.add_argument("--port", type=int, default=8085)
     parser.add_argument("--origin")
+    parser.add_argument("--host-login")
+    parser.add_argument("--guest-login")
     parser.add_argument(
         "--wasm", type=Path, default=ROOT.parents[2] / "build-web/reader.wasm"
     )
@@ -296,6 +369,10 @@ def main():
         r"https://[a-z0-9.-]+\.ts\.net(?::[0-9]+)?", origin
     ):
         parser.error("Use the exact Tailscale HTTPS origin without a trailing slash")
+    try:
+        player_logins(origin, args.host_login, args.guest_login)
+    except ValueError as error:
+        parser.error(str(error))
     keys = json.loads(args.keys.read_text())
     if (
         set(keys) != set(SEATS)
@@ -304,7 +381,9 @@ def main():
     ):
         parser.error("Expected two distinct generated key hashes")
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
-        http.service = Service(args.data, keys, origin, args.wasm)
+        http.service = Service(
+            args.data, keys, origin, args.wasm, args.host_login, args.guest_login
+        )
         print("TA-COOP archive prototype ready at", origin, flush=True)
         http.serve_forever()
 
