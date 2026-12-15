@@ -12,13 +12,12 @@ ROOT = WEB.parents[2]
 sys.path.insert(0, str(WEB.parent))
 from package_windows import PYTHON, obtain
 
+# pythonw has no console, so the host sees the room's window and nothing
+# else; the command window this file opens closes at once. room_window.py
+# finds the Tcl and Tk scripts beside the portable Python.
 START = r"""@echo off
-setlocal
 cd /d "%~dp0"
-set "TCL_LIBRARY=%~dp0python\tcl\tcl8.6"
-set "TK_LIBRARY=%~dp0python\tcl\tk8.6"
-"python\python.exe" -E -s -B "tools\coop\web\room.py"
-if errorlevel 1 pause
+start "" "python\pythonw.exe" -E -s -B "tools\coop\web\room.py"
 """
 
 
@@ -28,13 +27,18 @@ def build():
         PYTHON,
         "7e10570ab4d0c7b21560f86ddf8b2214f4192a9ec4428c57b8250adab68755cd",
     )
-    with zipfile.ZipFile("TA-COOP-Browser-Battles.zip", "w", zipfile.ZIP_DEFLATED) as out:
+    with zipfile.ZipFile(
+        "TA-COOP-Browser-Battles.zip", "w", zipfile.ZIP_DEFLATED
+    ) as out:
         for name in ("LICENSE", "COPYRIGHT", "build-web/reader.wasm"):
             out.write(ROOT / name, name)
         for name in (
             "room.py",
+            "room_window.py",
             "battle.py",
             "public/battle.js",
+            "public/units.js",
+            "public/play.js",
             "server.py",
             "README.md",
             "public/index.html",
@@ -56,10 +60,16 @@ def build():
             """TA-COOP   /   Browser Battles alpha for Windows x64
 
 Extract the whole folder on your Windows server. Run Start battle room.cmd.
-Choose a folder of game archives that both players may download and keep.
-Choose Yes to create internet links. Only the server needs Tailscale.
-Follow the console prompt if Tailscale needs first-time Funnel approval.
-Choose No for a local preview instead.
+Choose the folder of game archives, then how to play.
+
+Single player: play against the computer on this computer. Click Play and
+the game opens in your browser, already signed in. No password, no
+Tailscale, nothing shared. Open game in the window opens it again.
+
+Host online: choose a folder both players may download and keep. Only the
+server needs Tailscale. If Tailscale needs first-time Funnel approval, the
+window shows its address. Local two-player preview tries the two-player
+room on this computer only.
 
 Keep your private link. Send the guest link and password separately.
 Each player opens their link in Chrome or Edge, types their display name
@@ -70,7 +80,8 @@ both secrets can take a free seat and download files. Sign out to switch
 devices. End room stops sharing. Restart for new links and a new password.
 Use Clear local files before signing out to remove cached downloads.
 
-Host chooses a map and mode once both players have prepared their files.
+Online, the host chooses a map and mode once both players have prepared
+their files. In single player, prepare your files and choose a map.
 Use Campaign co-op on a mission with starting units, Allied skirmish for
 two bases against AI, or Deathmatch for a duel. Click Start battle.
 Click or drag to select. Right-click to move. A for attack move, S to stop.

@@ -29,20 +29,61 @@ a battle. Three modes share the invitation system.
   support ARM and CORE choices, commander loss or annihilation, starting
   resources, unit caps, fog and two clock speeds.
 
-Drag to select up to 40 mobile units. Shift-click toggles individual units.
-Right-click to move. Use A for attack move, S for stop, P for patrol and H
-to centre on your base. Ctrl plus a digit stores a selection for that digit.
-Middle-drag to pan. A commander places structures within the build circle.
-Mines and solar provide income. Select a factory or airfield to queue units.
+**Units.** Each browser reads the real units of its own archives through
+the Wasm reader, with the engine's TDF, 3DO, GAF and PCX parsers: every
+unit file's name, description, costs, build time, health, speed, sight,
+builder and economy fields and its weapons' range, damage, reload and
+area; each side's commander from `gamedata/sidedata.tdf`; each builder's
+build menu as the player's pages show it (the `guis/` pages and the
+`download/` menus, as the engine gathers them); the build pictures from
+`unitpics/`; and each unit's model from `objects3d/` with its textures,
+team colours and the game's palette, drawn from above in sixteen
+headings. The pointers are the game's own (`anims/cursors.gaf`). Units
+are drawn as tactical symbols when the view is zoomed far out, when a
+model or the unit files are missing (then a small made-up roster plays),
+or with **Symbols**.
 
-**Compatibility.** These are simplified browser rules. The Wasm reader
-provides local terrain and access to OTA, FBI and PCX files. The JavaScript
-simulation uses tactical symbols, simplified costs, direct movement across
-terrain and a small unit roster. Missing definitions use defaults. The
-computer uses timed reinforcements. This version lacks native pathfinding,
-naval simulation, full economy, 3D animation, unit scripts, scripted mission
-events, persistent saves and complete campaign progression. Unsupported
-missions can play differently or fail. Keep the Windows game for native play.
+**Controls.** The battle follows the engine's default controls for 3.1c:
+the left-click interface, which the engine starts with.
+
+- Left click selects a unit, or orders the selection under the cursor:
+  move on open ground, attack on an enemy. Shift-click adds or removes a
+  unit; a double-click selects that type on screen; a left drag selects
+  the units inside it, buildings too (Shift toggles them).
+- Right click cancels an armed order, or else drops the selection.
+  Ctrl and right drag move the view, as do the arrow keys and the minimap.
+- M move, A attack, P patrol and G guard arm an order for the next
+  click; S stops at once; F and V step the fire and move states (hold,
+  return fire, fire at will; hold position, manoeuvre, roam); Ctrl-click
+  forces fire; Shift queues orders and keeps an armed order armed; Escape
+  cancels; Ctrl+D starts or stops self-destruct.
+- Ctrl+1 to 9 makes a group, Alt+1 to 9 selects it (a second press within
+  half a second centres the view), Alt+Shift+number adds it. Ctrl+A all,
+  Ctrl+B builders, Ctrl+F factories, Ctrl+V aircraft, Ctrl+S on screen,
+  Ctrl+C the commander, Ctrl+Z the selected types; Home centres; F5 to F8
+  recall a view and Ctrl+F5 to F8 store one; Pause pauses.
+- Build menu: 1 to 9 or comma and full stop change page, B and O switch
+  build and orders. A factory's picture adds one (Shift five), its right
+  click takes one off; a builder's picture places the building, Shift for
+  more. Browsers may keep Ctrl or Alt with a number for their own tabs;
+  full screen asks the browser to pass them on.
+
+Not in the browser yet: D-gun, reclaim, repair, assist, capture, load and
+unload, cloak, on and off, area orders, the megamap and the unit info
+panel.
+
+**Compatibility.** The rules stay simplified and do not match the engine:
+units move in straight lines with no pathfinding, collisions, terrain
+height or water; every shot hits, with an area of effect on enemies only;
+the economy uses the unit files' income and costs per second but no map
+metal, wind or tide (an extractor makes 2000 times its extraction, wind 10
+and tide 15 a second), and charges energy upkeep only to metal makers; a
+builder pays as it builds and builds alone; units have no scripts, so
+models stand still and pieces a script would move can sit apart. The
+computer uses timed reinforcements of its side's first factory's armed
+units. This version also lacks naval simulation, scripted mission events,
+persistent saves and complete campaign progression. Unsupported missions
+can play differently or fail. Keep the Windows game for native play.
 
 **Synchronization.** The server advances a shared clock and logs authenticated
 orders in memory. Each client replays the same ordered input, checks unit
@@ -51,15 +92,37 @@ its files again and replay the active battle while the room remains open.
 This is suitable for trusted friends. Fog is a display feature. There is no
 anti-cheat, drift detection or recovery after server restart.
 
+### Single player
+
+Run **Start battle room.cmd** (or the portable executable), choose the
+archive folder and **Single player**, then **Play**. The default browser
+opens the room on 127.0.0.1 already signed in: no password, display name,
+Tailscale, Funnel, guest seat or second tab. Skirmish puts your base
+against one computer army; campaign plays a mission's starting units at
+the chosen difficulty, with Next mission after a victory. Pause, Restart
+and End battle work with the one seat. Deathmatch, the guest seat and
+markers are hidden.
+
+The window makes a fresh launch link each time it opens the browser:
+`http://127.0.0.1:PORT/#launch=TOKEN`. The page exchanges the token once
+for a session cookie within two minutes and removes it from the address.
+Any second use, wrong token or late token is refused, and Open game in the
+window makes a new one. Single player is a property the server is started
+with (`Service(..., solo=True)`, only for a 127.0.0.1 origin). No request
+can turn it on. A single-player room has no password sign-in and refuses
+any request with the wrong Host or Origin, or with Tailscale identity,
+invitation or forwarding headers.
+
 ### Windows server shortcut
 
 Run **TA-COOP-Browser-Battles.exe** on the Windows server. The portable
 executable unpacks into a temporary directory for the session. Only the
 server needs Tailscale. For the ZIP alternative, follow these steps.
-Extract it on the server. Run **Start battle room.cmd**, select the archive
-folder and choose **Yes** for an internet invitation. Only the server
-needs Tailscale. On first use follow any Funnel approval prompt in the
-console. The launcher checks existing routes, chooses free HTTPS port
+Extract it on the server. Run **Start battle room.cmd**. The host sees one
+window and no console: choose the archive folder and **Host online**, then
+**Open room**. Only the server needs Tailscale. On
+first use the window shows Tailscale's Funnel approval address and a button
+that opens it. The launcher checks existing routes, chooses free HTTPS port
 10000 or 8443 and runs a foreground [Funnel](https://tailscale.com/docs/features/tailscale-funnel)
 to a temporary loopback port. The login page is publicly reachable.
 If both ports are occupied the launcher stops. It never resets Serve.
@@ -76,7 +139,8 @@ rotate on restart. **End room** closes the listener and stops the Funnel
 process. Cached files persist. Use **Clear local files** before leaving
 a shared PC. Funnel bandwidth limits may slow the first download.
 
-Choose **No** for a local-only preview with separate passwords. Build
+Choose **Local two-player preview** for a local-only room with separate
+passwords. Build
 the package with `python tools/coop/web/package_room.py` after building
 the reader. The manual server below retains the older private Serve mode.
 
@@ -161,9 +225,10 @@ For the simulated proxy regression tests run
 |---|---|---|
 | Distribution | `server.py` | Exact static allowlist. Login, logout and ready are same-origin JSON POSTs. State, manifest, reader and chunk GETs require a session. A chunk request carries only a SHA-256 digest. |
 | Local storage | `public/worker.js` | Origin-private file system (OPFS), keyed by normalised filename hash. Recheck each 4 MiB block with Web Crypto. Fetch and verify changed blocks only. The worker keeps every verified file open for the reader until the page ends it. |
-| Mounts | `reader/mounts.hpp` | A folder's archives in the engine's order: the revision archive, `*.CCX`, `*.UFO`, then ten `*.HPI`, each group as Windows lists a folder. A path resolves in the first mount holding it. Reads are ranges of a file, never a whole archive. No file system and no threads, so the same code runs in the worker and natively. |
+| Mounts | `reader/mounts.hpp` | A folder's archives in the engine's order: the revision archive, `*.CCX`, `*.UFO`, then ten `*.HPI`, each group as Windows lists a folder, and last every `*.hpi` still unmounted, as the game scans an install without discs. A path resolves in the first mount holding it. Reads are ranges of a file, never a whole archive. No file system and no threads, so the same code runs in the worker and natively. |
 | Map picture | `reader/map_picture.hpp` | One map's description (at most 1 MiB), the minimap its map file stores and the palette. Of the map file only the header and the minimap are read. The overview clips unused margins with the same dimensions as the engine. |
 | C++ boundary | `reader/wasm.cpp`, `public/reader.js`, `build.sh` | The module's calls and the only JavaScript that makes them. An ArchiveSource reads synchronously from the worker's local handle. The build compiles the engine's sources unchanged. The module has no unwinder: a C++ throw stops it, reader.js lets that surface as a WebAssembly.RuntimeError, and the worker reports it and makes a new module on the next check. `single/` stands in for the engine's lock in this build only. |
+| Units | `reader/units.hpp`, `public/units.js`, `public/battle.js`, `public/play.js` | The catalog, pictures, models and pointers are read in the worker with the engine's parsers and drawn on the page; the battle rules and the controls, each citing the engine source it follows. |
 | Terrain | `public/worker.js`, `public/atlas.js` | Read grid indices and 64 KiB pixel blocks through the Wasm reader. Average palette colours for reduced zoom levels and render only the camera viewport. Each browser keeps its own camera. |
 | Room | `server.py` | POST /select from the verified host changes map revision. POST /mark places or removes the caller's pin. Stale revisions are rejected. The browser polls every 1.5 seconds. These endpoints are for planning only. |
 | UI | `public/app.js` | Sign-in, presence, the map list and the minimap. A verified seat reports the manifest version. That flag is client-provided and cannot authorise gameplay or prove an honest simulation. |
@@ -216,8 +281,20 @@ makensis -DPAYLOAD=/absolute/folder -DOUTPUT=/absolute/TA-COOP-Browser-Battles.e
 ## Regression check
 
 Run `node tools/coop/web/check_battle.cjs` for production, combat, fog,
-ownership, AI and replay. The browser test additionally exercises the three
-modes on demo AC01 and checks the transition to AC02 when both maps exist.
+ownership, AI and replay, with the fallback roster and a made-up catalog.
+`python tools/coop/web/check_units.py` builds `reader-units-fixture`'s
+made-up archive of units (sides, menus with a download entry, weapons,
+PCX pictures, 3DO models with a team texture, pointers) and holds the
+catalog, pictures, models and pointers from reader.wasm under Node to
+`reader-units` built for this machine; give a folder of real archives and
+`--unit OBJECT[:TEAM]` to compare those too. The browser test additionally
+exercises the three modes on demo AC01 and checks the transition to AC02
+when both maps exist. Its made-up folder gains that archive of units, and
+single player places the commander's first building, checks that units are
+drawn with their models, and plays the controls: right-click deselect,
+click, Shift-click, double-click and box selection, groups and their
+recall, an armed Move and its cancel, a move and a Shift-queued one, stop,
+fire states, Ctrl+A, Ctrl+C and the game's pointers.
 
 
 ```sh
@@ -246,7 +323,16 @@ python tools/coop/web/check_browser.py /path/to/private-archives
 python -m unittest discover -s tools/coop
 ```
 
-The smoke test uses two isolated headless Chromium contexts on loopback.
+The smoke test uses two isolated headless Chromium contexts on loopback,
+then plays single player in one more, opened through a launch link from
+the launcher's own `Room`: sign-in without a prompt, a refused second use
+of the link, skirmish against the computer only, pause, restart, defeat,
+campaign difficulty, victory, Next mission and defeat. The made-up folder
+gains two numbered missions, FX01 and FX02, so the two-player battles run
+too. With AC01 present they use AC01 and AC02. `--solo-only` skips the
+two-player part, which downloads the folder twice. The single-player
+browser keeps its files in a profile on disk, because a private context's
+storage can be too small for a whole installation.
 It checks unauthenticated denial, both seats, local parsing, the map list
 and up to three drawn minimaps against the native reader pixel for pixel
 (after `build.sh --native`), warm reuse, one damaged block, cache deletion

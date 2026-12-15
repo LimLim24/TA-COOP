@@ -20,11 +20,18 @@ cp "$zlib/zconf.h.in" "$out/zconf.h"
 
 includes="-I$web/reader -Isrc/base/bytes/include -Isrc/formats/hpi/include -Isrc/formats/sqsh/include
   -Isrc/formats/tnt/include -Isrc/formats/ota/include -I$out -I$zlib"
+# The units reader's parsers: TDF and FBI text, 3DO models, GAF textures
+# and PCX pictures.
+includes="$includes -Isrc/formats/tdf/include -Isrc/formats/gaf/include -Isrc/formats/objects3d/include
+  -Isrc/present/include -Isrc/core/include -Isrc/base/game-math/include -Isrc/base/text/include"
 # The reader and the engine sources it is made of: the archive reader, its
 # two decoders, and the map and description parsers.
 reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
   src/formats/hpi/archive.cpp src/formats/sqsh/src/sqsh.cpp src/base/bytes/src/bytes.cpp
-  src/formats/tnt/src/tnt.cpp src/formats/ota/src/ota.cpp"
+  src/formats/tnt/src/tnt.cpp src/formats/ota/src/ota.cpp
+  $web/reader/units.cpp src/formats/tdf/src/tdf.cpp src/formats/tdf/src/number.cpp
+  src/formats/gaf/src/gaf.cpp src/formats/objects3d/src/three_do.cpp src/present/src/pcx.cpp
+  src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp"
 inflate="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c
   $zlib/zutil.c $zlib/uncompr.c"
 
@@ -60,6 +67,13 @@ if [ "${1:-}" = "--native" ]; then
   "$python" -m ziglang c++ $native "$web/reader/fixture.cpp" src/formats/hpi/archive.cpp \
     src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
     src/base/bytes/src/bytes.cpp $threads "$out"/zlib-native/*.o -o "$out/reader-fixture"
+  # The units reader for this machine, for tools/coop/web/check_units.py.
+  "$python" -m ziglang c++ $native "$web/reader/units_native.cpp" $reader $threads \
+    "$out"/zlib-native/*.o -o "$out/reader-units"
+  "$python" -m ziglang c++ $native "$web/reader/units_fixture.cpp" src/formats/hpi/archive.cpp \
+    src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
+    src/base/bytes/src/bytes.cpp src/present/src/pcx.cpp src/present/src/surface.cpp $threads \
+    "$out"/zlib-native/*.o -o "$out/reader-units-fixture"
   # The engine's whole asset store, for the order and the bytes it gives.
   "$python" -m ziglang c++ $native -Isrc/formats/zip/include "$web/reader/engine.cpp" \
     src/formats/hpi/archive.cpp src/formats/hpi/asset_store.cpp src/formats/hpi/assets.cpp \

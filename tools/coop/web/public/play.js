@@ -1,0 +1,972 @@
+// SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+// SPDX-License-Identifier: GPL-3.0-only
+"use strict";
+// One player's side of a browser battle: the mouse and keys as the game's
+// own default controls work them, the build menu, the order buttons and the
+// drawing of the units. The engine reproduces 3.1c and is the reference;
+// each rule below names the engine source it follows. The page's globals
+// (el, send, error, atlas, worker, seat, solo, revision, version, game,
+// chooseMap) come from app.js.
+
+// The interface type the engine starts with: [Interface Type] 0, the
+// left-click interface (reset_speed_options in
+// src/ui/frontend-state/src/initialization.cpp), in which the left button
+// selects and gives orders and the right button cancels an armed order or
+// drops the selection (right_press and click_action in
+// src/sim/gameplay-input/src/order_cursor.cpp).
+const ORDER_KEYS = {
+  // The 3.1c keys of src/data/input-actions/registry/actions.yaml.
+  m: "move", // order.move
+  a: "attack", // order.attack
+  p: "patrol", // order.patrol
+  g: "guard", // order.guard
+};
+// The double-press time the key bindings use when the system gives none
+// (group_key_view_move in src/app/runtime_key_bindings.cpp), also taken
+// here as the double-click time.
+const DOUBLE_PRESS_MS = 500;
+// The standing orders' names, by value (StandingFireOrder and
+// StandingMoveOrder of a unit file).
+const FIRE_STATES = ["Hold fire", "Return fire", "Fire at will"];
+const MOVE_STATES = ["Hold position", "Manoeuvre", "Roam"];
+// The frame of a team texture each army's units are drawn with.
+const TEAM_FRAMES = [0, 3, 1];
+// Below this many screen pixels a map pixel, units are drawn as symbols.
+const SYMBOL_SCALE = 0.3;
+
+function playBattle(p, c) {
+  const sim = battleSimulation(p, c),
+    i = sim.owner(seat),
+    team = sim.team(i);
+  let ids = [],
+    primary = 0,
+    armed = "",
+    placing = "",
+    page = 0,
+    tab = "build",
+    cursor = 0,
+    queue = [],
+    lastMenu = null,
+    lastShot = [],
+    lastClick = { time: 0, id: 0 },
+    lastGroup = { key: 0, time: 0 },
+    hovered = null,
+    note = "",
+    symbols = false,
+    paused = false;
+  const groups = new Map(),
+    bookmarks = new Map();
+  // The page's checks read the simulation and how many units the last
+  // frame drew with their models.
+  const match = {
+    revision,
+    begin,
+    paint,
+    click,
+    box,
+    shortcut,
+    hover,
+    sim,
+    models: 0,
+  };
+  const own = () => sim.units.filter((u) => u.i === i);
+  const selectable = () => own().filter((u) => u.done);
+  const selected = () => own().filter((u) => ids.includes(u.id));
+  const lead = () => selected().find((u) => u.id === primary) || selected()[0];
+  const teamFrame = (u) =>
+    TEAM_FRAMES[c.mode === "campaign" ? (u.i ? 2 : 0) : u.i];
+  // The unit under a map point: the nearest whose footprint, or a few
+  // screen pixels round it, holds the point.
+  function unitAt(at, scale, list = sim.units) {
+    let best = null,
+      d = Infinity;
+    for (const u of list) {
+      if (!sim.visible(u, i)) continue;
+      const half = Math.max(8 / scale, (Math.max(...u.t.footprint) * 16) / 2);
+      if (Math.abs(u.x - at.x) > half || Math.abs(u.y - at.y) > half) continue;
+      const e = sim.dist(u, at);
+      if (e < d) {
+        d = e;
+        best = u;
+      }
+    }
+    return best;
+  }
+  function select(list, keepPrimary = false) {
+    ids = list.map((u) => u.id);
+    if (!keepPrimary || !ids.includes(primary)) primary = ids[0] || 0;
+    armed = placing = "";
+    page = 0;
+    refresh();
+    atlas.repaint();
+  }
+  function order(op, at = [0, 0], extra = {}) {
+    if (sim.winner !== null || !ids.length) return;
+    send("/order", {
+      ids,
+      op,
+      point: at,
+      kind: extra.kind || "",
+      queue: !!extra.queue,
+      target: extra.target || 0,
+    });
+  }
+  const mapPoint = (u) => [
+    Math.round((u.x * 65535) / p.world.width),
+    Math.round((u.y * 65535) / p.world.height),
+  ];
+  // An order the pointer gives ends the armed order, unless the queue key
+  // (Shift) is held: "an armed order stays armed" (order.queue-modifier).
+  function finish(e) {
+    if (!e.shiftKey) armed = "";
+    refresh();
+  }
+  // The cursor the pointer shows over a point: the order cursor of
+  // order_cursor in src/sim/gameplay-input/src/order_cursor.cpp, for the
+  // selection's lead unit.
+  function cursorFor(at, scale, e) {
+    const u = lead();
+    if (placing) return "cursornormal";
+    const target = unitAt(at, scale);
+    const enemy = target && sim.team(target.i) !== team;
+    const mine = target && target.i === i && target.done;
+    if (!u) return mine ? "cursorselect" : "cursornormal";
+    if (e?.ctrlKey && u.t.canAttack) return "cursorattack";
+    switch (armed) {
+      case "move":
+        return u.speed
+          ? target && !enemy && u.t.canGuard
+            ? "cursordefend"
+            : "cursormove"
+          : "cursornormal";
+      case "attack":
+        if (!u.t.canAttack) return "cursornormal";
+        if (!u.speed && sim.dist(u, at) > u.t.weapons[0].range ** 2)
+          return "cursortoofar";
+        return "cursorattack";
+      case "patrol":
+        return u.speed ? "cursorpatrol" : "cursornormal";
+      case "guard":
+        return target && !enemy && target !== u && u.t.canGuard
+          ? "cursordefend"
+          : "cursornormal";
+    }
+    if (enemy && u.t.canAttack) return "cursorattack";
+    if (mine) return "cursorselect";
+    return u.speed ? "cursormove" : "cursornormal";
+  }
+  const CSS_CURSORS = {
+    cursornormal: "default",
+    cursorselect: "pointer",
+    cursormove: "crosshair",
+    cursorattack: "crosshair",
+    cursortoofar: "not-allowed",
+    cursordefend: "cell",
+    cursorpatrol: "crosshair",
+  };
+  function hover(at, e, scale) {
+    hovered = { at, ctrl: e.ctrlKey, scale };
+    const name = cursorFor(at, scale, e);
+    el("field").style.cursor = unitArt.pointer(name, CSS_CURSORS[name]);
+    if (placing) atlas.repaint();
+  }
+  // A click on the battlefield. Left: select, place, or give the order
+  // under the cursor (handle_match_left_click in
+  // src/app/runtime_selection.cpp). Right: cancel the armed order, else
+  // drop the selection (handle_match_right_press in
+  // src/app/runtime_pointer_press.cpp).
+  function click(at65535, e, scale) {
+    const at = sim.point(at65535);
+    if (e.button === 2) {
+      if (armed || placing) {
+        armed = placing = "";
+        refresh();
+      } else select([]);
+      atlas.repaint();
+      return;
+    }
+    if (placing) {
+      // A building placed with Shift keeps the next one ready to place.
+      order("build", at65535, { kind: placing, queue: e.shiftKey });
+      if (!e.shiftKey) placing = "";
+      refresh();
+      atlas.repaint();
+      return;
+    }
+    const target = unitAt(at, scale);
+    const enemy = target && sim.team(target.i) !== team;
+    const mine = target && target.i === i && target.done;
+    const u = lead();
+    const force = e.ctrlKey; // order.force-modifier
+    if (force && u?.t.canAttack) {
+      order("attack", at65535, { queue: e.shiftKey, target: target?.id });
+      return finish(e);
+    }
+    if (!armed || armed === "move" || armed === "guard") {
+      if (target && enemy && u?.t.canAttack && !armed) {
+        order("attack", at65535, { queue: e.shiftKey, target: target.id });
+        return finish(e);
+      }
+      if (
+        mine &&
+        (armed === "guard" || armed === "move") &&
+        u &&
+        target !== u
+      ) {
+        order("guard", at65535, { queue: e.shiftKey, target: target.id });
+        return finish(e);
+      }
+      if (mine && !armed) return pick(target, e);
+      // Guard over nothing stays armed.
+      if (armed === "guard") return;
+      if (!target || armed === "move") {
+        if (selected().some((v) => v.speed)) {
+          order("move", at65535, { queue: e.shiftKey });
+          return finish(e);
+        }
+        return;
+      }
+      return;
+    }
+    if (armed === "patrol") order("patrol", at65535, { queue: e.shiftKey });
+    else if (armed === "attack")
+      order("attack", at65535, {
+        queue: e.shiftKey,
+        target: enemy ? target.id : 0,
+      });
+    finish(e);
+  }
+  // A click on one of the player's units: it alone, toggled with Shift; a
+  // double-click selects the units of its type the view shows, the
+  // engine's default for Double-click selects (select_match_unit in
+  // src/app/runtime_hotkeys.cpp, select_cursor_unit in
+  // src/sim/selection/src/selection.cpp).
+  function pick(target, e) {
+    const now = performance.now();
+    const double =
+      !e.shiftKey &&
+      lastClick.id === target.id &&
+      now - lastClick.time <= DOUBLE_PRESS_MS;
+    lastClick = { time: double ? 0 : now, id: target.id };
+    if (e.shiftKey) {
+      select(
+        ids.includes(target.id)
+          ? selected().filter((u) => u !== target)
+          : [...selected(), target],
+        true,
+      );
+      return;
+    }
+    if (double) {
+      const shown = onScreen().filter((u) => u.name === target.name);
+      select([target, ...shown.filter((u) => u !== target)]);
+    } else select([target]);
+  }
+  function onScreen() {
+    const v = atlas.view(),
+      halfW = v.width / v.scale / 2,
+      halfH = v.height / v.scale / 2;
+    return selectable().filter(
+      (u) => Math.abs(u.x - v.x) <= halfW && Math.abs(u.y - v.y) <= halfH,
+    );
+  }
+  // A left drag selects the player's units inside it, buildings too; with
+  // Shift each unit inside changes its state (select_units_taken in
+  // src/sim/selection/src/selection.cpp).
+  function box(a, b, e) {
+    if (placing) return;
+    const inside = selectable().filter(
+      (u) => (u.x - a.x) * (u.x - b.x) <= 0 && (u.y - a.y) * (u.y - b.y) <= 0,
+    );
+    if (e.shiftKey) {
+      const now = new Set(ids);
+      for (const u of inside) now.has(u.id) ? now.delete(u.id) : now.add(u.id);
+      select(
+        selectable().filter((u) => now.has(u.id)),
+        true,
+      );
+    } else select(inside);
+  }
+  // Keys: the 3.1c defaults of src/data/input-actions/registry/actions.yaml
+  // as src/app/runtime_hotkeys.cpp handles them.
+  function shortcut(e) {
+    const key = e.key.toLowerCase();
+    const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code)?.[2];
+    if (digit) {
+      e.preventDefault();
+      const n = +digit;
+      if (e.ctrlKey && !e.altKey) return assignGroup(n); // group.assign-n
+      if (e.altKey) return selectGroup(n, e.shiftKey); // group.select-n, group.add-n
+      if (!e.shiftKey) return showPage(n - 1); // build.page-n
+      return;
+    }
+    if (e.key === "Escape") {
+      // game.back: the armed order, then the selection.
+      if (armed || placing) {
+        armed = placing = "";
+        refresh();
+      } else select([]);
+      return;
+    }
+    if (e.key === "Home") return home(); // camera.centre
+    if (e.key === "Pause") return el("pause").click(); // game.pause
+    const arrows = {
+      ArrowLeft: [-80, 0],
+      ArrowRight: [80, 0],
+      ArrowUp: [0, -80],
+      ArrowDown: [0, 80],
+    }[e.key];
+    if (arrows) {
+      // camera.pan-*; the battlefield's own handler moves it when focused.
+      if (e.target.id !== "field") {
+        e.preventDefault();
+        atlas.pan(...arrows);
+      }
+      return;
+    }
+    const bookmark = /^F([5-8])$/.exec(e.key)?.[1];
+    if (bookmark) {
+      e.preventDefault();
+      // camera.bookmark-set-n with Ctrl, camera.bookmark-go-n without.
+      if (e.ctrlKey) {
+        const v = atlas.view();
+        bookmarks.set(bookmark, [v.x, v.y]);
+      } else if (bookmarks.has(bookmark))
+        atlas.focus(...bookmarks.get(bookmark));
+      return;
+    }
+    if (e.altKey || e.metaKey) return;
+    if (e.ctrlKey) {
+      const pickers = {
+        a: () => selectable(), // select.all
+        b: () => tagged("CTRL_B", (u) => u.t.builder && u.speed), // select.builders
+        f: () => tagged("CTRL_F", (u) => u.t.builder && !u.speed), // select.factories
+        v: () => tagged("CTRL_V", (u) => u.t.flies), // select.aircraft
+        s: () => onScreen(), // select.on-screen
+        z: () => {
+          // select.same-type
+          const kinds = new Set(selected().map((u) => u.name));
+          return selectable().filter((u) => kinds.has(u.name));
+        },
+      };
+      if (key === "c") {
+        // select.commander and select.commander-add (with Shift)
+        e.preventDefault();
+        const com = selectable().filter((u) => u.t.commander);
+        if (!com.length) return;
+        select(e.shiftKey ? [...selected(), ...com] : com, e.shiftKey);
+        if (!e.shiftKey) atlas.focus(com[0].x, com[0].y);
+        return;
+      }
+      if (key === "d") {
+        // order.self-destruct: starts or stops the countdown
+        e.preventDefault();
+        return order("selfd");
+      }
+      if (pickers[key] && !e.shiftKey) {
+        e.preventDefault();
+        select(pickers[key]());
+      }
+      return;
+    }
+    if (e.shiftKey) return;
+    if (key === ",") return showPage(page - 1); // build.page-previous
+    if (key === ".") return showPage(page + 1); // build.page-next
+    if (key === "b" || key === "o") {
+      // panel.build-tab, panel.orders-tab
+      tab = key === "b" ? "build" : "orders";
+      lastMenu = null;
+      return refresh();
+    }
+    if (key === "s") return el("stop").click(); // order.stop: at once
+    if (key === "f") return stepStanding("firestate"); // order.fire-state
+    if (key === "v") return stepStanding("movestate"); // order.move-state
+    if (key === "d") {
+      return say("D-gun is not in the browser alpha.");
+    }
+    if (ORDER_KEYS[key]) arm(ORDER_KEYS[key]);
+  }
+  // A short message under the battlefield until the next one.
+  function say(text) {
+    note = text;
+    refresh();
+  }
+  function arm(op) {
+    if (!ids.length) return;
+    placing = "";
+    armed = op;
+    refresh();
+  }
+  // Units tagged with a selection category (CTRL_B, CTRL_F, CTRL_V in a
+  // unit file's Category); the fallback roster has none and goes by kind.
+  function tagged(tag, fallback) {
+    return selectable().filter((u) =>
+      sim.fallback ? fallback(u) : u.t.categories.includes(tag),
+    );
+  }
+  // assign_squad of src/sim/selection: the selection becomes the group and
+  // leaves no other unit in it.
+  function assignGroup(n) {
+    groups.set(n, ids.slice());
+    say("Group " + n + " assigned");
+  }
+  // select_squad of src/sim/selection: the group, added to the selection
+  // with Shift. A second press within the double-press time centres the
+  // view on it, the engine's default for Group keys centre the view
+  // (group_key_view_move in src/app/runtime_key_bindings.cpp).
+  function selectGroup(n, add) {
+    const members = selectable().filter((u) => groups.get(n)?.includes(u.id));
+    const now = performance.now();
+    const second =
+      lastGroup.key === n && now - lastGroup.time <= DOUBLE_PRESS_MS;
+    lastGroup = second ? { key: 0, time: 0 } : { key: n, time: now };
+    if (!members.length) {
+      say("Group " + n + " empty");
+      return;
+    }
+    select(
+      add
+        ? [...selected(), ...members.filter((u) => !ids.includes(u.id))]
+        : members,
+      add,
+    );
+    if (second)
+      atlas.focus(
+        Math.trunc(members.reduce((s, u) => s + u.x, 0) / members.length),
+        Math.trunc(members.reduce((s, u) => s + u.y, 0) / members.length),
+      );
+  }
+  // camera.centre: the selected unit, or the commander, selected.
+  function home() {
+    let u = lead();
+    if (!u) {
+      u = selectable().find((v) => v.t.commander) || selectable()[0];
+      if (u) select([u]);
+    }
+    if (u) atlas.focus(u.x, u.y);
+  }
+  // next_standing_order of src/ui/hud/src/order_panel.cpp: hold, return,
+  // fire at will, and back; a mixed selection goes to the first.
+  function stepStanding(op) {
+    const field = op === "firestate" ? "fire" : "move";
+    const able = selected().filter((u) =>
+      field === "fire" ? u.t.canAttack : u.speed,
+    );
+    if (!able.length) return;
+    const values = new Set(able.map((u) => u[field]));
+    const now = values.size === 1 ? [...values][0] : 3;
+    const next = now === 0 ? 1 : now === 1 ? 2 : 0;
+    order(op, [0, 0], { kind: String(next) });
+    say((field === "fire" ? FIRE_STATES : MOVE_STATES)[next]);
+  }
+  function menuOf(u) {
+    return u && u.done && u.t.builder ? u.t.menu.filter((m) => m.length) : [];
+  }
+  function showPage(n) {
+    const pages = menuOf(lead()).length;
+    if (!pages || selected().length !== 1) return;
+    page = ((n % pages) + pages) % pages;
+    tab = "build";
+    lastMenu = null;
+    refresh();
+  }
+  function begin() {
+    el("objective").textContent =
+      sim.objective +
+      " · " +
+      (solo
+        ? { campaign: "Campaign", skirmish: "Skirmish" }
+        : {
+            campaign: "Shared army",
+            duel: "Deathmatch",
+            skirmish: "Allied skirmish",
+          })[c.mode];
+    el("nextMission").hidden = true;
+    const mission = /^(.*?)([0-9]+)$/.exec(p.map);
+    const next =
+      mission &&
+      mission[1] + String(+mission[2] + 1).padStart(mission[2].length, "0");
+    if (
+      next &&
+      c.mode === "campaign" &&
+      seat === "host" &&
+      Array.from(el("map").options).some((o) => o.value === next)
+    ) {
+      el("nextMission").onclick = async () => {
+        await send("/end", {});
+        if (game) return;
+        el("map").value = next;
+        await chooseMap();
+      };
+      match.next = true;
+    }
+    el("home").onclick = home;
+    el("army").onclick = () =>
+      select(selectable().filter((u) => u.speed && !u.t.commander));
+    el("stop").onclick = () => order("stop");
+    el("surrender").onclick = () => {
+      if (sim.winner !== null) return;
+      if (confirm(solo ? "Concede the battle?" : "Concede for your team?"))
+        send("/order", { ids: [], op: "surrender", point: [0, 0], kind: "" });
+    };
+    for (const op of ["move", "attack", "patrol", "guard"])
+      el(op).onclick = () => arm(op);
+    el("fireState").onclick = () => stepStanding("firestate");
+    el("moveState").onclick = () => stepStanding("movestate");
+    el("symbols").onclick = () => {
+      symbols = !symbols;
+      el("symbols").classList.toggle("on", symbols);
+      atlas.repaint();
+    };
+    el("footnote").textContent = sim.fallback
+      ? "Browser alpha · No unit files in these archives: a made-up roster drawn as symbols. Simplified rules."
+      : "Browser alpha · Real units, menus, pictures and models from your archives. Simplified movement, combat and economy.";
+    unitArt.changed = () => {
+      lastMenu = null;
+      atlas.repaint();
+    };
+    unitArt.preload();
+    home();
+    const first =
+      selectable().find((u) => u.t.commander) ||
+      selectable().find((u) => u.speed);
+    select(first ? [first] : []);
+    poll();
+  }
+  function fmt(n) {
+    return Math.floor(n).toLocaleString("en");
+  }
+  function refresh() {
+    const a = selected(),
+      u = lead(),
+      b = sim.banks[i];
+    el("stock").textContent =
+      "Metal " +
+      fmt(b.m) +
+      (b.mCap ? "/" + fmt(b.mCap) : "") +
+      "   ·   Energy " +
+      fmt(b.e) +
+      (b.eCap ? "/" + fmt(b.eCap) : "") +
+      "   ·   " +
+      own().length +
+      "/" +
+      c.limit;
+    const making = u?.making
+      ? " · building " +
+        sim.typeOf(u.making.kind).title +
+        " " +
+        Math.floor(u.making.progress * 100) +
+        "% (" +
+        u.builds.length +
+        ")"
+      : "";
+    el("picked").textContent =
+      a.length > 1
+        ? a.length + " units selected"
+        : u
+          ? u.title +
+            (u.t.description ? " · " + u.t.description : "") +
+            " · " +
+            Math.ceil(u.hp) +
+            "/" +
+            u.max +
+            (u.t.canAttack ? " · " + FIRE_STATES[u.fire] : "") +
+            (u.speed ? " · " + MOVE_STATES[u.move] : "") +
+            (u.selfd ? " · self-destruct " + Math.ceil(u.selfd / 10) : "") +
+            making
+          : "Select a unit";
+    el("hint").textContent = placing
+      ? "Place " +
+        sim.typeOf(placing).title +
+        " · Shift places more · Right-click cancels"
+      : armed
+        ? armed.toUpperCase() +
+          " · Click a target · Shift queues · Right-click cancels"
+        : note;
+    for (const op of ["move", "attack", "patrol", "guard"])
+      el(op).classList.toggle("on", armed === op);
+    const menu = a.length === 1 && tab === "build" ? menuOf(u) : [];
+    const key = menu.length ? u.name + ":" + page : "";
+    if (lastMenu !== key) {
+      lastMenu = key;
+      buildMenu(u, menu);
+    }
+    for (const btn of el("choices").querySelectorAll("[data-product]")) {
+      const t = sim.typeOf(btn.dataset.product);
+      const queued = u?.builds?.filter((k) => k === t.name).length || 0;
+      btn.querySelector("b").textContent = queued ? String(queued) : "";
+      btn.classList.toggle("placing", placing === t.name);
+      btn.disabled = own().length >= c.limit;
+    }
+  }
+  // The builder's menu page: the build pictures of the units it builds,
+  // with their names, costs and build times. Left click: a factory queues
+  // one, five with Shift; a builder starts placing. Right click takes one
+  // (five) off a factory's queue (build.add, build.remove,
+  // build.queue-modifier).
+  function buildMenu(u, menu) {
+    const box = el("choices");
+    box.replaceChildren();
+    if (!menu.length) return;
+    page = Math.min(page, menu.length - 1);
+    const pager = document.createElement("div");
+    pager.className = "pager";
+    const back = document.createElement("button"),
+      ahead = document.createElement("button"),
+      label = document.createElement("span");
+    back.textContent = "◀";
+    ahead.textContent = "▶";
+    label.textContent = "Build " + (page + 1) + " / " + menu.length;
+    back.onclick = () => showPage(page - 1);
+    ahead.onclick = () => showPage(page + 1);
+    pager.append(back, label, ahead);
+    box.append(pager);
+    for (const name of menu[page]) {
+      const t = sim.typeOf(name);
+      const btn = document.createElement("button"),
+        cost = document.createElement("small"),
+        count = document.createElement("b");
+      btn.dataset.product = name;
+      btn.title = t.title + (t.description ? " · " + t.description : "");
+      const art = unitArt.picture(name);
+      if (art) {
+        const icon = document.createElement("canvas");
+        icon.width = art.canvas.width;
+        icon.height = art.canvas.height;
+        icon.getContext("2d").drawImage(art.canvas, 0, 0);
+        btn.append(icon);
+      } else {
+        const blank = document.createElement("i");
+        blank.textContent = t.title;
+        btn.append(blank);
+      }
+      const seconds = u.t.worker ? Math.ceil(t.buildTime / u.t.worker) : 0;
+      cost.textContent = t.title;
+      btn.title +=
+        "\n" +
+        fmt(t.metal) +
+        " metal · " +
+        fmt(t.energy) +
+        " energy" +
+        (seconds ? " · " + seconds + " s" : "");
+      btn.append(count, cost);
+      btn.onmouseenter = () => say(btn.title.replace("\n", " · "));
+      btn.onclick = (e) => {
+        if (!u.speed) order("build", [0, 0], { kind: name, queue: e.shiftKey });
+        else {
+          placing = name;
+          armed = "";
+          refresh();
+        }
+      };
+      btn.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (!u.speed)
+          order("unbuild", [0, 0], { kind: name, queue: e.shiftKey });
+      };
+      box.append(btn);
+    }
+  }
+  async function poll() {
+    if (game !== match) return;
+    try {
+      const r = await api("/turn", {
+        cursor,
+        revision: match.revision,
+        version,
+      });
+      if (!r || game !== match) return;
+      queue.push(...r.orders);
+      cursor += r.orders.length;
+      if (!r.more) {
+        for (
+          let n = 0;
+          n < 80 && sim.tick < r.tick && sim.winner === null;
+          n++
+        ) {
+          while (queue.length && queue[0][0] <= sim.tick + 1)
+            sim.apply(queue.shift());
+          if (sim.winner !== null) break;
+          sim.step();
+          if (sim.shots.length) lastShot = [sim.tick, sim.shots.slice()];
+        }
+      }
+      // Units that died leave the selection.
+      if (ids.some((id) => !sim.live(id)))
+        ids = ids.filter((id) => sim.live(id));
+      if (sim.winner === team && match.next) el("nextMission").hidden = false;
+      paused = r.paused;
+      el("pause").textContent = paused ? "Resume" : "Pause";
+      el("result").textContent =
+        sim.winner !== null
+          ? sim.winner === team
+            ? "Victory"
+            : "Defeat"
+          : r.waiting
+            ? "Waiting for player"
+            : paused
+              ? "Paused"
+              : Math.floor(sim.tick / 600) +
+                ":" +
+                String(Math.floor(sim.tick / 10) % 60).padStart(2, "0") +
+                " · " +
+                c.speed +
+                "×";
+      refresh();
+      atlas.repaint();
+    } catch (e) {
+      if (game === match) el("result").textContent = "Reconnecting…";
+    }
+    if (game === match && sim.winner === null) setTimeout(poll, 110);
+  }
+  // A unit's model, in the heading nearest its last move (the model faces
+  // the bottom of the screen at heading 0 and turns clockwise with it), or
+  // null when it is to be drawn as a symbol.
+  function sprite(u, scale) {
+    if (symbols || scale < SYMBOL_SCALE || !u.t.known) return null;
+    const art = unitArt.model(u.t.object, teamFrame(u));
+    if (!art) return null;
+    const turn = u.speed ? Math.atan2(-u.dx, u.dy) : 0;
+    const heading =
+      ((Math.round((turn / (2 * Math.PI)) * unitArt.HEADINGS) %
+        unitArt.HEADINGS) +
+        unitArt.HEADINGS) %
+      unitArt.HEADINGS;
+    return { art, heading };
+  }
+  function paint(ctx, mini, v) {
+    const x = (u) => (u.x - v.x) * v.scale + ctx.canvas.width / 2,
+      y = (u) => (u.y - v.y) * v.scale + ctx.canvas.height / 2;
+    const ring = (u, r, color) => {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.arc(x(u), y(u), r, 0, Math.PI * 2);
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.lineWidth = 2;
+    if (c.fog) {
+      ctx.fillStyle = "#06101bb0";
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = "black";
+      for (const u of sim.units)
+        if (sim.team(u.i) === team) {
+          ctx.beginPath();
+          ctx.arc(x(u), y(u), u.sight * v.scale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      ctx.globalCompositeOperation = "source-over";
+    }
+    if (sim.goal && c.mode === "campaign") {
+      const beacon = { x: sim.goal[1], y: sim.goal[2] };
+      ring(beacon, Math.max(14, sim.goal[3] * v.scale), "#ffcd59");
+      mini.fillStyle = "#ffcd59";
+      mini.fillRect(beacon.x * v.u - 4, beacon.y * v.v - 4, 8, 8);
+    }
+    match.models = 0;
+    // Buildings first, then units on the ground, then aircraft.
+    const order = sim.units
+      .filter((u) => sim.visible(u, i))
+      .sort(
+        (a, b) =>
+          (a.speed ? 1 : 0) +
+            (a.t.flies ? 2 : 0) -
+            ((b.speed ? 1 : 0) + (b.t.flies ? 2 : 0)) || a.y - b.y,
+      );
+    for (const u of order) {
+      const color =
+        u.i === i ? "#75ffd6" : sim.team(u.i) === team ? "#80bfff" : "#ff786b";
+      mini.fillStyle = color;
+      mini.fillRect(u.x * v.u - 2, u.y * v.v - 2, 4, 4);
+      const chosen = ids.includes(u.id);
+      const drawn = sprite(u, v.scale);
+      const half = Math.max(
+        5,
+        ((Math.max(...u.t.footprint) * 16) / 2) * v.scale,
+      );
+      if (drawn) {
+        const { art, heading } = drawn;
+        const fw = art.canvas.width,
+          fh = art.canvas.height / unitArt.HEADINGS,
+          k = v.scale / unitArt.SAMPLES;
+        ctx.save();
+        if (!u.done) ctx.globalAlpha = 0.35 + 0.5 * u.progress;
+        ctx.drawImage(
+          art.canvas,
+          0,
+          heading * fh,
+          fw,
+          fh,
+          x(u) - art.originX * k,
+          y(u) - art.originY * k,
+          fw * k,
+          fh * k,
+        );
+        ctx.restore();
+        match.models++;
+        // A faint ring of the army's colour under the model.
+        ctx.save();
+        ctx.globalAlpha = 0.4;
+        ctx.lineWidth = 1;
+        ring(u, half * 0.9, color);
+        ctx.restore();
+      } else
+        symbol(
+          ctx,
+          u,
+          x(u),
+          y(u),
+          Math.max(5, Math.min(18, v.scale * 12)) + (u.t.commander ? 4 : 0),
+          color,
+        );
+      if (chosen) {
+        // The game marks a selected unit with the corners of a box.
+        const s = half + 3,
+          arm = Math.max(3, s / 2.5);
+        ctx.strokeStyle = "#fff";
+        ctx.beginPath();
+        for (const [sx, sy] of [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ]) {
+          const cx = x(u) + sx * s,
+            cy = y(u) + sy * s;
+          ctx.moveTo(cx - sx * arm, cy);
+          ctx.lineTo(cx, cy);
+          ctx.lineTo(cx, cy - sy * arm);
+        }
+        ctx.stroke();
+        const next = u.queue[0];
+        if (next && next.x !== undefined) {
+          ctx.strokeStyle = "#acebd595";
+          ctx.beginPath();
+          ctx.moveTo(x(u), y(u));
+          for (const o of u.queue)
+            if (o.x !== undefined) ctx.lineTo(x(o), y(o));
+          ctx.stroke();
+        }
+      }
+      if (chosen || u.hp < u.max) {
+        ctx.fillStyle = u.done
+          ? u.hp > u.max / 2
+            ? "#5fe36b"
+            : "#ffcd59"
+          : "#9fd0ff";
+        ctx.fillRect(
+          x(u) - half,
+          y(u) - half - 7,
+          (2 * half * Math.max(0, u.hp)) / u.max,
+          3,
+        );
+      }
+    }
+    if (sim.tick - lastShot[0] < 3)
+      for (const [a, b] of lastShot[1])
+        if (sim.visible(a, i) && (b.id === undefined || sim.visible(b, i))) {
+          ctx.beginPath();
+          ctx.moveTo(x(a), y(a));
+          ctx.lineTo(x(b), y(b));
+          ctx.strokeStyle = "#ffdb74";
+          ctx.stroke();
+        }
+    // The structure being placed, on its 16-pixel squares: green where it
+    // fits, red where it does not, as the game's cursorgrn and cursorred.
+    if (placing && hovered) {
+      const t = sim.typeOf(placing);
+      const s = sim.site(t, hovered.at);
+      const u = lead();
+      const fits = !sim.blocked(s);
+      ctx.fillStyle = fits ? "#3fd46a55" : "#ff505055";
+      ctx.strokeStyle = fits ? "#3fd46a" : "#ff5050";
+      const left = (s.left - v.x) * v.scale + ctx.canvas.width / 2,
+        top = (s.top - v.y) * v.scale + ctx.canvas.height / 2;
+      ctx.fillRect(
+        left,
+        top,
+        (s.right - s.left) * v.scale,
+        (s.bottom - s.top) * v.scale,
+      );
+      ctx.strokeRect(
+        left,
+        top,
+        (s.right - s.left) * v.scale,
+        (s.bottom - s.top) * v.scale,
+      );
+      const art = !symbols && unitArt.model(t.object, TEAM_FRAMES[i] ?? 0);
+      if (art) {
+        const fw = art.canvas.width,
+          fh = art.canvas.height / unitArt.HEADINGS,
+          k = v.scale / unitArt.SAMPLES;
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(
+          art.canvas,
+          0,
+          0,
+          fw,
+          fh,
+          x(s) - art.originX * k,
+          y(s) - art.originY * k,
+          fw * k,
+          fh * k,
+        );
+        ctx.globalAlpha = 1;
+      }
+      if (u)
+        ring(u, (u.t.reach + (t.footprint[0] * 16) / 2) * v.scale, "#ffcd5988");
+    }
+    ctx.restore();
+  }
+  // The tactical symbol: a diamond for a commander, a square for a
+  // structure, a circle for anything that moves, with a letter of its kind.
+  function symbol(ctx, u, sx, sy, r, color) {
+    ctx.save();
+    ctx.translate(sx, sy);
+    if (!u.done) ctx.globalAlpha = 0.5;
+    ctx.fillStyle = "#101920";
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    if (!u.speed) ctx.rect(-r, -r, r * 2, r * 2);
+    else if (u.t.commander) {
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r, 0);
+      ctx.closePath();
+    } else ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.font = "bold " + Math.max(9, r) + "px system-ui";
+    ctx.textAlign = "center";
+    const kind = u.t.fallback;
+    ctx.fillText(
+      {
+        turret: "T",
+        tank: "▰",
+        airfield: "A",
+        artillery: "↗",
+        fighter: "✈",
+        scout: "›",
+        solar: "☼",
+      }[kind] ||
+        (u.t.commander
+          ? "C"
+          : u.t.flies
+            ? "✈"
+            : u.t.builder
+              ? "B"
+              : u.t.canAttack
+                ? u.speed
+                  ? "•"
+                  : "T"
+                : (kind || u.title || "?")[0].toUpperCase()),
+      0,
+      r * 0.34,
+    );
+    ctx.restore();
+  }
+  return match;
+}
