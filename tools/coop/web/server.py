@@ -3,6 +3,7 @@
 """Private two-seat archive service. Bind only to loopback behind the selected Tailscale proxy."""
 
 import argparse
+from battle import Battle
 from collections import deque
 from hashlib import sha256
 from http.cookies import SimpleCookie, CookieError
@@ -21,6 +22,7 @@ STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/worker.js": ("worker.js", "text/javascript"),
+    "/battle.js": ("battle.js", "text/javascript"),
     "/atlas.js": ("atlas.js", "text/javascript"),
     "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
@@ -113,6 +115,7 @@ class Service:
         entries, self.locations = catalog(folder)
         version = sha256(self.wasm + json.dumps(entries).encode()).hexdigest()
         self.manifest = dict(files=entries, chunk=CHUNK, version=version)
+        self.battle = None
         self.selection = None
         self.revision = 0
         self.pins = {}
@@ -185,10 +188,63 @@ class Service:
                     del self.sessions[seat]
                     return {"ok": True}
                 current["last"] = now
-                if action:
+                if action and action != "/turn":
                     current["activity"] = now
                 if action == "/ready":
                     current["ready"] = version == self.manifest["version"]
+                if self.battle:
+                    self.battle.update(
+                        now,
+                        all(
+                            (s := self.sessions.get(k))
+                            and s["ready"]
+                            and now - s["last"] < 5
+                            and now - s["activity"] < 1800
+                            and now < s["expiry"]
+                            for k in SEATS
+                        ),
+                    )
+                    if action in ("/select", "/mark"):
+                        raise ValueError("End the battle before changing the map.")
+                if action in ("/start", "/end", "/pause", "/order", "/turn"):
+                    if (
+                        version != self.manifest["version"]
+                        or data.get("revision") != self.revision
+                        or not current["ready"]
+                    ):
+                        raise ValueError("Refresh the room and prepare both computers.")
+                    if seat != "host" and action in ("/start", "/end"):
+                        raise ValueError("Only the host can start or end battles.")
+                    if action == "/start":
+                        if (
+                            self.battle
+                            or not self.selection
+                            or not all(
+                                (s := self.sessions.get(k))
+                                and s["ready"]
+                                and now - s["last"] < 5
+                                and now - s["activity"] < 1800
+                                and now < s["expiry"]
+                                for k in SEATS
+                            )
+                        ):
+                            raise ValueError(
+                                "Select a map and prepare both players first."
+                            )
+                        self.battle = Battle(data.get("settings"), now)
+                        self.pins.clear()
+                        self.revision += 1
+                    elif not self.battle:
+                        raise ValueError("Battle ended.")
+                    elif action == "/end":
+                        self.battle = None
+                        self.revision += 1
+                    elif action == "/pause":
+                        self.battle.paused = not self.battle.paused
+                    elif action == "/order":
+                        self.battle.command(seat, data, now)
+                    elif action == "/turn":
+                        return self.battle.snapshot(data.get("cursor", 0))
                 if action in ("/select", "/mark"):
                     if not current["ready"] or version != self.manifest["version"]:
                         raise ValueError("Verify your archives first.")
@@ -235,6 +291,7 @@ class Service:
                 return dict(
                     seat=seat,
                     seats=seats,
+                    battle=self.battle.snapshot() if self.battle else None,
                     names={
                         k: v["name"]
                         for k, v in self.sessions.items()
@@ -370,7 +427,18 @@ class Handler(BaseHTTPRequestHandler):
             if not token:
                 return self.reply(401, {})
             return self.reply(200, {"ok": True}, cookie=token)
-        if self.path not in ("/logout", "/ready", "/select", "/mark", "/activity"):
+        if self.path not in (
+            "/logout",
+            "/ready",
+            "/select",
+            "/mark",
+            "/activity",
+            "/start",
+            "/order",
+            "/turn",
+            "/end",
+            "/pause",
+        ):
             return self.reply(404, {})
         try:
             state = service.state(

@@ -16,14 +16,47 @@ has one shared pin. Click to place it, click elsewhere to move it, or
 remove it with the button under the map. The host's pin is gold and the
 guest's is blue. Switching maps clears both pins.
 
-This is a planning view of terrain textures. It has no units, mission
-simulation, feature objects, elevation projection or game orders. Use
-the Windows client for gameplay. No service has been deployed to Tohyee.
+Once both players prepare the archives, the host chooses a map and starts
+a battle. Three modes share the invitation system.
+
+- **Campaign co-op** uses the mission's starting units for the selected
+  difficulty. Both players control the same army. Basic reach-location and
+  destroy-target objectives are supported. After victory, Next mission
+  selects a matching numbered successor when present.
+- **Allied skirmish** gives each player a base, commander and resources.
+  One computer army attacks and reinforces from its factory.
+- **Deathmatch** puts the players on opposing teams. Skirmish and deathmatch
+  support ARM and CORE choices, commander loss or annihilation, starting
+  resources, unit caps, fog and two clock speeds.
+
+Drag to select up to 40 mobile units. Shift-click toggles individual units.
+Right-click to move. Use A for attack move, S for stop, P for patrol and H
+to centre on your base. Ctrl plus a digit stores a selection for that digit.
+Middle-drag to pan. A commander places structures within the build circle.
+Mines and solar provide income. Select a factory or airfield to queue units.
+
+**Compatibility.** These are simplified browser rules. The Wasm reader
+provides local terrain and access to OTA, FBI and PCX files. The JavaScript
+simulation uses tactical symbols, simplified costs, direct movement across
+terrain and a small unit roster. Missing definitions use defaults. The
+computer uses timed reinforcements. This version lacks native pathfinding,
+naval simulation, full economy, 3D animation, unit scripts, scripted mission
+events, persistent saves and complete campaign progression. Unsupported
+missions can play differently or fail. Keep the Windows game for native play.
+
+**Synchronization.** The server advances a shared clock and logs authenticated
+orders in memory. Each client replays the same ordered input, checks unit
+ownership and runs the simulation locally. A returning browser can prepare
+its files again and replay the active battle while the room remains open.
+This is suitable for trusted friends. Fog is a display feature. There is no
+anti-cheat, drift detection or recovery after server restart.
 
 ### Windows server shortcut
 
-The packaged preview includes Python and the compiled WebAssembly reader.
-Extract it on the server. Run **Start map room.cmd**, select the archive
+Run **TA-COOP-Browser-Battles.exe** on the Windows server. The portable
+executable unpacks into a temporary directory for the session. Only the
+server needs Tailscale. For the ZIP alternative, follow these steps.
+Extract it on the server. Run **Start battle room.cmd**, select the archive
 folder and choose **Yes** for an internet invitation. Only the server
 needs Tailscale. On first use follow any Funnel approval prompt in the
 console. The launcher checks existing routes, chooses free HTTPS port
@@ -173,7 +206,19 @@ For the simulated proxy regression tests run
    expansions, then offer an opt-in release. Preserve the Windows launcher
    as fallback until this works end to end.
 
+To build the portable executable, extract TA-COOP-Browser-Battles.zip to a
+fresh folder. From the repository root run the following with absolute paths.
+
+```sh
+makensis -DPAYLOAD=/absolute/folder -DOUTPUT=/absolute/TA-COOP-Browser-Battles.exe tools/coop/web/battle_room.nsi
+```
+
 ## Regression check
+
+Run `node tools/coop/web/check_battle.cjs` for production, combat, fog,
+ownership, AI and replay. The browser test additionally exercises the three
+modes on demo AC01 and checks the transition to AC02 when both maps exist.
+
 
 ```sh
 python -m pip install ziglang==0.14.1

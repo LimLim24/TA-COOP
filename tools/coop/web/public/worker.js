@@ -111,6 +111,7 @@ function picture(map) {
   try {
     terrain = openTerrain(map);
     p.world = { width: terrain.width, height: terrain.height };
+    p.scenario = scenario(map);
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) throw error;
     p.warning = error.message;
@@ -263,4 +264,110 @@ function openTerrain(map) {
     ]);
   }
   return { map, width, height, render };
+}
+
+// Read the selected map's scenario and unit definitions from local mounts.
+function scenario(map) {
+  const text = (path) => {
+    const n = reader.find(path);
+    return n > 0 && n <= 2 * 1024 * 1024
+      ? new TextDecoder("windows-1252").decode(reader.read(path))
+      : "";
+  };
+  const fields = (t) =>
+    Object.fromEntries(
+      Array.from(t.matchAll(/(\w+)\s*=\s*([^;{}\n]*)/g), (m) => [
+        m[1].toLowerCase(),
+        m[2].trim(),
+      ]),
+    );
+  const [head, ...parts] = text("maps/" + map + ".ota")
+    .replace(/\/\/[^\n]*/g, "")
+    .split(/\[schema\s*\d+\]/i);
+  const schemas = parts.slice(0, 10).map((t) => ({
+    type: fields(t.split("[")[0]).type,
+    units: Array.from(t.matchAll(/\[unit\d+\]\s*\{([^{}]*)\}/gi), (m) =>
+      fields(m[1]),
+    ).slice(0, 800),
+    starts: Array.from(t.matchAll(/\[special\d+\]\s*\{([^{}]*)\}/gi), (m) =>
+      fields(m[1]),
+    ).filter((x) => /^startpos/i.test(x.specialwhat)),
+  }));
+  const names = new Set([
+    "armcom",
+    "corcom",
+    "armsolar",
+    "corsolar",
+    "armmex",
+    "cormex",
+    "armvp",
+    "corvp",
+    "armllt",
+    "corllt",
+    "armfav",
+    "corfav",
+    "armstump",
+    "corraid",
+    "armpw",
+    "corak",
+    "armrock",
+    "corstorm",
+    "armap",
+    "corap",
+    "armfig",
+    "corveng",
+    "armrad",
+    "corrad",
+  ]);
+  const portraits = {};
+  for (const name of names) {
+    const file = "unitpics/" + name + ".pcx",
+      n = reader.find(file);
+    if (n > 897 && n < 65536) portraits[name] = portrait(reader.read(file));
+  }
+  for (const s of schemas)
+    for (const u of s.units)
+      if (/^[a-z0-9_]{1,40}$/i.test(u.unitname) && names.size < 256)
+        names.add(u.unitname.toLowerCase());
+  const stats = {};
+  for (const name of names) {
+    const d = fields(text("units/" + name + ".fbi"));
+    if (d.unitname) stats[name] = d;
+  }
+  return { header: fields(head), schemas, stats, portraits };
+}
+
+// Original build-panel portraits are 96-square indexed PCX images.
+function portrait(bytes) {
+  const palette = bytes.length - 768;
+  if (
+    bytes[0] !== 10 ||
+    bytes[2] !== 1 ||
+    bytes[3] !== 8 ||
+    bytes[65] !== 1 ||
+    bytes[66] !== 96 ||
+    bytes[67] ||
+    bytes[palette - 1] !== 12
+  )
+    return null;
+  const out = new Uint8ClampedArray(96 * 96 * 4);
+  let p = 128,
+    j = 0;
+  while (p < palette - 1 && j < out.length) {
+    let x = bytes[p++],
+      length = 1;
+    if (x >= 192) {
+      length = x & 63;
+      x = bytes[p++];
+    }
+    if (!length || j + length * 4 > out.length || p > palette - 1) return null;
+    const at = palette + x * 3;
+    while (length--) {
+      out[j++] = bytes[at];
+      out[j++] = bytes[at + 1];
+      out[j++] = bytes[at + 2];
+      out[j++] = 255;
+    }
+  }
+  return j === out.length ? out : null;
 }

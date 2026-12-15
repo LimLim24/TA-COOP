@@ -437,3 +437,161 @@ select {
 #login label {
   margin-top: 10px;
 }
+#battlePanel label {
+  margin: 6px 0;
+  font-size: 12px;
+  color: #b3c3ca;
+}
+#battlePanel select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 8px;
+  font-size: 14px;
+}
+.options,
+.commands,
+#choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+#battlePanel p {
+  line-height: 1.4;
+  font-size: 13px;
+}
+#battlePanel button:not(.primary) {
+  padding: 9px 4px;
+  font-size: 13px;
+}
+#battlePanel button:hover {
+  border-color: var(--gold);
+}
+#stock {
+  padding: 12px;
+  background: #0c161b;
+  color: #ffcb65;
+  font: bold 14px monospace;
+}
+#choices button {
+  text-transform: capitalize;
+}
+#choices small {
+  display: block;
+  letter-spacing: 0;
+  color: #aac0ca;
+  margin-top: 4px;
+}
+#result {
+  font-size: 22px;
+  margin-top: 12px;
+}
+#start {
+  margin-top: 8px;
+}
+#field.battling {
+  cursor: crosshair;
+}
+#end,
+#surrender {
+  color: #ffac92;
+}
+#battlePanel [hidden] {
+  display: none;
+}
+#choices canvas {
+  float: left;
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+}
+#battlePanel #help {
+  font-size: 12px;
+}
+@media (min-width: 881px) {
+  aside:has(#live:not([hidden])) {
+    padding: 14px;
+    max-height: calc(100vh - 122px);
+    overflow: auto;
+  }
+}
+/* Keep commands and build options within reach on laptop displays. */
+body:has(#live:not([hidden])) header {
+  height: 52px;
+  margin-bottom: 12px;
+}
+#room:has(#live:not([hidden]))
+  :is(
+    aside > hr,
+    aside > small,
+    aside > h2,
+    #battlePanel > small,
+    #battlePanel > hr,
+    .bottom,
+    #map
+  ) {
+  display: none;
+}
+#room:has(#live:not([hidden])) .players {
+  display: flex;
+  gap: 10px;
+  border-bottom: 1px solid var(--edge);
+}
+#room:has(#live:not([hidden])) .players div {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 0 0 8px;
+}
+#room:has(#live:not([hidden])) .players b {
+  font-size: 11px;
+}
+#room:has(#live:not([hidden])) .bar {
+  padding: 10px 18px;
+}
+#room:has(#live:not([hidden])) .bar > div {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#room:has(#live:not([hidden])) .bar h2 {
+  margin: 0;
+  font-size: 18px;
+}
+#room:has(#live:not([hidden])) #role {
+  color: var(--gold);
+}
+#live p {
+  margin: 7px 0;
+}
+#choices small {
+  font-size: 10px;
+  letter-spacing: -0.25px;
+}
+#battlePanel button:not(.primary) {
+  padding: 6px 3px;
+}
+#live .commands {
+  grid-template-columns: repeat(3, 1fr);
+}
+#live #attack {
+  grid-column: span 2;
+}
+#result {
+  margin-top: 8px;
+}
+#live #stock {
+  padding: 7px;
+}
+@media (min-width: 881px) {
+  #room:has(#live:not([hidden])) #maps {
+    grid-template-rows: auto minmax(430px, calc(100dvh - 160px));
+  }
+  aside:has(#live:not([hidden])) {
+    max-height: calc(100vh - 108px);
+  }
+}

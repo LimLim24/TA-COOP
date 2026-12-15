@@ -147,6 +147,72 @@ def check_room(host, guest, origin, synthetic, invites):
         )
 
 
+def check_battles(host, guest):
+    def accept_dialog(dialog):
+        dialog.accept()
+
+    host.select_option("#map", "AC01")
+    for page in [host, guest]:
+        expect(page.locator("#field")).to_have_attribute(
+            "data-map", "AC01", timeout=15000
+        )
+        page.on("dialog", accept_dialog)
+    for mode in ["duel", "skirmish", "campaign"]:
+        host.select_option("#mode", mode)
+        host.select_option("#speed", "2")
+        host.click("#start")
+        for page in (host, guest):
+            expect(page.locator("#live")).to_be_visible(timeout=8000)
+            expect(page.locator("#result")).to_contain_text("×")
+        if mode == "campaign":
+            expect(guest.locator("#objective")).to_contain_text("beacon")
+            assert host.evaluate("mapData.scenario.schemas[0].units.length") > 20
+        else:
+            host.click('[data-product="mine"]')
+            host.click(
+                "#field",
+                position={
+                    "x": host.locator("#field").bounding_box()["width"] / 2 + 40,
+                    "y": host.locator("#field").bounding_box()["height"] / 2,
+                },
+            )
+            expect(host.locator("#picked")).to_contain_text("mine")
+
+        guest.click("#army")
+        guest.click("#attack")
+        guest.click("#field")
+        guest.click("#pause")
+        for page in [host, guest]:
+            expect(page.locator("#result")).to_have_text("Paused")
+        host.click("#pause")
+        expect(guest.locator("#result")).to_contain_text("×")
+        if mode == "campaign":
+            guest.click("#army")
+            guest.evaluate(
+                """()=>{const [_,x,y]=mapData.scenario.header.moveunittoradius.split(",");
+            game.click([Math.round(x*65535/mapData.world.width),Math.round(y*65535/mapData.world.height)],{button:2},1)}"""
+            )
+            for page in [host, guest]:
+                expect(page.locator("#result")).to_have_text("Victory", timeout=35000)
+            host.click("#nextMission")
+            expect(guest.locator("#field")).to_have_attribute(
+                "data-map", "AC02", timeout=10000
+            )
+        else:
+            guest.click("#surrender")
+            expect(guest.locator("#result")).to_have_text("Defeat")
+            expect(host.locator("#result")).to_have_text(
+                "Victory" if mode == "duel" else "Defeat"
+            )
+            host.click("#end")
+        for page in [host, guest]:
+            expect(page.locator("#live")).to_be_hidden()
+        print("Two browsers finished", mode, flush=True)
+
+    for h in (host, guest):
+        h.remove_listener("dialog", accept_dialog)
+
+
 def check(folder, wasm, chromium, native, synthetic=False):
     codes = [secrets.token_urlsafe(24)] * 2
     invites = [secrets.token_urlsafe(24) for _ in server.SEATS]
@@ -220,6 +286,9 @@ def check(folder, wasm, chromium, native, synthetic=False):
                 )
                 extra.close()
                 check_room(*hosts, origin, synthetic, invites)
+                if "AC01" in hosts[0].locator("#map option").all_text_contents():
+                    check_battles(*hosts)
+
                 page.reload()
                 page.click("#sync")
                 expect(page.locator("#report")).to_contain_text(

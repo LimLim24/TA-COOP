@@ -7,9 +7,10 @@ SPDX-License-Identifier: GPL-3.0-only
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>TA-COOP · Campaign room</title>
+    <title>TA-COOP · Battle room</title>
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/atlas.js"></script>
+    <script defer src="/battle.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -25,8 +26,8 @@ SPDX-License-Identifier: GPL-3.0-only
           height="700"
           aria-hidden="true"
         ></canvas>
-        <small>CAMPAIGN ROOM &nbsp; / &nbsp; 02 PLAYERS</small>
-        <h1>Plan your mission</h1>
+        <small>BATTLE ROOM &nbsp; / &nbsp; 02 PLAYERS</small>
+        <h1>Join the battle</h1>
         <p id="intro">Enter your name and the room password.</p>
         <label for="playerName">Display name</label>
         <input
@@ -48,7 +49,7 @@ SPDX-License-Identifier: GPL-3.0-only
       </form>
       <div id="room" hidden>
         <aside>
-          <small>CAMPAIGN ROOM</small>
+          <small>BATTLE ROOM</small>
           <h2>Squad</h2>
           <div class="players">
             <div>
@@ -59,20 +60,115 @@ SPDX-License-Identifier: GPL-3.0-only
             </div>
           </div>
           <hr />
-          <h2>Game files</h2>
-          <p id="summary"></p>
-          <progress id="progress" max="1" value="0"></progress>
-          <p id="report" role="status">
-            Files stay in this browser after sign-out. Only use a trusted
-            computer.
-          </p>
-          <button class="primary" id="sync">Prepare this computer</button>
-          <details>
-            <summary>Archive details</summary>
-            <ul id="files"></ul>
-            <p id="order"></p>
-            <button id="clear">Clear local files</button>
-          </details>
+          <section id="battlePanel" hidden>
+            <small>BROWSER BATTLES · ALPHA</small>
+            <div id="setup">
+              <label
+                >Game mode<select id="mode">
+                  <option value="skirmish">Allied skirmish</option>
+                  <option value="duel">Deathmatch · 1 v 1</option>
+                  <option value="campaign">Campaign co-op</option>
+                </select></label
+              >
+              <p id="modeNote"></p>
+              <div class="options">
+                <label
+                  >Host<select id="sideA">
+                    <option>ARM</option>
+                    <option>CORE</option>
+                  </select></label
+                >
+                <label
+                  >Guest<select id="sideB">
+                    <option>CORE</option>
+                    <option>ARM</option>
+                  </select></label
+                >
+                <label
+                  >Computer<select id="difficulty">
+                    <option>Easy</option>
+                    <option selected>Medium</option>
+                    <option>Hard</option>
+                  </select></label
+                >
+                <label
+                  >Starting stock<select id="resources">
+                    <option>500</option>
+                    <option selected>1000</option>
+                    <option>5000</option>
+                  </select></label
+                >
+                <label
+                  >Unit cap<select id="limit">
+                    <option>50</option>
+                    <option selected>100</option>
+                    <option>200</option>
+                  </select></label
+                >
+                <label
+                  >Speed<select id="speed">
+                    <option value="1">1×</option>
+                    <option value="2">2×</option>
+                  </select></label
+                >
+                <label
+                  >Victory<select id="victory">
+                    <option value="commander">Commander</option>
+                    <option value="annihilation">Annihilation</option>
+                  </select></label
+                >
+                <label
+                  >Fog of war<select id="fog">
+                    <option value="on">On</option>
+                    <option value="off">Off</option>
+                  </select></label
+                >
+              </div>
+              <button id="start" class="primary">Start battle</button>
+            </div>
+            <p id="waiting">Waiting for the host to start.</p>
+            <div id="live" hidden>
+              <h2 id="result"></h2>
+              <button hidden id="nextMission" class="primary">
+                Next mission
+              </button>
+              <p id="objective"></p>
+              <div id="stock"></div>
+              <p id="picked"></p>
+              <div id="choices"></div>
+              <p id="help">
+                Drag to select. Right-click to move. Pan with arrows or middle
+                drag. Ctrl + number saves a group. A attack · S stop · P patrol
+                · H home.
+              </p>
+              <div class="commands">
+                <button id="army">Army</button><button id="home">Base</button
+                ><button id="stop">Stop</button
+                ><button id="attack">Attack move</button
+                ><button id="patrol">Patrol</button
+                ><button id="pause">Pause</button
+                ><button id="surrender">Concede</button
+                ><button id="end">End battle</button>
+              </div>
+            </div>
+            <hr />
+          </section>
+          <div id="storage">
+            <h2>Game files</h2>
+            <p id="summary"></p>
+            <progress id="progress" max="1" value="0"></progress>
+            <p id="report" role="status">
+              Files stay in this browser after sign-out. Only use a trusted
+              computer.
+            </p>
+            <button class="primary" id="sync">Prepare this computer</button>
+            <details>
+              <summary>Archive details</summary>
+              <ul id="files"></ul>
+              <p id="order"></p>
+              <button id="clear">Clear local files</button>
+            </details>
+          </div>
         </aside>
         <div id="stage">
           <div id="empty">
@@ -120,8 +216,8 @@ SPDX-License-Identifier: GPL-3.0-only
       </div>
       <p id="error" role="alert"></p>
       <footer>
-        Mission planning preview &nbsp; · &nbsp; Units and gameplay are still in
-        development.
+        Browser alpha · Simplified rules and tactical symbols. Original mission
+        scripts and saves are unavailable.
       </footer>
     </main>
   </body>

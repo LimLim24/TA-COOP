@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
-function makeAtlas(request, mark) {
+function makeAtlas(request, mark, render, boxSelect) {
   const get = (id) => document.getElementById(id);
   const field = get("field"),
     pins = get("pins"),
@@ -36,6 +36,21 @@ function makeAtlas(request, mark) {
       (field.width / scale) * u,
       (field.height / scale) * v,
     );
+    render(ctx, box, { x, y, scale, u, v });
+    if (drag?.area && drag.end) {
+      ctx.save();
+      ctx.translate(field.width / 2, field.height / 2);
+      ctx.strokeStyle = "#8efcd2";
+      ctx.fillStyle = "#8efcd227";
+      const rect = [
+        ...drag.pos,
+        drag.end[0] - drag.pos[0],
+        drag.end[1] - drag.pos[1],
+      ];
+      ctx.fillRect(...rect);
+      ctx.strokeRect(...rect);
+      ctx.restore();
+    }
     for (const [seat, point] of Object.entries(markers)) {
       const px = (point[0] / 65535) * world.width,
         py = (point[1] / 65535) * world.height;
@@ -115,9 +130,16 @@ function makeAtlas(request, mark) {
     }
   };
   field.onpointerdown = (e) => {
-    if (!world || e.button !== 0 || !e.isPrimary) return;
+    if (!world || (e.button !== 0 && e.button !== 1) || !e.isPrimary) return;
     field.setPointerCapture(e.pointerId);
-    drag = { pos: position(e), x, y, moved: false, id: e.pointerId };
+    drag = {
+      area: e.button === 0 && field.classList.contains("battling"),
+      pos: position(e),
+      x,
+      y,
+      moved: false,
+      id: e.pointerId,
+    };
   };
   field.onpointermove = (e) => {
     if (!drag || drag.id !== e.pointerId) return;
@@ -126,12 +148,25 @@ function makeAtlas(request, mark) {
       dy = b - drag.pos[1];
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
+    if (drag.area) {
+      drag.end = [a, b];
+      overlay();
+      return;
+    }
     x = drag.x - dx / scale;
     y = drag.y - dy / scale;
     paint();
   };
   field.onpointerup = (e) => {
     if (!drag || drag.id !== e.pointerId) return;
+    if (drag.area && drag.moved) {
+      const pos = ([a, b]) => ({ x: x + a / scale, y: y + b / scale });
+      const start = pos(drag.pos);
+      drag = null;
+      boxSelect(start, pos(position(e)), e.shiftKey);
+      overlay();
+      return;
+    }
     const click = !drag.moved;
     drag = null;
     if (!click || !world || busy) return;
@@ -139,7 +174,20 @@ function makeAtlas(request, mark) {
       u = (x + a / scale) / world.width,
       v = (y + b / scale) / world.height;
     if (u >= 0 && u < 1 && v >= 0 && v < 1)
-      mark([Math.round(u * 65535), Math.round(v * 65535)]);
+      mark([Math.round(u * 65535), Math.round(v * 65535)], e, scale);
+  };
+  field.oncontextmenu = (e) => {
+    if (!world) return;
+    e.preventDefault();
+    const [a, b] = position(e);
+    mark(
+      [
+        clamp(Math.round(((x + a / scale) / world.width) * 65535), 0, 65535),
+        clamp(Math.round(((y + b / scale) / world.height) * 65535), 0, 65535),
+      ],
+      e,
+      scale,
+    );
   };
   field.onlostpointercapture = () => {
     drag = null;
@@ -223,6 +271,14 @@ function makeAtlas(request, mark) {
       bounds.height = mh;
       resize();
     },
+    focus(a, b) {
+      x = a;
+      y = b;
+      scale = Math.max(min, 1);
+      fit = false;
+      paint();
+    },
+    repaint: overlay,
     show(data) {
       markers = data;
       overlay();

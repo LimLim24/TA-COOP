@@ -1,6 +1,6 @@
 # Two-player campaign co-op
 
-[Browser prototype and Fable handoff](web/README.md) • Two private logins, shared map selection, local terrain rendering and player pins. Browser gameplay is still in development.
+[Browser prototype and Fable handoff](web/README.md) • Two invitation links and a shared password. Browser alpha with simplified campaign battles, allied skirmish and deathmatch.
 
 ## Install the Windows app
 

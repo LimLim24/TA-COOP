@@ -175,3 +175,49 @@ class AccessTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             room.choose_port({"TCP": {"10000": {}, "8443": {}}})
+
+    def test_battle_commands(self):
+        svc = self.http.service
+        host = self.login(HOST, "host")
+        guest = self.login(GUEST, "guest")
+        common = {"version": svc.manifest["version"], "revision": 0}
+
+        def post(path, player=HOST, **data):
+            return self.request(
+                player, path, dict(common, **data), host if player == HOST else guest
+            )[0]
+
+        self.assertEqual(post("/ready"), 200)
+        self.assertEqual(post("/select", map="Test"), 200)
+        common["revision"] = svc.revision
+        options = dict(
+            mode="duel",
+            difficulty="Medium",
+            host="ARM",
+            guest="CORE",
+            fog=True,
+            resources=500,
+            limit=100,
+            victory="commander",
+            speed=1,
+        )
+        self.assertEqual(post("/start", settings=options), 409)
+        self.assertEqual(post("/ready", GUEST), 200)
+        self.assertEqual(post("/start", GUEST, settings=options), 409)
+        self.assertEqual(post("/start", settings=dict(options, limit=999)), 409)
+        self.assertEqual(post("/start", settings=options), 200)
+        self.assertEqual(post("/turn", cursor=0), 409)
+        common["revision"] = svc.revision
+        self.assertEqual(post("/select", map="Other"), 409)
+        self.assertEqual(post("/turn", cursor=0), 200)
+        order = dict(op="move", ids=[1, 2], point=[300, 900], kind="")
+        self.assertEqual(post("/order", GUEST, **dict(order, ids=[False])), 409)
+        self.assertEqual(post("/order", GUEST, **dict(order, point=[0, -1])), 409)
+        self.assertEqual(post("/order", GUEST, seat="host", **order), 200)
+        self.assertEqual(svc.battle.orders[0][1], "guest")
+        self.assertEqual(post("/turn", cursor=2), 409)
+        self.assertEqual(post("/pause", GUEST), 200)
+        self.assertEqual(post("/order", **order), 409)
+        self.assertEqual(post("/end", GUEST), 409)
+        self.assertEqual(post("/end"), 200)
+        self.assertIsNone(svc.battle)

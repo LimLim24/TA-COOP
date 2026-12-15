@@ -28,6 +28,7 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s tools/coop
       - run: python -m unittest discover -s tools/coop/web
+      - run: node tools/coop/web/check_battle.cjs
       # The browser's archive reader against the engine's own, on made-up
       # archives: no browser and no game data.
       - name: Hold the browser's archive reader to the engine

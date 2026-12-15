@@ -28,11 +28,13 @@ def build():
         PYTHON,
         "7e10570ab4d0c7b21560f86ddf8b2214f4192a9ec4428c57b8250adab68755cd",
     )
-    with zipfile.ZipFile("TA-COOP-Map-Room.zip", "w", zipfile.ZIP_DEFLATED) as out:
+    with zipfile.ZipFile("TA-COOP-Browser-Battles.zip", "w", zipfile.ZIP_DEFLATED) as out:
         for name in ("LICENSE", "COPYRIGHT", "build-web/reader.wasm"):
             out.write(ROOT / name, name)
         for name in (
             "room.py",
+            "battle.py",
+            "public/battle.js",
             "server.py",
             "README.md",
             "public/index.html",
@@ -48,12 +50,12 @@ def build():
             for item in archive:
                 if item.isfile():
                     out.writestr(item.name, archive.extractfile(item).read())
-        out.writestr("Start map room.cmd", START.replace("\n", "\r\n"))
+        out.writestr("Start battle room.cmd", START.replace("\n", "\r\n"))
         out.writestr(
             "Start here.txt",
-            """TA-COOP   /   Shared map preview for Windows x64
+            """TA-COOP   /   Browser Battles alpha for Windows x64
 
-Extract the whole folder on your Windows server. Run Start map room.cmd.
+Extract the whole folder on your Windows server. Run Start battle room.cmd.
 Choose a folder of game archives that both players may download and keep.
 Choose Yes to create internet links. Only the server needs Tailscale.
 Follow the console prompt if Tailscale needs first-time Funnel approval.
@@ -68,12 +70,18 @@ both secrets can take a free seat and download files. Sign out to switch
 devices. End room stops sharing. Restart for new links and a new password.
 Use Clear local files before signing out to remove cached downloads.
 
-Map viewing and shared pins work. No mission simulation or unit controls yet.
+Host chooses a map and mode once both players have prepared their files.
+Use Campaign co-op on a mission with starting units, Allied skirmish for
+two bases against AI, or Deathmatch for a duel. Click Start battle.
+Click or drag to select. Right-click to move. A for attack move, S to stop.
+Middle drag or use arrow keys to pan. Select a commander to construct.
+This alpha uses simplified combat, movement, mission goals and AI.
+The full native simulation, scripts and save games are unavailable.
 Game files are not included. Source and licence information:
-https://github.com/LimLim24/TA-COOP/tree/invite-room
+https://github.com/LimLim24/TA-COOP/tree/browser-battles
 """ + PYTHON,
         )
-    with zipfile.ZipFile("TA-COOP-Map-Room.zip") as check:
+    with zipfile.ZipFile("TA-COOP-Browser-Battles.zip") as check:
         if check.testzip() is not None:
             raise ValueError("Corrupt room package")
 
