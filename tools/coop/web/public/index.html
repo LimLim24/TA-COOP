@@ -11,6 +11,8 @@ SPDX-License-Identifier: GPL-3.0-only
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/atlas.js"></script>
     <script defer src="/battle.js"></script>
+    <script defer src="/units.js"></script>
+    <script defer src="/play.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -137,16 +139,50 @@ SPDX-License-Identifier: GPL-3.0-only
               <div id="stock"></div>
               <p id="picked"></p>
               <div id="choices"></div>
-              <p id="help">
-                Drag to select. Right-click to move. Pan with arrows or middle
-                drag. Ctrl + number saves a group. A attack · S stop · P patrol
-                · H home.
-              </p>
+              <details id="help">
+                <summary>Controls (Total Annihilation’s defaults)</summary>
+                <p>
+                  <b>Left click</b> selects a unit, or orders the selection:
+                  move on the ground, attack on an enemy. <b>Shift</b>-click
+                  adds or removes a unit; <b>double-click</b> selects that type
+                  on screen. <b>Drag</b> a box to select (Shift toggles the
+                  units in it). <b>Right click</b> cancels an armed order, or
+                  drops the selection. <b>Ctrl</b>+right drag moves the view; so
+                  do the arrow keys and the minimap.
+                </p>
+                <p>
+                  <b>M</b> move · <b>A</b> attack · <b>P</b> patrol ·
+                  <b>G</b> guard · <b>S</b> stop · <b>F</b> fire state ·
+                  <b>V</b> move state · <b>Ctrl</b>+click force-fires ·
+                  <b>Shift</b> queues orders and keeps an order armed ·
+                  <b>Esc</b> cancels · <b>Ctrl+D</b> self-destruct.
+                </p>
+                <p>
+                  <b>Ctrl+1–9</b> makes a group, <b>Alt+1–9</b> selects it
+                  (twice centres on it), <b>Alt+Shift+1–9</b> adds it.
+                  <b>Ctrl+A</b> all · <b>Ctrl+B</b> builders ·
+                  <b>Ctrl+F</b> factories · <b>Ctrl+V</b> aircraft ·
+                  <b>Ctrl+S</b> on screen · <b>Ctrl+C</b> commander ·
+                  <b>Ctrl+Z</b> same type · <b>Home</b> centre ·
+                  <b>F5–F8</b> views (Ctrl sets). Some browsers keep Ctrl or Alt
+                  with a number for their tabs: use full screen (⛶) there.
+                </p>
+                <p>
+                  Build menu: <b>1–9</b> or <b>,</b> <b>.</b> change page,
+                  <b>B</b>/<b>O</b> build and orders. A factory's picture: click
+                  adds one, Shift five, right click takes off. A builder's
+                  picture: place it on the map, Shift for more.
+                </p>
+              </details>
               <div class="commands">
                 <button id="army">Army</button><button id="home">Base</button
-                ><button id="stop">Stop</button
-                ><button id="attack">Attack move</button
+                ><button id="stop">Stop</button><button id="move">Move</button
+                ><button id="attack">Attack</button
                 ><button id="patrol">Patrol</button
+                ><button id="guard">Guard</button
+                ><button id="fireState">Fire state</button
+                ><button id="moveState">Move state</button
+                ><button id="symbols">Symbols</button
                 ><button id="pause">Pause</button
                 ><button id="surrender">Concede</button
                 ><button id="restart" hidden>Restart</button
@@ -218,8 +254,11 @@ SPDX-License-Identifier: GPL-3.0-only
       </div>
       <p id="error" role="alert"></p>
       <footer>
-        Browser alpha · Simplified rules and tactical symbols. Original mission
-        scripts and saves are unavailable.
+        <span id="footnote"
+          >Browser alpha · Units, build menus, pictures and models come from
+          your archives; movement, combat and economy are simplified.</span
+        >
+        Original mission scripts and saves are unavailable.
       </footer>
     </main>
   </body>

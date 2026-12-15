@@ -227,12 +227,141 @@ def check_room(host, guest, origin, synthetic, invites):
 
 
 def reach_beacon(page):
-    """Send the army to the mission's beacon, as a right-click there would."""
+    """Send the army to the mission's beacon, as a left click there would.
+
+    The click lands 48 pixels below the beacon's middle, inside its radius:
+    a click on a unit of the player's own standing there selects it.
+    """
     page.click("#army")
     page.evaluate(
         """()=>{const [_,x,y]=mapData.scenario.header.moveunittoradius.split(",");
-    game.click([Math.round(x*65535/mapData.world.width),Math.round(y*65535/mapData.world.height)],{button:2},1)}"""
+    game.click([Math.round(x*65535/mapData.world.width),Math.round((+y+48)*65535/mapData.world.height)],{button:0},1)}"""
     )
+
+
+# The page position of a unit, and of a map pixel, for the mouse.
+SCREEN = """([x, y]) => {
+  const v = atlas.view(), r = document.getElementById("field").getBoundingClientRect();
+  return [r.left + r.width / 2 + ((x - v.x) * v.scale * r.width) / v.width,
+          r.top + r.height / 2 + ((y - v.y) * v.scale * r.height) / v.height];
+}"""
+
+
+def place_first_structure(page):
+    """Place the commander's first build menu entry beside it; return its name."""
+    page.keyboard.press("Home")
+    product = page.locator("#choices [data-product]").first
+    expect(product).to_be_visible(timeout=10000)
+    name = product.get_attribute("data-product")
+    product.click()
+    com = page.evaluate(
+        "game.sim.units.find((u) => u.i === game.sim.owner(seat) && u.t.commander)"
+    )
+    x, y = page.evaluate(SCREEN, [com["x"] + 90, com["y"] + 40])
+    page.mouse.move(x, y)
+    page.mouse.click(x, y)
+    page.wait_for_function(
+        "name => game.sim.units.some((u) => u.name === name)", arg=name, timeout=10000
+    )
+    return name
+
+
+def check_controls(page):
+    """Hold the battle's mouse and keys to the game's default controls."""
+    own = "game.sim.units.filter((u) => u.i === game.sim.owner(seat))"
+    picked = lambda: page.inner_text("#picked")
+    wait = lambda js, arg=None: page.wait_for_function(js, arg=arg, timeout=10000)
+    page.keyboard.press("Home")
+    com = page.evaluate(f"{own}.find((u) => u.t.commander)")
+    title = com["title"]
+    at = lambda u: page.evaluate(SCREEN, [u["x"], u["y"]])
+    # Right click drops the selection; a left click on a unit selects it.
+    field = page.locator("#field").bounding_box()
+    blank = (field["x"] + 30, field["y"] + field["height"] - 30)
+    page.mouse.click(*blank, button="right")
+    expect(page.locator("#picked")).to_have_text("Select a unit")
+    page.mouse.click(*at(com))
+    expect(page.locator("#picked")).to_contain_text(title)
+    page.mouse.click(*blank, button="right")
+    # A drag selects what it holds.
+    x, y = at(com)
+    page.mouse.move(x - 40, y - 40)
+    page.mouse.down()
+    page.mouse.move(x + 10, y + 10)
+    page.mouse.move(x + 40, y + 40)
+    page.mouse.up()
+    expect(page.locator("#picked")).to_contain_text(title)
+    # Groups: Ctrl+1 makes one, Alt+1 selects it, twice centres the view.
+    page.keyboard.press("Control+1")
+    page.keyboard.press("Escape")
+    expect(page.locator("#picked")).to_have_text("Select a unit")
+    page.evaluate("atlas.pan(400, 300)")
+    before = page.evaluate("atlas.view()")
+    page.keyboard.press("Alt+1")
+    expect(page.locator("#picked")).to_contain_text(title)
+    page.keyboard.press("Alt+1")
+    after = page.evaluate("atlas.view()")
+    assert (after["x"], after["y"]) != (before["x"], before["y"]), (before, after)
+    # M arms Move, the right button cancels it; a left click on the ground
+    # moves, and Shift queues a second point.
+    page.keyboard.press("m")
+    expect(page.locator("#hint")).to_contain_text("MOVE")
+    page.mouse.click(*blank, button="right")
+    expect(page.locator("#hint")).not_to_contain_text("MOVE")
+    expect(page.locator("#picked")).to_contain_text(title)
+    page.mouse.click(*page.evaluate(SCREEN, [com["x"] + 200, com["y"]]))
+    wait(f"() => {own}.find((u) => u.t.commander).queue.length === 1")
+    page.wait_for_timeout(150)
+    page.keyboard.down("Shift")
+    page.mouse.click(*page.evaluate(SCREEN, [com["x"] + 200, com["y"] - 120]))
+    page.keyboard.up("Shift")
+    wait(f"() => {own}.find((u) => u.t.commander).queue.length === 2")
+    # S stops at once; F steps the fire state from fire at will to hold.
+    page.wait_for_timeout(150)
+    page.keyboard.press("s")
+    wait(f"() => {own}.find((u) => u.t.commander).queue.length === 0")
+    page.wait_for_timeout(150)
+    page.keyboard.press("f")
+    expect(page.locator("#picked")).to_contain_text("Hold fire")
+    page.wait_for_timeout(150)
+    page.keyboard.press("f")
+    expect(page.locator("#picked")).to_contain_text("Return fire")
+    # Ctrl+A selects every unit; Ctrl+C the commander alone.
+    page.keyboard.press("Control+a")
+    count = page.evaluate(f"{own}.filter((u) => u.done).length")
+    if count > 1:
+        expect(page.locator("#picked")).to_have_text(f"{count} units selected")
+    page.keyboard.press("Control+c")
+    expect(page.locator("#picked")).to_contain_text(title)
+    # Shift-click takes a selected unit out; a double-click selects its type
+    # on screen.
+    x, y = at(page.evaluate(f"{own}.find((u) => u.t.commander)"))
+    page.keyboard.down("Shift")
+    page.mouse.click(x, y)
+    page.keyboard.up("Shift")
+    expect(page.locator("#picked")).to_have_text("Select a unit")
+    page.mouse.dblclick(x, y)
+    expect(page.locator("#picked")).to_contain_text(title)
+    # The pointer shows the game's own cursors over a unit and the ground.
+    x, y = at(page.evaluate(f"{own}.find((u) => u.t.commander)"))
+    page.mouse.move(x + 3, y + 3)
+    page.mouse.move(x, y)
+    shown = page.eval_on_selector("#field", "f => f.style.cursor")
+    assert "url(" in shown and shown.endswith("pointer"), shown[-80:]
+    print(
+        "Controls: right-click deselect, click and box select, groups and recall, "
+        "armed Move and cancel, move and Shift queue, stop, fire states, Ctrl+A, "
+        "Ctrl+C, Shift-click, double-click and the game's cursors passed",
+        flush=True,
+    )
+
+
+def check_models(page):
+    """Fail unless the battle draws units with their models."""
+    page.keyboard.press("Home")
+    page.wait_for_function("() => game.models > 0", timeout=20000)
+    shown = page.evaluate("[game.models, game.sim.units.length]")
+    print(f"Models: {shown[0]} of {shown[1]} units drawn with their models", flush=True)
 
 
 def check_battles(host, guest, first="AC01", following="AC02", units=20):
@@ -256,15 +385,7 @@ def check_battles(host, guest, first="AC01", following="AC02", units=20):
             expect(guest.locator("#objective")).to_contain_text("beacon")
             assert host.evaluate("mapData.scenario.schemas[0].units.length") > units
         else:
-            host.click('[data-product="mine"]')
-            host.click(
-                "#field",
-                position={
-                    "x": host.locator("#field").bounding_box()["width"] / 2 + 40,
-                    "y": host.locator("#field").bounding_box()["height"] / 2,
-                },
-            )
-            expect(host.locator("#picked")).to_contain_text("mine")
+            place_first_structure(host)
 
         guest.click("#army")
         guest.click("#attack")
@@ -412,7 +533,7 @@ def check(folder, wasm, chromium, native, synthetic=False):
                 print("Repair:", page.inner_text("#report"))
                 assert len(requested) == 1 and not page.inner_text("#error")
                 page.on("dialog", lambda d: d.accept())
-                page.click("details summary")
+                page.click("#storage details summary")
                 page.click("#clear")
                 expect(page.locator("#report")).to_contain_text("cleared")
                 page.click("#exit")
@@ -498,7 +619,7 @@ def check_solo(folder, wasm, chromium):
                 expect(page.locator("#restart")).to_be_visible()
                 return page.evaluate(
                     """() => battleSimulation(mapData, {...lastState.battle.settings, solo: true})
-                    .units.map((u) => [u.i, u.kind])"""
+                    .units.map((u) => [u.i, u.t.commander ? "commander" : u.name])"""
                 )
 
             def end():
@@ -529,12 +650,9 @@ def check_solo(folder, wasm, chromium):
                 arg=revision,
                 timeout=8000,
             )
-            page.click('[data-product="mine"]')
-            box = page.locator("#field").bounding_box()
-            page.click(
-                "#field", position={"x": box["width"] / 2 + 40, "y": box["height"] / 2}
-            )
-            expect(page.locator("#picked")).to_contain_text("mine")
+            place_first_structure(page)
+            check_models(page)
+            check_controls(page)
             page.click("#surrender")
             expect(page.locator("#result")).to_have_text("Defeat")
             end()
@@ -610,6 +728,11 @@ if __name__ == "__main__":
                 check=True,
             )
             mission_archive(folder / "Missions.ufo")
+            # The made-up units, their menus, pictures and models.
+            subprocess.run(
+                [str(opts.native.with_name("reader-units-fixture")), str(folder)],
+                check=True,
+            )
             if not opts.solo_only:
                 check(folder, opts.wasm, opts.chromium, opts.native, True)
             check_solo(folder, opts.wasm, opts.chromium)

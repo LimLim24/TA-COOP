@@ -23,6 +23,8 @@ STATIC = {
     "/app.js": ("app.js", "text/javascript"),
     "/worker.js": ("worker.js", "text/javascript"),
     "/battle.js": ("battle.js", "text/javascript"),
+    "/units.js": ("units.js", "text/javascript"),
+    "/play.js": ("play.js", "text/javascript"),
     "/atlas.js": ("atlas.js", "text/javascript"),
     "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
@@ -452,7 +454,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            # Pointers drawn from the game's cursors are data: images.
+            "default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         )
         if cookie is not None:
             flags = (

@@ -23,11 +23,13 @@ async function sha(bytes) {
 // order, and the reader mounted on them.
 let handles = [],
   reader = null,
-  wasm = null;
+  wasm = null,
+  catalog = null;
 function close() {
   for (const handle of handles) handle.close();
   handles = [];
   reader = null;
+  catalog = null;
 }
 async function sync({ version, clear }) {
   if (!navigator.storage?.getDirectory)
@@ -121,7 +123,8 @@ function picture(map) {
 onmessage = async ({ data }) => {
   try {
     if (data.invite) inviteHeaders = { "X-Room-Invite": data.invite };
-    if (data.frame) {
+    if (data.art) art(data.art);
+    else if (data.frame) {
       if (terrain?.map === data.map) terrain.render(data.frame);
     } else if (data.map !== undefined) picture(data.map);
     else postMessage({ done: await sync(data) });
@@ -293,81 +296,32 @@ function scenario(map) {
       fields(m[1]),
     ).filter((x) => /^startpos/i.test(x.specialwhat)),
   }));
-  const names = new Set([
-    "armcom",
-    "corcom",
-    "armsolar",
-    "corsolar",
-    "armmex",
-    "cormex",
-    "armvp",
-    "corvp",
-    "armllt",
-    "corllt",
-    "armfav",
-    "corfav",
-    "armstump",
-    "corraid",
-    "armpw",
-    "corak",
-    "armrock",
-    "corstorm",
-    "armap",
-    "corap",
-    "armfig",
-    "corveng",
-    "armrad",
-    "corrad",
-  ]);
-  const portraits = {};
-  for (const name of names) {
-    const file = "unitpics/" + name + ".pcx",
-      n = reader.find(file);
-    if (n > 897 && n < 65536) portraits[name] = portrait(reader.read(file));
-  }
-  for (const s of schemas)
-    for (const u of s.units)
-      if (/^[a-z0-9_]{1,40}$/i.test(u.unitname) && names.size < 256)
-        names.add(u.unitname.toLowerCase());
-  const stats = {};
-  for (const name of names) {
-    const d = fields(text("units/" + name + ".fbi"));
-    if (d.unitname) stats[name] = d;
-  }
-  return { header: fields(head), schemas, stats, portraits };
+  // The units of the mounts, read once a mount by the engine's parsers.
+  catalog ??= reader.unitCatalog();
+  return { header: fields(head), schemas, catalog };
 }
 
-// Original build-panel portraits are 96-square indexed PCX images.
-function portrait(bytes) {
-  const palette = bytes.length - 768;
-  if (
-    bytes[0] !== 10 ||
-    bytes[2] !== 1 ||
-    bytes[3] !== 8 ||
-    bytes[65] !== 1 ||
-    bytes[66] !== 96 ||
-    bytes[67] ||
-    bytes[palette - 1] !== 12
-  )
-    return null;
-  const out = new Uint8ClampedArray(96 * 96 * 4);
-  let p = 128,
-    j = 0;
-  while (p < palette - 1 && j < out.length) {
-    let x = bytes[p++],
-      length = 1;
-    if (x >= 192) {
-      length = x & 63;
-      x = bytes[p++];
-    }
-    if (!length || j + length * 4 > out.length || p > palette - 1) return null;
-    const at = palette + x * 3;
-    while (length--) {
-      out[j++] = bytes[at];
-      out[j++] = bytes[at + 1];
-      out[j++] = bytes[at + 2];
-      out[j++] = 255;
-    }
+// Pictures the page asks for: a unit's build picture, its model drawn in
+// sixteen headings at two samples a map pixel in a team's colour, or the
+// game's pointers. Each answer names what it answers; a missing one is null.
+function art(want) {
+  if (!reader) return;
+  let image = null;
+  try {
+    if (want.picture) image = reader.unitPicture(want.picture);
+    else if (want.model)
+      image = reader.unitModel(
+        want.model,
+        want.team,
+        MODEL_HEADINGS,
+        MODEL_SAMPLES,
+      );
+    else if (want.pointer) image = reader.pointer(want.pointer);
+  } catch {
+    // The battle draws the tactical symbol in its place.
+    image = null;
   }
-  return j === out.length ? out : null;
+  postMessage({ art: { ...want, image } }, image ? [image.rgba.buffer] : []);
 }
+const MODEL_HEADINGS = 16,
+  MODEL_SAMPLES = 2;

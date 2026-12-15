@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
-function makeAtlas(request, mark, render, boxSelect) {
+// In a battle the pointer follows the game's left-click interface (see
+// play.js): the left button selects, drags a box and gives orders, the
+// right button clicks (it cancels or deselects), Ctrl and the right button
+// drag the view (mouse look), and `hover` hears every move.
+function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
   const get = (id) => document.getElementById(id);
   const field = get("field"),
     pins = get("pins"),
@@ -129,11 +133,17 @@ function makeAtlas(request, mark, render, boxSelect) {
       zoom(e.deltaY < 0 ? 1.25 : 0.8, ...position(e));
     }
   };
+  const battling = () => field.classList.contains("battling");
   field.onpointerdown = (e) => {
-    if (!world || (e.button !== 0 && e.button !== 1) || !e.isPrimary) return;
+    if (!world || !e.isPrimary) return;
+    const look = e.button === 2 && e.ctrlKey && battling();
+    const right = e.button === 2 && battling() && !look;
+    if (e.button !== 0 && e.button !== 1 && !look && !right) return;
     field.setPointerCapture(e.pointerId);
     drag = {
-      area: e.button === 0 && field.classList.contains("battling"),
+      button: e.button,
+      right,
+      area: e.button === 0 && battling(),
       pos: position(e),
       x,
       y,
@@ -142,12 +152,17 @@ function makeAtlas(request, mark, render, boxSelect) {
     };
   };
   field.onpointermove = (e) => {
+    if (world && (!drag || drag.area)) {
+      const [a, b] = position(e);
+      hover({ x: x + a / scale, y: y + b / scale }, e, scale);
+    }
     if (!drag || drag.id !== e.pointerId) return;
     const [a, b] = position(e),
       dx = a - drag.pos[0],
       dy = b - drag.pos[1];
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
+    if (drag.right) return;
     if (drag.area) {
       drag.end = [a, b];
       overlay();
@@ -163,13 +178,13 @@ function makeAtlas(request, mark, render, boxSelect) {
       const pos = ([a, b]) => ({ x: x + a / scale, y: y + b / scale });
       const start = pos(drag.pos);
       drag = null;
-      boxSelect(start, pos(position(e)), e.shiftKey);
+      boxSelect(start, pos(position(e)), e);
       overlay();
       return;
     }
-    const click = !drag.moved;
+    const click = !drag.moved && (drag.button !== 2 || drag.right);
     drag = null;
-    if (!click || !world || busy) return;
+    if (!click || !world || (busy && !battling())) return;
     const [a, b] = position(e),
       u = (x + a / scale) / world.width,
       v = (y + b / scale) / world.height;
@@ -179,6 +194,8 @@ function makeAtlas(request, mark, render, boxSelect) {
   field.oncontextmenu = (e) => {
     if (!world) return;
     e.preventDefault();
+    // A battle takes the right button's click on its release.
+    if (battling()) return;
     const [a, b] = position(e);
     mark(
       [
@@ -219,7 +236,12 @@ function makeAtlas(request, mark, render, boxSelect) {
   get("expand").onclick = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else await get("viewport").requestFullscreen();
+      else {
+        await get("viewport").requestFullscreen();
+        // In full screen the browser passes the game its Ctrl and Alt
+        // keys (groups) where it can.
+        await navigator.keyboard?.lock?.().catch(() => {});
+      }
     } catch {
       get("hint").textContent = "Full screen is unavailable in this browser.";
     }
@@ -270,6 +292,13 @@ function makeAtlas(request, mark, render, boxSelect) {
       bounds.width = mw;
       bounds.height = mh;
       resize();
+    },
+    view: () => ({ x, y, scale, width: field.width, height: field.height }),
+    pan(dx, dy) {
+      x += dx / scale;
+      y += dy / scale;
+      fit = false;
+      paint();
     },
     focus(a, b) {
       x = a;

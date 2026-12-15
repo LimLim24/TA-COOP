@@ -37,6 +37,8 @@ def build():
             "room_window.py",
             "battle.py",
             "public/battle.js",
+            "public/units.js",
+            "public/play.js",
             "server.py",
             "README.md",
             "public/index.html",

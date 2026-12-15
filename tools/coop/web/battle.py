@@ -2,6 +2,27 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Shared battle clock and bounded command history. Clients run the simulation."""
 
+import re
+
+# The orders public/battle.js applies.
+OPS = (
+    "move",
+    "stop",
+    "build",
+    "unbuild",
+    "surrender",
+    "patrol",
+    "attack",
+    "guard",
+    "firestate",
+    "movestate",
+    "selfd",
+)
+# Most units one order names: the largest unit cap.
+ORDER_UNITS = 200
+# A unit's name, as its unit file gives it, or a standing order's value.
+KIND = re.compile(r"[A-Za-z0-9_-]{0,32}")
+
 
 class Battle:
     def __init__(self, settings, now):
@@ -49,34 +70,35 @@ class Battle:
         ids = data.get("ids")
         point = data.get("point")
         kind = data.get("kind")
+        queue = data.get("queue", False)
+        target = data.get("target", 0)
         if (
-            op not in ("move", "stop", "build", "surrender", "patrol", "attack")
+            op not in OPS
             or not isinstance(ids, list)
-            or len(ids) > 40
+            or len(ids) > ORDER_UNITS
             or any(type(i) is not int or not 1 <= i <= 1000000 for i in ids)
             or not isinstance(point, list)
             or len(point) != 2
             or any(type(v) is not int or not 0 <= v <= 65535 for v in point)
-            or kind
-            not in (
-                "",
-                "solar",
-                "mine",
-                "factory",
-                "turret",
-                "scout",
-                "tank",
-                "bot",
-                "artillery",
-                "airfield",
-                "fighter",
-                "radar",
-            )
+            or not isinstance(kind, str)
+            or not KIND.fullmatch(kind)
+            or type(queue) is not bool
+            or type(target) is not int
+            or not 0 <= target <= 1000000
         ):
             raise ValueError("Invalid order.")
         self.recent[seat] = now
         self.orders.append(
-            [int(self.clock) + 1, seat, op, sorted(set(ids)), point, kind]
+            [
+                int(self.clock) + 1,
+                seat,
+                op,
+                sorted(set(ids)),
+                point,
+                kind.lower(),
+                queue,
+                target,
+            ]
         )
 
     def snapshot(self, cursor=None):

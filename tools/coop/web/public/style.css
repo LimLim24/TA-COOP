@@ -579,9 +579,6 @@ body:has(#live:not([hidden])) header {
 #live .commands {
   grid-template-columns: repeat(3, 1fr);
 }
-#live #attack {
-  grid-column: span 2;
-}
 #result {
   margin-top: 8px;
 }
@@ -595,4 +592,68 @@ body:has(#live:not([hidden])) header {
   aside:has(#live:not([hidden])) {
     max-height: calc(100vh - 108px);
   }
+}
+/* The build menu: the game's build pictures, three a row, and its pages. */
+#choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#choices .pager {
+  grid-column: span 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #b3c3ca;
+}
+#choices .pager button {
+  width: 36px;
+}
+#choices button[data-product] {
+  position: relative;
+  padding: 3px;
+  text-transform: none;
+}
+#choices button[data-product] canvas {
+  float: none;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 3px;
+  image-rendering: pixelated;
+}
+#choices button[data-product] i {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  font-style: normal;
+  background: #0c161b;
+}
+#choices button[data-product] b {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  color: #ffcb65;
+  font: bold 16px monospace;
+  text-shadow: 0 0 3px #000;
+}
+#choices button.placing,
+#live .commands button.on {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+#live .commands button.on#symbols {
+  color: #75ffd6;
+}
+#battlePanel #help summary {
+  cursor: pointer;
+  color: #b3c3ca;
+}
+#battlePanel #help p {
+  font-size: 12px;
+}
+#choices button[data-product] small {
+  font-size: 9px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
