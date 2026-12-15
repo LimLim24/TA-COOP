@@ -82,7 +82,17 @@ constexpr int32_t players = 10;
 constexpr int32_t unit_has_movement = 2;
 
 struct Unit {
-    int32_t slot, type, owner, x, z, state, order, parameter, phase, route_x, route_z;
+    int32_t slot{};
+    int32_t type{};
+    int32_t owner{};
+    int32_t x{};
+    int32_t z{};
+    int32_t state{};
+    int32_t order{};
+    int32_t parameter{};
+    int32_t phase{};
+    int32_t route_x{};
+    int32_t route_z{};
 };
 
 std::vector<Unit> units_now() {
@@ -158,7 +168,7 @@ std::string spaced(std::string word) {
 }
 
 struct Pending {
-    int32_t tick;
+    int32_t tick{};
     std::vector<std::string> words;
 };
 
