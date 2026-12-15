@@ -33,7 +33,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nsis
-          python tools/coop/web/package_room.py
+          # The engine's simulation cannot start on made-up archives, and
+          # building it takes longer than this job may: the room plays the
+          # script rules here, as it does without the engine.
+          python tools/coop/web/package_room.py --without-engine
           mkdir payload
           unzip -q TA-COOP-Browser-Battles.zip -d payload
           makensis -V2 -DPAYLOAD="$PWD/payload" -DOUTPUT="$PWD/TA-COOP-Browser-Battles.exe" tools/coop/web/battle_room.nsi

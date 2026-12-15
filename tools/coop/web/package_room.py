@@ -35,10 +35,12 @@ start "" "python\pythonw.exe" -E -s -B "tools\coop\web\room.py"
 """
 
 
-def build():
+def build(with_engine=True):
     # The engine's simulation (engine/build.sh), so packaged rooms play on
     # it: the room finds it in build-web/engine-wasm beside the reader.
-    engine = [ENGINE / file for file, _ in ENGINE_FILES.values()]
+    # Without it (--without-engine, for checks over made-up archives, on
+    # which the engine cannot start anyway) battles play the script rules.
+    engine = [ENGINE / file for file, _ in ENGINE_FILES.values()] if with_engine else []
     missing = [str(path) for path in engine if not path.is_file()]
     if missing:
         raise SystemExit(
@@ -118,4 +120,4 @@ https://github.com/LimLim24/TA-COOP/tree/browser-battles
 
 
 if __name__ == "__main__":
-    build()
+    build("--without-engine" not in sys.argv[1:])
