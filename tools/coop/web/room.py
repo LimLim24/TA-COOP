@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Launch a two-seat invitation room or a loopback preview.
+"""Launch a single-player room, a two-seat invitation room or a loopback preview.
 
 The host sees one window (room_window.py) and no console: every line this
 prints, and every line Tailscale prints, goes to the window.
@@ -100,13 +100,18 @@ def seat_states(service):
     now = time.monotonic()
     seats = {}
     with service.lock:
-        for seat in server.SEATS:
+        for seat in service.seats:
             s = service.sessions.get(seat)
             if not s or now >= s["expiry"] or now - s["last"] > 20:
                 seats[seat] = ("", "offline")
             else:
                 seats[seat] = (s["name"], "ready" if s["ready"] else "online")
     return seats
+
+
+# How the host plays: alone on this computer, with a friend over the
+# internet, or as a two-profile preview on this computer.
+MODES = ("solo", "online", "local")
 
 
 class Room:
@@ -118,8 +123,17 @@ class Room:
         self.proc = None
         self.lock = threading.Lock()
 
-    def start(self, folder, online, say):
-        """Open the room; called off the window's thread. Returns what the window shows."""
+    def start(self, folder, mode, say):
+        """Open the room; called off the window's thread. Returns what the window shows.
+
+        `mode` is one of MODES. A single-player room listens on 127.0.0.1
+        only and is entered through one-time links that `open` makes.
+        """
+        if mode not in MODES:
+            raise ValueError("Choose how to play.")
+        if mode == "solo":
+            return self._start_solo(folder, say)
+        online = mode == "online"
         password = "-".join(secrets.token_hex(3) for _ in range(3))
         invites = {secrets.token_urlsafe(24): seat for seat in server.SEATS}
         codes = {
@@ -167,6 +181,26 @@ class Room:
             return seat_states(service)
 
         return dict(rows=rows, note=note, open=links["host"], seats=seats)
+
+    def _start_solo(self, folder, say):
+        http = server.RoomServer(("127.0.0.1", 0), server.Handler)
+        with self.lock:
+            self.http = http
+        origin = f"http://127.0.0.1:{http.server_port}"
+        say("Reading the archives in " + folder)
+        service = http.service = server.Service(
+            Path(folder), None, origin, self.wasm, solo=True
+        )
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        say(f"{len(service.manifest['files'])} archive(s) ready.")
+        return dict(
+            rows=[],
+            note="Single player on this computer. Nothing is shared and no one else can join.",
+            # A fresh one-time link each time the browser is opened.
+            open=lambda: origin + "/#launch=" + service.launch_link(),
+            seats=lambda: seat_states(service),
+            solo=True,
+        )
 
     def stop(self):
         """End the server and the link, whichever were started."""

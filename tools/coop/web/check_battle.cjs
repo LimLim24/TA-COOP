@@ -47,6 +47,35 @@ assert.notEqual(g.owner("host"), g.owner("guest"));
 for (let j = 0; j < 200; j++) g.step();
 assert(g.units.some((u) => u.i === 2 && u.dest));
 assert(g.units.filter((u) => u.i === 2).length > 6);
+// Single player: the player and the computer only, each on its own start.
+const solo = battleSimulation(map, { ...rules, mode: "skirmish", solo: true });
+assert.deepEqual([...new Set(solo.units.map((u) => u.i))], [0, 2]);
+assert.equal(solo.owner("host"), 0);
+assert.notEqual(solo.team(0), solo.team(2));
+const [mine, theirs] = [0, 2].map((i) =>
+  solo.units.find((u) => u.i === i && u.kind === "commander"),
+);
+assert(solo.dist(mine, theirs) > 1000 ** 2);
+solo.apply([1, "host", "surrender", [], [0, 0], ""]);
+assert.equal(solo.winner, 1);
+// The computer builds faster on Hard and attacks the player's base.
+const pace = (difficulty) => {
+  const g = battleSimulation(map, {
+    ...rules,
+    mode: "skirmish",
+    solo: true,
+    difficulty,
+  });
+  for (let j = 0; j < 360; j++) g.step();
+  assert(g.units.some((u) => u.i === 2 && u.dest));
+  return g.units.filter((u) => u.i === 2).length;
+};
+assert(pace("Hard") > pace("Easy"));
+// A computer army left without its commander loses.
+const win = battleSimulation(map, { ...rules, mode: "skirmish", solo: true });
+win.units.find((u) => u.i === 2 && u.kind === "commander").hp = 0;
+win.step();
+assert.equal(win.winner, 0);
 console.log(
-  "Battle ownership, fog, production, combat victory, replay and AI passed",
+  "Battle ownership, fog, production, combat victory, replay, AI and single player passed",
 );

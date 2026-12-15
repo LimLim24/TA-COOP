@@ -100,12 +100,16 @@ function battleSimulation(p, c) {
     if (!units.some((u) => !u.i) || !units.some((u) => u.i))
       throw Error("This mission needs scripted reinforcements.");
   } else {
+    // Single player (c.solo) has no guest army: the computer takes the
+    // second start, opposite the player, as the guest would in a duel.
+    const pair = duel || c.solo;
     const starts = schemas.find(
-      (s) => s.starts.length >= (duel ? 2 : 3),
+      (s) => s.starts.length >= (pair ? 2 : 3),
     )?.starts;
-    for (const i of duel ? [0, 1] : [0, 1, 2]) {
+    for (const i of duel ? [0, 1] : c.solo ? [0, 2] : [0, 1, 2]) {
+      const slot = c.solo && i === 2 ? 1 : i;
       const [x, y] = (
-        duel
+        pair
           ? [
               [0.16, 0.79],
               [0.84, 0.21],
@@ -115,8 +119,8 @@ function battleSimulation(p, c) {
               [0.8, 0.82],
               [0.5, 0.15],
             ]
-      )[i];
-      const a = starts?.[i];
+      )[slot];
+      const a = starts?.[slot];
       const X = +a?.xpos || x * w,
         Y = +a?.zpos || y * h;
       spawn(i, "commander", X, Y);

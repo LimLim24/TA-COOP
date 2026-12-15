@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
-const invite = location.hash.slice(1);
+// A single-player room opens with "#launch=" and a one-time token, which
+// leaves the address at once; any other fragment is a seat invitation.
+const fragment = location.hash.slice(1);
+const launch = fragment.startsWith("launch=") ? fragment.slice(7) : "";
+const invite = launch ? "" : fragment;
+if (launch) history.replaceState(null, "", location.pathname);
 const inviteHeaders = invite ? { "X-Room-Invite": invite } : {};
 const el = (id) => document.getElementById(id);
 const ctx = el("terrain").getContext("2d");
@@ -26,11 +31,16 @@ let worker,
   selection,
   loaded = false,
   choosing = false,
-  revision = -1;
+  revision = -1,
+  solo = false;
 const atlas = makeAtlas(
   (message) => worker.postMessage(message),
   (point, e, scale) =>
-    game ? battleClick(point, e, scale) : send("/mark", { point }),
+    game
+      ? battleClick(point, e, scale)
+      : solo
+        ? undefined
+        : send("/mark", { point }),
   (...args) => game?.paint(...args),
   (...args) => game?.box(...args),
 );
@@ -61,6 +71,7 @@ async function api(path, data) {
       throw Error(
         "Check your invitation and password, or wait a minute and retry.",
       );
+    const refusal = await response.json().catch(() => ({}));
     resetBattle();
     clearInterval(timer);
     worker?.terminate();
@@ -84,6 +95,14 @@ async function api(path, data) {
     if (response.status === 403) {
       el("login").hidden = true;
       error(Error("Access denied. Check your room address."));
+    } else if (refusal.solo) {
+      // Single player has no password: only the host window lets you in.
+      el("login").hidden = true;
+      error(
+        Error(
+          "This game link has been used or has expired. Choose Open game in the TA-COOP window.",
+        ),
+      );
     }
     return null;
   }
@@ -98,9 +117,10 @@ function show(s) {
   if (!s || s.revision < revision) return;
   seat = s.seat;
   revision = s.revision;
+  if (s.solo !== solo) soloView(s.solo === true);
   el("map").dataset.revision = String(revision);
   selection = s.selection;
-  for (const key of ["host", "guest"]) {
+  for (const key of solo ? ["host"] : ["host", "guest"]) {
     el(key + "Name").textContent =
       s.names[key] || (key === "host" ? "Host" : "Guest");
     el(key).textContent = s.seats[key] + (seat === key ? " · you" : "");
@@ -109,14 +129,17 @@ function show(s) {
   if (!loaded) return;
   battleState(s);
   el("role").textContent = s.battle
-    ? { skirmish: "ALLIED SKIRMISH", duel: "DEATHMATCH", campaign: "CAMPAIGN" }[
-        s.battle.settings.mode
-      ]
+    ? {
+        skirmish: solo ? "SKIRMISH" : "ALLIED SKIRMISH",
+        duel: "DEATHMATCH",
+        campaign: "CAMPAIGN",
+      }[s.battle.settings.mode]
     : seat === "host"
       ? "CHOOSE A MAP"
       : "HOST’S SELECTION";
   el("map").disabled = seat !== "host" || choosing || !!s.battle;
   el("unmark").disabled = !s.pins[seat];
+  el("unmark").hidden ||= solo;
   atlas.show(s.pins);
   if (selection && selection !== el("map").value && !choosing) {
     el("map").value = selection;
@@ -128,13 +151,40 @@ function show(s) {
     }
   }
 }
+// Single player: one seat against the computer, so no guest, sign-out,
+// markers for a teammate or deathmatch. The server says which room it is.
+function soloView(on) {
+  solo = on;
+  el("badge").textContent = on ? "SINGLE PLAYER" : "PRIVATE SERVER";
+  el("guestSeat").hidden = on;
+  el("exit").hidden ||= on;
+  el("sideA").parentElement.firstChild.textContent = on ? "Your side" : "Host";
+  el("restart").hidden = !on;
+  const options = el("mode").options;
+  for (const option of options) {
+    if (option.value === "duel") option.hidden = option.disabled = on;
+    if (option.value === "skirmish")
+      option.textContent = on ? "Skirmish · you v computer" : "Allied skirmish";
+    if (option.value === "campaign")
+      option.textContent = on ? "Campaign" : "Campaign co-op";
+  }
+  if (on && el("mode").value === "duel") el("mode").value = "skirmish";
+  if (on && el("maps").hidden)
+    el("instruction").textContent =
+      "Prepare your files to explore the terrain and start a battle.";
+  modeInfo();
+}
 async function enter() {
+  if (launch) {
+    // Spend the one-time token before anything else asks for a session.
+    if (!(await api("/launch", { launch }))) return;
+  }
   const s = await api("/state");
   if (!s) return;
   const m = await api("/manifest");
   if (!m) return;
   el("login").hidden = true;
-  el("exit").hidden = false;
+  el("exit").hidden = s.solo === true;
   el("room").hidden = false;
   show(s);
   el("intro").textContent =
@@ -201,8 +251,9 @@ async function run(clear) {
     worker?.terminate();
     loaded = false;
     atlas.reset();
-    el("instruction").textContent =
-      "Prepare your files to explore the terrain and share markers with your teammate.";
+    el("instruction").textContent = solo
+      ? "Prepare your files to explore the terrain and start a battle."
+      : "Prepare your files to explore the terrain and share markers with your teammate.";
     el("maps").hidden = true;
     el("empty").hidden = false;
     worker = new Worker("/worker.js");
@@ -361,12 +412,16 @@ function modeInfo() {
   const mode = el("mode").value,
     mission = mode === "campaign";
   el("modeNote").textContent = mission
-    ? "Share one army. Select a mission with starting units. Only basic objectives are supported."
+    ? solo
+      ? "Command the mission's army. Select a mission with starting units. Only basic objectives are supported."
+      : "Share one army. Select a mission with starting units. Only basic objectives are supported."
     : mode === "duel"
       ? "Two opposing armies. Each player controls their own base."
-      : "Two allied bases against one computer army.";
+      : solo
+        ? "Your base against one computer army."
+        : "Two allied bases against one computer army.";
   for (const k of ["sideA", "sideB", "victory"])
-    el(k).parentElement.hidden = mission;
+    el(k).parentElement.hidden = mission || (solo && k === "sideB");
   el("difficulty").parentElement.hidden = mode === "duel";
 }
 el("mode").onchange = modeInfo;
@@ -385,7 +440,7 @@ el("start").onclick = () => {
     victory: value("victory"),
   };
   try {
-    battleSimulation(mapData, settings);
+    battleSimulation(mapData, { ...settings, solo });
   } catch (e) {
     return error(e);
   }
@@ -393,7 +448,11 @@ el("start").onclick = () => {
 };
 el("pause").onclick = () => send("/pause", {});
 el("end").onclick = () => {
-  if (confirm("End the battle for both players?")) send("/end", {});
+  if (confirm(solo ? "End the battle?" : "End the battle for both players?"))
+    send("/end", {});
+};
+el("restart").onclick = () => {
+  if (confirm("Restart this battle from the beginning?")) send("/restart", {});
 };
 function battleState(s) {
   lastState = s;
@@ -403,7 +462,9 @@ function battleState(s) {
   el("setup").hidden = on || !host;
   el("start").disabled = !Object.values(s.seats).every((v) => v === "verified");
   el("start").textContent = el("start").disabled
-    ? "Waiting for both players"
+    ? solo
+      ? "Prepare this computer first"
+      : "Waiting for both players"
     : "Start battle";
   el("live").hidden = !on;
   el("waiting").hidden = host || on;
@@ -424,7 +485,7 @@ function battleState(s) {
   )
     return;
   try {
-    game = playBattle(mapData, s.battle.settings);
+    game = playBattle(mapData, { ...s.battle.settings, solo });
     game.begin();
   } catch (e) {
     error(e);
@@ -515,11 +576,13 @@ function playBattle(p, c) {
     el("objective").textContent =
       sim.objective +
       " · " +
-      {
-        campaign: "Shared army",
-        duel: "Deathmatch",
-        skirmish: "Allied skirmish",
-      }[c.mode];
+      (solo
+        ? { campaign: "Campaign", skirmish: "Skirmish" }
+        : {
+            campaign: "Shared army",
+            duel: "Deathmatch",
+            skirmish: "Allied skirmish",
+          })[c.mode];
     el("nextMission").hidden = true;
     const mission = /^(.*?)([0-9]+)$/.exec(p.map);
     const next =
@@ -544,7 +607,8 @@ function playBattle(p, c) {
       select(own().filter((u) => u.speed && u.kind !== "commander"));
     el("stop").onclick = () => order("stop");
     el("surrender").onclick = () => {
-      if (confirm("Concede for your team?")) order("surrender");
+      if (confirm(solo ? "Concede the battle?" : "Concede for your team?"))
+        order("surrender");
     };
     for (const op of ["attack", "patrol"])
       el(op).onclick = () => {

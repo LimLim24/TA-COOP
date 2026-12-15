@@ -1,17 +1,96 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Run a two-client smoke test over a private directory without publishing any data."""
+"""Run a two-client smoke test and a single-player test over a private directory.
+
+No data is published: the rooms listen on loopback only.
+"""
 
 import argparse
+import re
 import secrets
+import struct
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
 from hashlib import sha256
 from playwright.sync_api import sync_playwright, expect
 
+import room
 import server
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "boneyards"))
+from build_coreprime_ccx import write_hpi
+
+# Units of the made-up missions on each difficulty: (name, x, y, player).
+MISSION_UNITS = {
+    "Easy": [("armcom", 300, 1700, 1), ("armpw", 360, 1640, 1)],
+    "Medium": [("armcom", 300, 1700, 1), ("armpw", 360, 1640, 1)]
+    + [("armpw", 420, 1640, 1)],
+    "Hard": [("armcom", 300, 1700, 1), ("armpw", 360, 1640, 1)]
+    + [("armpw", 420, 1640, 1), ("armpw", 480, 1640, 1)],
+}
+ENEMY = ("corllt", 1800, 300, 2)
+
+
+def mission_map(seed):
+    """A 2048-pixel square map of one tile, with a minimap."""
+    columns = 64
+    grid = 64
+    pixels = grid + columns * columns * 2
+    minimap = pixels + 1024
+    header = struct.pack(
+        "<16I",
+        0x2000,
+        columns * 2,
+        columns * 2,
+        grid,
+        0,
+        pixels,
+        1,
+        0,
+        0,
+        0,
+        minimap,
+        1,
+        0,
+        0,
+        0,
+        0,
+    )
+    return (
+        header
+        + bytes(columns * columns * 2)
+        + bytes([90 + seed]) * 1024
+        + struct.pack("<2I", 16, 16)
+        + bytes((seed + i) % 256 for i in range(256))
+    )
+
+
+def mission_archive(path):
+    """Write two numbered missions with starting units and a beacon objective."""
+    files = []
+    for number in (1, 2):
+        schemas = "".join(
+            f"\t[Schema {n}]\n\t{{\n\t\tType={level};\n\t\t[units]\n\t\t{{\n"
+            + "".join(
+                f"\t\t\t[unit{j}]{{Unitname={u};XPos={x};ZPos={y};Player={who};}}\n"
+                for j, (u, x, y, who) in enumerate(MISSION_UNITS[level] + [ENEMY])
+            )
+            + "\t\t}\n\t}\n"
+            for n, level in enumerate(MISSION_UNITS)
+        )
+        description = (
+            f"[GlobalHeader]\n{{\n\tmissionname=Fixture mission {number};\n"
+            "\tplanet=Fixture;\n\tsize=4 x 4;\n"
+            "\tmoveunittoradius=armpw,520,1520,150;\n" + schemas + "}\n"
+        )
+        files += [
+            (f"maps/FX0{number}.ota", description.encode()),
+            (f"maps/FX0{number}.tnt", mission_map(number)),
+        ]
+    path.write_bytes(write_hpi(files))
 
 
 def check_maps(page, folder, native):
@@ -147,14 +226,23 @@ def check_room(host, guest, origin, synthetic, invites):
         )
 
 
-def check_battles(host, guest):
+def reach_beacon(page):
+    """Send the army to the mission's beacon, as a right-click there would."""
+    page.click("#army")
+    page.evaluate(
+        """()=>{const [_,x,y]=mapData.scenario.header.moveunittoradius.split(",");
+    game.click([Math.round(x*65535/mapData.world.width),Math.round(y*65535/mapData.world.height)],{button:2},1)}"""
+    )
+
+
+def check_battles(host, guest, first="AC01", following="AC02", units=20):
     def accept_dialog(dialog):
         dialog.accept()
 
-    host.select_option("#map", "AC01")
+    host.select_option("#map", first)
     for page in [host, guest]:
         expect(page.locator("#field")).to_have_attribute(
-            "data-map", "AC01", timeout=15000
+            "data-map", first, timeout=15000
         )
         page.on("dialog", accept_dialog)
     for mode in ["duel", "skirmish", "campaign"]:
@@ -166,7 +254,7 @@ def check_battles(host, guest):
             expect(page.locator("#result")).to_contain_text("×")
         if mode == "campaign":
             expect(guest.locator("#objective")).to_contain_text("beacon")
-            assert host.evaluate("mapData.scenario.schemas[0].units.length") > 20
+            assert host.evaluate("mapData.scenario.schemas[0].units.length") > units
         else:
             host.click('[data-product="mine"]')
             host.click(
@@ -187,16 +275,12 @@ def check_battles(host, guest):
         host.click("#pause")
         expect(guest.locator("#result")).to_contain_text("×")
         if mode == "campaign":
-            guest.click("#army")
-            guest.evaluate(
-                """()=>{const [_,x,y]=mapData.scenario.header.moveunittoradius.split(",");
-            game.click([Math.round(x*65535/mapData.world.width),Math.round(y*65535/mapData.world.height)],{button:2},1)}"""
-            )
+            reach_beacon(guest)
             for page in [host, guest]:
                 expect(page.locator("#result")).to_have_text("Victory", timeout=35000)
             host.click("#nextMission")
             expect(guest.locator("#field")).to_have_attribute(
-                "data-map", "AC02", timeout=10000
+                "data-map", following, timeout=10000
             )
         else:
             guest.click("#surrender")
@@ -286,8 +370,11 @@ def check(folder, wasm, chromium, native, synthetic=False):
                 )
                 extra.close()
                 check_room(*hosts, origin, synthetic, invites)
-                if "AC01" in hosts[0].locator("#map option").all_text_contents():
+                listed = hosts[0].locator("#map option").all_text_contents()
+                if "AC01" in listed:
                     check_battles(*hosts)
+                elif "FX01" in listed:
+                    check_battles(*hosts, "FX01", "FX02", 2)
 
                 page.reload()
                 page.click("#sync")
@@ -336,6 +423,160 @@ def check(folder, wasm, chromium, native, synthetic=False):
             http.shutdown()
 
 
+def check_solo(folder, wasm, chromium):
+    """Play single player in one browser, opened the way the launcher opens it."""
+    said = []
+    host = room.Room(wasm)
+    profile = tempfile.TemporaryDirectory()
+    try:
+        shown = host.start(str(folder), "solo", said.append)
+        link = shown["open"]()
+        origin = link.split("/#")[0]
+        assert re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+/#launch=[\w-]{43}", link)
+        assert host.http.server_address[0] == "127.0.0.1"
+        with sync_playwright() as pw:
+            # A profile on disk, as a player's browser has: its storage may
+            # hold a whole game's archives, which a private window's may not.
+            browser = pw.chromium.launch_persistent_context(
+                profile.name, executable_path=chromium, headless=True
+            )
+            page = browser.new_page()
+            page.on("pageerror", lambda e: print(e))
+            page.on("dialog", lambda d: d.accept())
+            page.goto(link)
+            # Signed in at once: no password, no name, no guest.
+            page.wait_for_selector("#room", timeout=8000)
+            assert page.locator("#login").is_hidden()
+            assert "launch" not in page.url, page.url
+            expect(page.locator("#badge")).to_have_text("SINGLE PLAYER")
+            for hidden in ("#guestSeat", "#exit", "#sideB"):
+                expect(page.locator(hidden)).to_be_hidden()
+            assert shown["seats"]()["host"][1] == "online"
+            # The same link in another browser profile is refused.
+            stranger = pw.chromium.launch(executable_path=chromium, headless=True)
+            other = stranger.new_page()
+            other.goto(link)
+            expect(other.locator("#error")).to_contain_text("used or has expired")
+            assert other.locator("#login").is_hidden()
+            assert other.request.get(origin + "/manifest").status == 401
+            stranger.close()
+            page.click("#sync")
+            expect(page.locator("#sync")).to_be_enabled(timeout=600000)
+            print("Single player:", page.inner_text("#report"), flush=True)
+            assert "entries read locally" in page.inner_text("#report")
+            assert not page.inner_text("#error")
+            assert shown["seats"]()["host"][1] == "ready"
+            listed = page.locator("#map option").all_text_contents()
+            mission = "AC01" if "AC01" in listed else "FX01"
+            following = "AC02" if mission == "AC01" else "FX02"
+            skirmish = next(
+                (m for m in ("Base", "Painted Desert") if m in listed),
+                next(m for m in listed if not re.fullmatch(r"[A-Z]{2}[0-9]+", m)),
+            )
+            assert (
+                page.evaluate("""() => [...document.getElementById("mode").options]
+                .filter((o) => !o.disabled).map((o) => o.value)""")
+                == ["skirmish", "campaign"]
+            )
+
+            def choose(name):
+                page.select_option("#map", name)
+                expect(page.locator("#field")).to_have_attribute(
+                    "data-map", name, timeout=30000
+                )
+                expect(page.locator("#battlePanel")).to_be_visible(timeout=10000)
+
+            def start(mode, difficulty):
+                page.select_option("#mode", mode)
+                page.select_option("#difficulty", difficulty)
+                page.select_option("#speed", "2")
+                page.click("#start")
+                expect(page.locator("#live")).to_be_visible(timeout=8000)
+                expect(page.locator("#result")).to_contain_text("×", timeout=8000)
+                for hidden in ("#unmark", "#guestSeat", "#exit"):
+                    expect(page.locator(hidden)).to_be_hidden()
+                expect(page.locator("#restart")).to_be_visible()
+                return page.evaluate(
+                    """() => battleSimulation(mapData, {...lastState.battle.settings, solo: true})
+                    .units.map((u) => [u.i, u.kind])"""
+                )
+
+            def end():
+                page.click("#end")
+                expect(page.locator("#live")).to_be_hidden()
+
+            choose(skirmish)
+            page.select_option("#mode", "skirmish")
+            expect(page.locator("#sideA")).to_be_visible()
+            expect(page.locator("#sideB")).to_be_hidden()
+            units = start("skirmish", "Hard")
+            assert {i for i, _ in units} == {0, 2}, units
+            assert [k for i, k in units if i == 2].count("commander") == 1
+            page.click("#pause")
+            expect(page.locator("#result")).to_have_text("Paused")
+            tick = page.evaluate("lastState.battle.tick")
+            page.wait_for_timeout(1500)
+            assert page.evaluate("lastState.battle.tick") == tick
+            page.click("#pause")
+            expect(page.locator("#result")).to_contain_text("×")
+            page.wait_for_function(
+                "tick => lastState.battle.tick > tick + 10", arg=tick, timeout=8000
+            )
+            revision = page.evaluate("revision")
+            page.click("#restart")
+            page.wait_for_function(
+                "r => revision > r && lastState.battle.tick < 15",
+                arg=revision,
+                timeout=8000,
+            )
+            page.click('[data-product="mine"]')
+            box = page.locator("#field").bounding_box()
+            page.click(
+                "#field", position={"x": box["width"] / 2 + 40, "y": box["height"] / 2}
+            )
+            expect(page.locator("#picked")).to_contain_text("mine")
+            page.click("#surrender")
+            expect(page.locator("#result")).to_have_text("Defeat")
+            end()
+            print("Single player skirmish on", skirmish, "passed", flush=True)
+
+            if mission not in listed:
+                print("Single player campaign: not run, the folder has no AC01 or FX01")
+                browser.close()
+                return
+            choose(mission)
+            counts = {}
+            for level in ("Easy", "Hard"):
+                counts[level] = sum(1 for i, _ in start("campaign", level) if i == 0)
+                expect(page.locator("#objective")).to_contain_text("beacon")
+                end()
+            if mission == "FX01":
+                assert counts == {"Easy": 2, "Hard": 4}, counts
+            start("campaign", "Medium")
+            reach_beacon(page)
+            expect(page.locator("#result")).to_have_text("Victory", timeout=60000)
+            expect(page.locator("#nextMission")).to_be_visible()
+            page.click("#nextMission")
+            expect(page.locator("#field")).to_have_attribute(
+                "data-map", following, timeout=30000
+            )
+            expect(page.locator("#live")).to_be_hidden()
+            start("campaign", "Easy")
+            page.click("#surrender")
+            expect(page.locator("#result")).to_have_text("Defeat")
+            end()
+            print(
+                f"Single player campaign: {mission} on Easy and Hard "
+                f"({counts['Easy']} and {counts['Hard']} units), victory, "
+                f"next mission {following}, defeat passed",
+                flush=True,
+            )
+            browser.close()
+    finally:
+        host.stop()
+        profile.cleanup()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, nargs="?")
@@ -347,9 +588,16 @@ if __name__ == "__main__":
         default=Path("build-web/reader-native"),
         help="the reader built for this machine by build.sh --native, to compare maps with",
     )
+    parser.add_argument(
+        "--solo-only",
+        action="store_true",
+        help="run only the single-player check, which downloads the folder once",
+    )
     opts = parser.parse_args()
     if opts.folder:
-        check(opts.folder, opts.wasm, opts.chromium, opts.native)
+        if not opts.solo_only:
+            check(opts.folder, opts.wasm, opts.chromium, opts.native)
+        check_solo(opts.folder, opts.wasm, opts.chromium)
     else:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "archives"
@@ -361,4 +609,7 @@ if __name__ == "__main__":
                 ],
                 check=True,
             )
-            check(folder, opts.wasm, opts.chromium, opts.native, True)
+            mission_archive(folder / "Missions.ufo")
+            if not opts.solo_only:
+                check(folder, opts.wasm, opts.chromium, opts.native, True)
+            check_solo(folder, opts.wasm, opts.chromium)

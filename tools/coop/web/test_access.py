@@ -167,6 +167,42 @@ class AccessTests(unittest.TestCase):
         )
         self.assertEqual(self.request(None, "/login", data, invite="second")[0], 200)
 
+    def test_no_single_player_in_two_seat_rooms(self):
+        svc = self.http.service
+        self.assertFalse(svc.solo)
+        with self.assertRaises(ValueError):
+            svc.launch_link()
+        self.assertIsNone(svc.enter("anything"))
+        self.assertEqual(self.request(HOST, "/launch", {"launch": "x"})[0], 404)
+        svc.accounts = {}
+        svc.invites = {"first": "host", "second": "guest"}
+        self.assertEqual(
+            self.request(None, "/launch", {"launch": "x"}, invite="first")[0], 404
+        )
+        # A remote address never makes a single-player room.
+        folder = Path(svc.locations[next(iter(svc.locations))][0]).parent
+        for origin in (ORIGIN, "http://localhost:8085", "http://127.0.0.1"):
+            with self.assertRaises(ValueError):
+                server.Service(folder, None, origin, folder / "reader.wasm", solo=True)
+        with self.assertRaises(ValueError):
+            server.Service(
+                folder,
+                None,
+                "http://127.0.0.1:8085",
+                folder / "reader.wasm",
+                invites={"a": "host", "b": "guest"},
+                solo=True,
+            )
+        self.assertFalse(
+            server.Service(
+                folder,
+                svc.keys,
+                "http://127.0.0.1:8085",
+                folder / "reader.wasm",
+                solo=1,
+            ).solo
+        )
+
     def test_reserved_ports(self):
         self.assertEqual(room.choose_port({"TCP": {"443": {}}}), 10000)
         self.assertEqual(
@@ -205,6 +241,7 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(post("/ready", GUEST), 200)
         self.assertEqual(post("/start", GUEST, settings=options), 409)
         self.assertEqual(post("/start", settings=dict(options, limit=999)), 409)
+        self.assertEqual(post("/start", settings=dict(options, solo=True)), 409)
         self.assertEqual(post("/start", settings=options), 200)
         self.assertEqual(post("/turn", cursor=0), 409)
         common["revision"] = svc.revision
@@ -216,6 +253,7 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(post("/order", GUEST, seat="host", **order), 200)
         self.assertEqual(svc.battle.orders[0][1], "guest")
         self.assertEqual(post("/turn", cursor=2), 409)
+        self.assertEqual(post("/restart"), 409)
         self.assertEqual(post("/pause", GUEST), 200)
         self.assertEqual(post("/order", **order), 409)
         self.assertEqual(post("/end", GUEST), 409)
@@ -238,7 +276,7 @@ class LocalRoomTests(unittest.TestCase):
         said = []
         local = room.Room(self.wasm)
         self.addCleanup(local.stop)
-        shown = local.start(str(self.folder), False, said.append)
+        shown = local.start(str(self.folder), "local", said.append)
         labels = [label for label, _ in shown["rows"]]
         self.assertEqual(labels, ["Local address", "Host password", "Guest password"])
         origin = dict(shown["rows"])["Local address"]
@@ -263,6 +301,178 @@ class LocalRoomTests(unittest.TestCase):
     def test_folder_without_archives(self):
         local = room.Room(self.wasm)
         with self.assertRaises(ValueError):
-            local.start(str(self.folder), False, lambda line: None)
+            local.start(str(self.folder), "solo", lambda line: None)
         local.stop()
         self.assertIsNone(local.http)
+
+
+class SoloTests(unittest.TestCase):
+    """A single-player room as the launcher opens it, reached over HTTP."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        (folder / "data.hpi").write_bytes(b"HAPI\x00\x00\x01\x00fixture")
+        wasm = folder / "reader.wasm"
+        wasm.write_bytes(b"fixture")
+        self.room = room.Room(wasm)
+        self.addCleanup(self.room.stop)
+        self.shown = self.room.start(str(folder), "solo", lambda line: None)
+        self.service = self.room.http.service
+        self.origin = self.shown["open"]().split("/#")[0]
+
+    def link(self):
+        url = self.shown["open"]()
+        self.assertTrue(url.startswith(self.origin + "/#launch="), url)
+        return url.split("#launch=")[1]
+
+    def request(self, path, body=None, cookie="", host=None, origin=None, extra=()):
+        conn = HTTPConnection(*self.room.http.server_address, timeout=3)
+        try:
+            conn.putrequest("POST" if body is not None else "GET", path, skip_host=True)
+            conn.putheader("Host", host or self.origin.split("//")[1])
+            for key, value in extra:
+                conn.putheader(key, value)
+            if cookie:
+                conn.putheader("Cookie", cookie)
+            payload = None
+            if body is not None:
+                payload = json.dumps(body).encode()
+                conn.putheader("Content-Type", "application/json")
+                conn.putheader("Origin", origin or self.origin)
+                conn.putheader("Content-Length", str(len(payload)))
+            conn.endheaders(payload)
+            r = conn.getresponse()
+            data = r.read()
+            return r.status, r.getheader("Set-Cookie", ""), data
+        finally:
+            conn.close()
+
+    def enter(self, token):
+        status, cookie, _ = self.request("/launch", {"launch": token})
+        return status, cookie.split(";")[0]
+
+    def test_room(self):
+        self.assertTrue(self.service.solo)
+        self.assertEqual(self.room.http.server_address[0], "127.0.0.1")
+        self.assertRegex(self.origin, r"^http://127[.]0[.]0[.]1:[0-9]+$")
+        self.assertEqual(self.shown["rows"], [])
+        self.assertEqual(self.shown["seats"](), {"host": ("", "offline")})
+        # Every link is new and none is a password shown in the window.
+        self.assertNotEqual(self.link(), self.link())
+
+    def test_launch_once(self):
+        token = self.link()
+        status, cookie = self.enter(token)
+        self.assertEqual(status, 200)
+        self.assertTrue(cookie.startswith("ta_solo="))
+        status, header, _ = self.request("/state", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.enter(token)[0], 401)
+        self.assertEqual(self.request("/state", cookie=cookie)[0], 200)
+        self.assertEqual(self.shown["seats"](), {"host": ("You", "online")})
+
+    def test_wrong_or_late_token(self):
+        token = self.link()
+        status, _, body = self.request("/launch", {"launch": token + "x"})
+        self.assertEqual((status, json.loads(body)), (401, {"solo": True}))
+        # A wrong try uses up the pending link.
+        self.assertEqual(self.enter(token)[0], 401)
+        for value in (None, 7, ["x"], "é"):
+            self.link()
+            self.assertEqual(self.enter(value)[0], 401)
+        older, newer = self.link(), self.link()
+        self.assertEqual(self.enter(older)[0], 401)
+        token = self.link()
+        late = server.time.monotonic() + server.LAUNCH_SECONDS + 1
+        with patch.object(server.time, "monotonic", return_value=late):
+            self.assertEqual(self.enter(token)[0], 401)
+        self.assertEqual(self.request("/state")[0], 401)
+        self.assertEqual(self.request("/manifest")[0], 401)
+
+    def test_remote_requests(self):
+        token = self.link()
+        port = self.origin.rsplit(":", 1)[1]
+        for host in ("localhost:" + port, "127.0.0.1", "example.org:" + port):
+            self.assertEqual(
+                self.request("/launch", {"launch": token}, host=host)[0], 403
+            )
+        for origin in ("http://localhost:" + port, "null", "https://example.org"):
+            self.assertEqual(
+                self.request("/launch", {"launch": token}, origin=origin)[0], 403
+            )
+        for header in (
+            ("Tailscale-User-Login", "one@example.org"),
+            ("X-Room-Invite", "first"),
+            ("X-Forwarded-For", "203.0.113.9"),
+            ("Forwarded", "for=203.0.113.9"),
+        ):
+            self.assertEqual(
+                self.request("/launch", {"launch": token}, extra=[header])[0], 403
+            )
+        # Refused before the token was looked at, so it still works once.
+        status, cookie = self.enter(token)
+        self.assertEqual(status, 200)
+        for header in (("Tailscale-User-Login", "one@example.org"),):
+            for path in ("/", "/state", "/manifest"):
+                self.assertEqual(
+                    self.request(path, cookie=cookie, extra=[header])[0], 403
+                )
+        self.assertEqual(self.request("/state", cookie=cookie, host="x:1")[0], 403)
+        # No password sign-in, so no guest seat to take.
+        body = {"code": "anything", "name": "Ben"}
+        self.assertEqual(self.request("/login", body)[0], 404)
+        self.assertEqual(self.service.login("anything", "local"), None)
+        self.assertEqual(set(self.service.sessions), {"host"})
+
+    def test_battle(self):
+        status, cookie = self.enter(self.link())
+        svc = self.service
+        common = {"version": svc.manifest["version"], "revision": 0}
+
+        def post(path, **data):
+            status, _, body = self.request(path, dict(common, **data), cookie)
+            return status, json.loads(body or b"{}")
+
+        status, state = post("/ready")
+        self.assertEqual(status, 200)
+        self.assertTrue(state["solo"])
+        self.assertEqual(state["seats"], {"host": "verified"})
+        self.assertEqual(post("/select", map="Test")[0], 200)
+        common["revision"] = svc.revision
+        options = dict(
+            mode="duel",
+            difficulty="Hard",
+            host="CORE",
+            guest="ARM",
+            fog=True,
+            resources=500,
+            limit=100,
+            victory="commander",
+            speed=2,
+        )
+        status, state = post("/start", settings=options)
+        self.assertEqual(
+            (status, state["error"]), (409, "Deathmatch needs two players.")
+        )
+        for mode in ("skirmish", "campaign"):
+            status, state = post("/start", settings=dict(options, mode=mode))
+            self.assertEqual(status, 200)
+            self.assertEqual(state["battle"]["settings"]["mode"], mode)
+            common["revision"] = svc.revision
+            order = dict(op="move", ids=[1], point=[300, 900], kind="")
+            self.assertEqual(post("/order", **order)[0], 200)
+            self.assertEqual(post("/pause")[1]["battle"]["paused"], True)
+            self.assertEqual(post("/order", **order)[0], 409)
+            self.assertEqual(post("/pause")[1]["battle"]["paused"], False)
+            status, state = post("/restart")
+            self.assertEqual(status, 200)
+            self.assertEqual(state["revision"], common["revision"] + 1)
+            self.assertEqual(svc.battle.orders, [])
+            self.assertEqual(svc.battle.settings["mode"], mode)
+            common["revision"] = svc.revision
+            self.assertEqual(post("/turn", cursor=0)[0], 200)
+            self.assertEqual(post("/end")[0], 200)
+            self.assertIsNone(svc.battle)
+            common["revision"] = svc.revision

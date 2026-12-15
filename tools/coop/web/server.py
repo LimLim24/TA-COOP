@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Private two-seat archive service. Bind only to loopback behind the selected Tailscale proxy."""
+"""Private archive service for two seats, or one in single player. Bind only to loopback."""
 
 import argparse
 from battle import Battle
@@ -28,6 +28,22 @@ STATIC = {
     "/style.css": ("style.css", "text/css"),
 }
 SEATS = ("host", "guest")
+# A single-player launch link works once, within this many seconds of the
+# host window making it.
+LAUNCH_SECONDS = 120
+# Headers a proxy or a remote client adds. A single-player room is never
+# reached through a proxy, so a request carrying any of them is refused.
+REMOTE_HEADERS = (
+    "Tailscale-User-Login",
+    "Tailscale-User-Name",
+    "Tailscale-User-Profile-Pic",
+    "X-Room-Invite",
+    "Forwarded",
+    "X-Forwarded-For",
+    "X-Forwarded-Host",
+    "X-Forwarded-Proto",
+    "X-Real-IP",
+)
 
 
 def generate(path):
@@ -90,11 +106,40 @@ def player_logins(origin, host=None, guest=None):
 
 
 class Service:
+    """The room's archives, sessions and battle.
+
+    `solo` makes a single-player room: one seat, no passwords, entered only
+    through `launch_link` tokens. It is fixed when the service is made and
+    nothing a client sends changes it.
+    """
+
     def __init__(
-        self, folder, keys, origin, wasm, host=None, guest=None, *, invites=None
+        self,
+        folder,
+        keys,
+        origin,
+        wasm,
+        host=None,
+        guest=None,
+        *,
+        invites=None,
+        solo=False,
     ):
         self.invites = invites
-        if invites is not None:
+        self.solo = solo is True
+        self.seats = ("host",) if self.solo else SEATS
+        self.launch = None
+        if self.solo:
+            if (
+                not re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]{1,5}", origin)
+                or invites is not None
+                or host is not None
+                or guest is not None
+                or keys is not None
+            ):
+                raise ValueError("Invalid single-player room")
+            self.accounts = {}
+        elif invites is not None:
             if (
                 not re.fullmatch(r"https://[a-z0-9.-]+[.]ts[.]net:(8443|10000)", origin)
                 or set(invites.values()) != set(SEATS)
@@ -107,7 +152,9 @@ class Service:
         else:
             self.accounts = player_logins(origin, host, guest)
         self.cookie = (
-            "__Host-ta_room" if self.accounts or self.invites else "ta_session"
+            "__Host-ta_room"
+            if self.accounts or self.invites
+            else "ta_solo" if self.solo else "ta_session"
         )
         self.keys = keys
         self.origin = origin
@@ -123,7 +170,62 @@ class Service:
         self.failures = {key: deque() for key in (*SEATS, "local")}
         self.lock = threading.Lock()
 
+    def launch_link(self):
+        """Make a fresh single-player launch token; any earlier one stops working."""
+        if not self.solo:
+            raise ValueError("Only a single-player room has launch links.")
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            self.launch = (
+                sha256(token.encode()).hexdigest(),
+                time.monotonic() + LAUNCH_SECONDS,
+            )
+        return token
+
+    def enter(self, token):
+        """Exchange a launch token for the single seat's session token, once.
+
+        Any attempt uses up the pending token, right or wrong, so a token is
+        never tried twice.
+        """
+        if not self.solo or not isinstance(token, str) or not token.isascii():
+            return None
+        now = time.monotonic()
+        with self.lock:
+            pending, self.launch = self.launch, None
+            if (
+                pending is None
+                or now >= pending[1]
+                or not secrets.compare_digest(
+                    pending[0], sha256(token.encode()).hexdigest()
+                )
+            ):
+                return None
+            session = secrets.token_urlsafe(32)
+            self.sessions["host"] = dict(
+                token=session,
+                name="You",
+                expiry=now + 8 * 3600,
+                last=now,
+                activity=now,
+                ready=False,
+            )
+            return session
+
+    def present(self, now):
+        """Whether every seat of the room is prepared and here."""
+        return all(
+            (s := self.sessions.get(k))
+            and s["ready"]
+            and now - s["last"] < 5
+            and now - s["activity"] < 1800
+            and now < s["expiry"]
+            for k in self.seats
+        )
+
     def login(self, code, identity, name=""):
+        if self.solo:
+            return None
         if (self.accounts or self.invites) and identity not in SEATS:
             return None
         if not isinstance(name, str):
@@ -193,51 +295,52 @@ class Service:
                 if action == "/ready":
                     current["ready"] = version == self.manifest["version"]
                 if self.battle:
-                    self.battle.update(
-                        now,
-                        all(
-                            (s := self.sessions.get(k))
-                            and s["ready"]
-                            and now - s["last"] < 5
-                            and now - s["activity"] < 1800
-                            and now < s["expiry"]
-                            for k in SEATS
-                        ),
-                    )
+                    self.battle.update(now, self.present(now))
                     if action in ("/select", "/mark"):
                         raise ValueError("End the battle before changing the map.")
-                if action in ("/start", "/end", "/pause", "/order", "/turn"):
+                if action in (
+                    "/start",
+                    "/end",
+                    "/pause",
+                    "/order",
+                    "/turn",
+                    "/restart",
+                ):
                     if (
                         version != self.manifest["version"]
                         or data.get("revision") != self.revision
                         or not current["ready"]
                     ):
                         raise ValueError("Refresh the room and prepare both computers.")
-                    if seat != "host" and action in ("/start", "/end"):
+                    if seat != "host" and action in ("/start", "/end", "/restart"):
                         raise ValueError("Only the host can start or end battles.")
+                    if action == "/restart" and not self.solo:
+                        raise ValueError("Restart is only in single player.")
                     if action == "/start":
-                        if (
-                            self.battle
-                            or not self.selection
-                            or not all(
-                                (s := self.sessions.get(k))
-                                and s["ready"]
-                                and now - s["last"] < 5
-                                and now - s["activity"] < 1800
-                                and now < s["expiry"]
-                                for k in SEATS
-                            )
-                        ):
+                        if self.battle or not self.selection or not self.present(now):
                             raise ValueError(
-                                "Select a map and prepare both players first."
+                                "Select a map and prepare your files first."
+                                if self.solo
+                                else "Select a map and prepare both players first."
                             )
-                        self.battle = Battle(data.get("settings"), now)
+                        settings = data.get("settings")
+                        if (
+                            self.solo
+                            and isinstance(settings, dict)
+                            and settings.get("mode") == "duel"
+                        ):
+                            raise ValueError("Deathmatch needs two players.")
+                        self.battle = Battle(settings, now)
                         self.pins.clear()
                         self.revision += 1
                     elif not self.battle:
                         raise ValueError("Battle ended.")
                     elif action == "/end":
                         self.battle = None
+                        self.revision += 1
+                    elif action == "/restart":
+                        self.battle = Battle(self.battle.settings, now)
+                        self.pins.clear()
                         self.revision += 1
                     elif action == "/pause":
                         self.battle.paused = not self.battle.paused
@@ -281,7 +384,7 @@ class Service:
                         else:
                             raise ValueError("Invalid marker.")
                 seats = {}
-                for key in SEATS:
+                for key in self.seats:
                     s = self.sessions.get(key)
                     seats[key] = (
                         "offline"
@@ -300,6 +403,7 @@ class Service:
                     selection=self.selection,
                     revision=self.revision,
                     pins=self.pins.copy(),
+                    solo=self.solo,
                 )
             return None
 
@@ -369,12 +473,19 @@ class Handler(BaseHTTPRequestHandler):
         except (CookieError, KeyError):
             return ""
 
+    def unsigned(self):
+        """The body of a refusal for want of a session: a single-player page says so."""
+        return {"solo": True} if self.server.service.solo else {}
+
     def permitted(self):
         service = self.server.service
         if self.client_address[0] != "127.0.0.1" or self.headers.get_all("Host") != [
             urlsplit(service.origin).netloc
         ]:
             return False
+        if service.solo:
+            self.identity = "local"
+            return not any(key in self.headers for key in REMOTE_HEADERS)
         if service.invites:
             # URL fragments stay in the browser. Require the matching secret
             # on every API request, even with a valid session cookie.
@@ -417,7 +528,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, RecursionError):
             return self.reply(400, {})
+        if self.path == "/launch":
+            if not service.solo:
+                return self.reply(404, {})
+            token = service.enter(data.get("launch"))
+            if not token:
+                return self.reply(401, {"solo": True})
+            return self.reply(200, {"ok": True}, cookie=token)
         if self.path == "/login":
+            if service.solo:
+                return self.reply(404, {})
             try:
                 token = service.login(
                     data.get("code"), self.identity, data.get("name", "")
@@ -438,6 +558,7 @@ class Handler(BaseHTTPRequestHandler):
             "/turn",
             "/end",
             "/pause",
+            "/restart",
         ):
             return self.reply(404, {})
         try:
@@ -447,7 +568,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             return self.reply(409, {"error": str(error)})
         if not state:
-            return self.reply(401, {})
+            return self.reply(401, self.unsigned())
         return self.reply(200, state, cookie="" if self.path == "/logout" else None)
 
     def do_GET(self):
@@ -460,7 +581,7 @@ class Handler(BaseHTTPRequestHandler):
         action = "/transfer" if self.path.startswith("/chunk/") else ""
         state = service.state(self.token(), self.identity, action)
         if not state:
-            return self.reply(401, {})
+            return self.reply(401, self.unsigned())
         if self.path == "/state":
             return self.reply(200, state)
         if self.path == "/manifest":

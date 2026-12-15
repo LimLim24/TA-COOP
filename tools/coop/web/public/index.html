@@ -16,7 +16,8 @@ SPDX-License-Identifier: GPL-3.0-only
   <body>
     <header>
       <strong><i></i>TA<span> / </span>CO-OP</strong
-      ><small>PRIVATE SERVER</small><button id="exit" hidden>Sign out</button>
+      ><small id="badge">PRIVATE SERVER</small
+      ><button id="exit" hidden>Sign out</button>
     </header>
     <main>
       <form id="login" hidden>
@@ -55,7 +56,7 @@ SPDX-License-Identifier: GPL-3.0-only
             <div>
               <em>01</em> <span id="hostName">Host</span> <b id="host"></b>
             </div>
-            <div>
+            <div id="guestSeat">
               <em>02</em> <span id="guestName">Guest</span> <b id="guest"></b>
             </div>
           </div>
@@ -148,6 +149,7 @@ SPDX-License-Identifier: GPL-3.0-only
                 ><button id="patrol">Patrol</button
                 ><button id="pause">Pause</button
                 ><button id="surrender">Concede</button
+                ><button id="restart" hidden>Restart</button
                 ><button id="end">End battle</button>
               </div>
             </div>

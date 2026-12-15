@@ -51,14 +51,35 @@ its files again and replay the active battle while the room remains open.
 This is suitable for trusted friends. Fog is a display feature. There is no
 anti-cheat, drift detection or recovery after server restart.
 
+### Single player
+
+Run **Start battle room.cmd** (or the portable executable), choose the
+archive folder and **Single player**, then **Play**. The default browser
+opens the room on 127.0.0.1 already signed in: no password, display name,
+Tailscale, Funnel, guest seat or second tab. Skirmish puts your base
+against one computer army; campaign plays a mission's starting units at
+the chosen difficulty, with Next mission after a victory. Pause, Restart
+and End battle work with the one seat. Deathmatch, the guest seat and
+markers are hidden.
+
+The window makes a fresh launch link each time it opens the browser:
+`http://127.0.0.1:PORT/#launch=TOKEN`. The page exchanges the token once
+for a session cookie within two minutes and removes it from the address.
+Any second use, wrong token or late token is refused, and Open game in the
+window makes a new one. Single player is a property the server is started
+with (`Service(..., solo=True)`, only for a 127.0.0.1 origin). No request
+can turn it on. A single-player room has no password sign-in and refuses
+any request with the wrong Host or Origin, or with Tailscale identity,
+invitation or forwarding headers.
+
 ### Windows server shortcut
 
 Run **TA-COOP-Browser-Battles.exe** on the Windows server. The portable
 executable unpacks into a temporary directory for the session. Only the
 server needs Tailscale. For the ZIP alternative, follow these steps.
 Extract it on the server. Run **Start battle room.cmd**. The host sees one
-window and no console: choose the archive folder and **Internet
-invitation**, then **Open room**. Only the server needs Tailscale. On
+window and no console: choose the archive folder and **Host online**, then
+**Open room**. Only the server needs Tailscale. On
 first use the window shows Tailscale's Funnel approval address and a button
 that opens it. The launcher checks existing routes, chooses free HTTPS port
 10000 or 8443 and runs a foreground [Funnel](https://tailscale.com/docs/features/tailscale-funnel)
@@ -77,7 +98,8 @@ rotate on restart. **End room** closes the listener and stops the Funnel
 process. Cached files persist. Use **Clear local files** before leaving
 a shared PC. Funnel bandwidth limits may slow the first download.
 
-Choose **No** for a local-only preview with separate passwords. Build
+Choose **Local two-player preview** for a local-only room with separate
+passwords. Build
 the package with `python tools/coop/web/package_room.py` after building
 the reader. The manual server below retains the older private Serve mode.
 
@@ -247,7 +269,16 @@ python tools/coop/web/check_browser.py /path/to/private-archives
 python -m unittest discover -s tools/coop
 ```
 
-The smoke test uses two isolated headless Chromium contexts on loopback.
+The smoke test uses two isolated headless Chromium contexts on loopback,
+then plays single player in one more, opened through a launch link from
+the launcher's own `Room`: sign-in without a prompt, a refused second use
+of the link, skirmish against the computer only, pause, restart, defeat,
+campaign difficulty, victory, Next mission and defeat. The made-up folder
+gains two numbered missions, FX01 and FX02, so the two-player battles run
+too. With AC01 present they use AC01 and AC02. `--solo-only` skips the
+two-player part, which downloads the folder twice. The single-player
+browser keeps its files in a profile on disk, because a private context's
+storage can be too small for a whole installation.
 It checks unauthenticated denial, both seats, local parsing, the map list
 and up to three drawn minimaps against the native reader pixel for pixel
 (after `build.sh --native`), warm reuse, one damaged block, cache deletion

@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""The host's window: choose the archives, open the room, hand out its links, end it.
+"""The host's window: choose the archives, play alone or open a room, end it.
 
 One window in the browser room's colours takes the place of the console and
-the system dialogs. It has three screens: setup, opening (with the lines
-Tailscale prints, so a first-time approval address is not lost) and open
-(links, password, who is connected). The window only draws and asks; room.py
-gives it the work to run. Run this file for a preview of each screen with
-made-up values: `python room_window.py [setup|opening|open]`.
+the system dialogs. It has three screens: setup (Single player or Host
+online), opening (with the lines Tailscale prints, so a first-time approval
+address is not lost) and open (for a room: links, password, who is
+connected; for single player: the game's browser tab). The window only draws
+and asks; room.py gives it the work to run. Run this file for a preview of
+each screen with made-up values:
+`python room_window.py [setup|opening|open|solo]`.
 """
 
 import math
@@ -53,11 +55,12 @@ ADDRESS = re.compile(r"https://[^\s]+")
 class RoomWindow:
     """The window and its three screens.
 
-    `start(folder, online, say)` runs on a worker thread, reports lines
-    through `say` and returns what the open screen shows: a dict with `rows`
-    (label, value pairs), `note`, `open` (the address the host's browser
-    goes to) and `seats` (a callable giving each seat's name and state). It
-    raises ValueError or OSError with a message for the host. `stop()` ends
+    `start(folder, mode, say)` runs on a worker thread, with `mode` one of
+    "solo", "online" and "local", reports lines through `say` and returns
+    what the open screen shows: a dict with `rows` (label, value pairs),
+    `note`, `open` (the address the host's browser goes to, or a callable
+    making a fresh one), `seats` (a callable giving each seat's name and
+    state) and, for single player, `solo`. It raises ValueError or OSError with a message for the host. `stop()` ends
     whatever start began; it is called once, from the window's thread.
     """
 
@@ -66,7 +69,7 @@ class RoomWindow:
         self.events = queue.Queue()
         self.room = None
         self.folder = None
-        self.online = True
+        self.mode = "solo"
         self.closing = False
         self._sharpen()
         self.root = tk.Tk()
@@ -240,8 +243,8 @@ class RoomWindow:
         self._clear()
         self._heading(
             "01   /   SET UP",
-            "Open a battle room",
-            "Choose the game archives both players may download, then how they reach this computer.",
+            "Battle room",
+            "Choose the game archives, then play alone or host a friend online.",
         )
         self._caption(self.body, "Game archives").pack(fill="x")
         line = tk.Frame(self.body, bg=CARD)
@@ -264,41 +267,50 @@ class RoomWindow:
             side="left", padx=(self.px(8), 0)
         )
 
-        self._caption(self.body, "Who can join").pack(fill="x")
+        self._caption(self.body, "How to play").pack(fill="x")
         choices = tk.Frame(self.body, bg=CARD)
         choices.pack(fill="x", pady=(self.px(4), self.px(4)))
         self.choice = {}
-        for column, (online, title, detail) in enumerate(
+        for index, (mode, title, detail) in enumerate(
             (
                 (
-                    True,
-                    "Internet invitation",
-                    "A temporary Tailscale Funnel. Anyone with a link and the password can download and keep the archives.",
+                    "solo",
+                    "Single player",
+                    "Play against the computer on this computer. No password, no Tailscale, nothing shared.",
                 ),
                 (
-                    False,
-                    "Local preview",
-                    "This computer only. Open the room in two browser profiles to try it.",
+                    "online",
+                    "Host online",
+                    "Invite one friend through a temporary Tailscale Funnel. Anyone with a link and the password can download and keep the archives.",
+                ),
+                (
+                    "local",
+                    "Local two-player preview",
+                    "This computer only: open the room in two browser profiles to try it.",
                 ),
             )
         ):
             tile = tk.Frame(choices, bg=WELL, highlightthickness=2, cursor="hand2")
+            # The preview, for trying the two-player room, spans the row below.
             tile.grid(
-                row=0,
-                column=column,
+                row=index // 2,
+                column=index % 2,
+                columnspan=1 if index < 2 else 2,
                 sticky="nsew",
-                padx=(0 if column == 0 else self.px(8), 0),
+                padx=(0 if index % 2 == 0 else self.px(8), 0),
+                pady=(0 if index < 2 else self.px(8), 0),
             )
-            choices.columnconfigure(column, weight=1, uniform="choice")
+            if index < 2:
+                choices.columnconfigure(index, weight=1, uniform="choice")
+            small = index == 2
             head = tk.Label(
                 tile,
                 text=title,
                 bg=WELL,
                 fg=TEXT,
                 anchor="w",
-                font=self.font(11, "bold"),
+                font=self.font(9 if small else 11, "bold"),
             )
-            head.pack(fill="x", padx=self.px(12), pady=(self.px(10), 0))
             text = tk.Label(
                 tile,
                 text=detail,
@@ -307,13 +319,17 @@ class RoomWindow:
                 anchor="w",
                 justify="left",
                 font=self.font(9),
-                wraplength=self.px(215),
+                wraplength=self.px(330 if small else 215),
             )
-            text.pack(fill="x", padx=self.px(12), pady=(self.px(2), self.px(10)))
+            if small:
+                head.pack(side="left", padx=(self.px(12), 0), pady=self.px(6))
+                text.pack(side="left", fill="x", padx=self.px(8), pady=self.px(6))
+            else:
+                head.pack(fill="x", padx=self.px(12), pady=(self.px(10), 0))
+                text.pack(fill="x", padx=self.px(12), pady=(self.px(2), self.px(10)))
             for widget in (tile, head, text):
-                widget.bind("<Button-1>", lambda _e, value=online: self._pick(value))
-            self.choice[online] = (tile, head)
-        self._pick(self.online)
+                widget.bind("<Button-1>", lambda _e, value=mode: self._pick(value))
+            self.choice[mode] = (tile, head)
 
         self.problem = tk.Label(
             self.body,
@@ -326,15 +342,16 @@ class RoomWindow:
             wraplength=self.px(500),
         )
         self.problem.pack(fill="x", pady=(self.px(6), 0))
-        self._button(self.body, "Open room  →", self._open, primary=True).pack(
-            fill="x", pady=(self.px(8), 0)
-        )
+        self.go = self._button(self.body, "", self._open, primary=True)
+        self.go.pack(fill="x", pady=(self.px(8), 0))
+        self._pick(self.mode)
 
-    def _pick(self, online):
-        self.online = online
+    def _pick(self, mode):
+        self.mode = mode
         for value, (tile, head) in self.choice.items():
-            tile.configure(highlightbackground=AMBER if value == online else LINE)
-            head.configure(fg=AMBER if value == online else TEXT)
+            tile.configure(highlightbackground=AMBER if value == mode else LINE)
+            head.configure(fg=AMBER if value == mode else TEXT)
+        self.go.configure(text="Play  →" if mode == "solo" else "Open room  →")
 
     def _choose(self):
         folder = filedialog.askdirectory(
@@ -359,7 +376,7 @@ class RoomWindow:
     def _work(self):
         try:
             room = self.start(
-                self.folder, self.online, lambda line: self.events.put(("say", line))
+                self.folder, self.mode, lambda line: self.events.put(("say", line))
             )
         except (ValueError, OSError) as problem:
             self.events.put(("failed", str(problem) or type(problem).__name__))
@@ -374,12 +391,19 @@ class RoomWindow:
 
     def show_opening(self):
         self._clear()
-        self._heading(
-            "02   /   OPENING",
-            "Opening the room…",
-            "Reading the archives and, for an invitation, starting the Tailscale link. "
-            "If Tailscale asks for a first-time approval, its address appears below.",
-        )
+        if self.mode == "solo":
+            self._heading(
+                "02   /   OPENING",
+                "Starting single player…",
+                "Reading the archives. The game opens in your browser.",
+            )
+        else:
+            self._heading(
+                "02   /   OPENING",
+                "Opening the room…",
+                "Reading the archives and, for an invitation, starting the Tailscale link. "
+                "If Tailscale asks for a first-time approval, its address appears below.",
+            )
         self.log = self._log(self.body, height=9)
         self.approve = self._button(
             self.body, "Open the approval page", lambda: None, primary=True
@@ -434,14 +458,19 @@ class RoomWindow:
     # Open: the links to hand out and who has arrived.
 
     def show_open(self, room):
+        import webbrowser
+
         self.room = room
+        solo = room.get("solo", False)
+        target = room["open"]
+        show = lambda: webbrowser.open(target() if callable(target) else target)
         self._clear()
-        self._heading("03   /   LIVE", "Room open", room["note"])
+        self._heading("03   /   LIVE", "Playing" if solo else "Room open", room["note"])
         self.approve = None
         seats = tk.Frame(self.body, bg=CARD)
         seats.pack(fill="x", pady=(0, self.px(12)))
         self.seat = {}
-        for column, key in enumerate(("host", "guest")):
+        for column, key in enumerate(room["seats"]()):
             tile = tk.Frame(seats, bg=WELL)
             tile.grid(
                 row=0,
@@ -451,7 +480,11 @@ class RoomWindow:
             )
             seats.columnconfigure(column, weight=1, uniform="seat")
             name = tk.Label(
-                tile, text=key.title(), bg=WELL, fg=TEXT, font=self.font(10, "bold")
+                tile,
+                text=self._seat_title(key),
+                bg=WELL,
+                fg=TEXT,
+                font=self.font(10, "bold"),
             )
             name.pack(side="left", padx=self.px(12), pady=self.px(9))
             state = tk.Label(
@@ -492,15 +525,20 @@ class RoomWindow:
             self._say(line)
         bar = tk.Frame(self.body, bg=CARD)
         bar.pack(fill="x", pady=(self.px(12), 0))
-        import webbrowser
-
         self._button(
-            bar, "Open my room  →", lambda: webbrowser.open(room["open"]), primary=True
+            bar, "Open game  →" if solo else "Open my room  →", show, primary=True
         ).pack(side="left", fill="x", expand=True)
         self._button(bar, "End room", self.close).pack(
             side="left", padx=(self.px(8), 0)
         )
         self._watch()
+        if solo:
+            self._say("The game opened in your browser. Open game opens it again.")
+            show()
+
+    def _seat_title(self, key, who=""):
+        title = "You" if self.room.get("solo") else key.title()
+        return f"{title}  ·  {who}" if who and who != title else title
 
     def _copy(self, button, value):
         self.root.clipboard_clear()
@@ -521,7 +559,7 @@ class RoomWindow:
             return
         for key, (name, state) in self.seat.items():
             who, how = seats[key]
-            name.configure(text=f"{key.title()}  ·  {who}" if who else key.title())
+            name.configure(text=self._seat_title(key, who))
             state.configure(
                 text=how,
                 fg=MUTED if how == "offline" else GREEN if how == "ready" else AMBER,
@@ -578,6 +616,17 @@ def _preview(screen):
         window.show_opening()
         for line in lines:
             window._say(line)
+    elif screen == "solo":
+        window.mode = "solo"
+        window.show_open(
+            dict(
+                rows=[],
+                note="Single player on this computer. Nothing is shared and no one else can join.",
+                open=lambda: "about:blank",
+                seats=lambda: {"host": ("You", "ready")},
+                solo=True,
+            )
+        )
     elif screen == "open":
         window.show_open(
             dict(

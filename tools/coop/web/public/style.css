@@ -446,6 +446,7 @@ select {
   display: block;
   width: 100%;
   min-width: 0;
+  max-width: none;
   margin-top: 4px;
   padding: 8px;
   font-size: 14px;
