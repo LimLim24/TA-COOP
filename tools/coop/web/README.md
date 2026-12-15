@@ -441,6 +441,13 @@ fresh folder. From the repository root run the following with absolute paths.
 makensis -DPAYLOAD=/absolute/folder -DOUTPUT=/absolute/TA-COOP-Browser-Battles.exe tools/coop/web/battle_room.nsi
 ```
 
+The Windows browser room workflow builds both this way and plays them on a
+Windows runner over made-up archives (`check_windows.py fixture OUT`):
+Start battle room.cmd, single player and the local two-player preview
+through the room's own window, whose buttons `check_windows_driver.py`
+presses, in the runner's Chrome, then the EXE. `check_windows.py run` holds
+each to a clean exit: no console, no process left and the port freed.
+
 ## Regression check
 
 Run `node tools/coop/web/check_battle.cjs` for production, combat, fog,
