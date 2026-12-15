@@ -1,5 +1,7 @@
 # Two-player campaign co-op
 
+[Browser prototype and Fable handoff](web/README.md) • Two private logins, local archive caching and a WebAssembly reader. Browser gameplay is still in development.
+
 ## Install the Windows app
 
 Download **TA-COOP-Setup.exe** on each gaming PC and run it. Start **TA-COOP**

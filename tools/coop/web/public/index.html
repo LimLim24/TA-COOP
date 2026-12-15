@@ -1,0 +1,67 @@
+<!--
+SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+SPDX-License-Identifier: GPL-3.0-only
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>TA-COOP · Campaign room</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong>TA<span> / </span>CO-OP</strong><small>PRIVATE SERVER</small>
+      </header>
+      <section>
+        <canvas
+          id="terrain"
+          width="1000"
+          height="680"
+          aria-hidden="true"
+        ></canvas>
+        <div class="badge">01 &nbsp; / &nbsp; BROWSER PROTOTYPE</div>
+        <h1>Campaign room</h1>
+        <p id="intro">Use your private player code to connect.</p>
+        <form id="login">
+          <label for="code">Player code</label>
+          <input
+            id="code"
+            type="password"
+            required
+            autocomplete="current-password"
+            maxlength="64"
+            placeholder="Enter your code"
+          />
+          <button>Sign in →</button>
+        </form>
+        <div id="room" hidden>
+          <div class="players">
+            <div>Host <b id="host"></b></div>
+            <div>Guest <b id="guest"></b></div>
+          </div>
+          <p id="summary"></p>
+          <progress id="progress" max="1" value="0"></progress>
+          <p id="report" role="status"></p>
+          <button id="sync">Prepare this computer</button>
+          <details>
+            <summary>Archive details</summary>
+            <ul id="files"></ul>
+          </details>
+          <div class="links">
+            <button id="clear">Clear local files</button
+            ><button id="exit">Sign out</button>
+          </div>
+        </div>
+        <p id="error" role="alert"></p>
+      </section>
+      <footer>
+        Archive transfer and local WebAssembly checks only. Gameplay is in
+        development.
+      </footer>
+    </main>
+  </body>
+</html>
