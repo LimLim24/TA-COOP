@@ -68,16 +68,35 @@ the left-click interface, which the engine starts with.
   more. Browsers may keep Ctrl or Alt with a number for their own tabs;
   full screen asks the browser to pass them on.
 
+**Battlefield.** The map's features (trees, rocks, metal deposits and
+wrecks) stand where the engine's map loader places them from the map
+file's feature table and `features/**/*.tdf`, drawn with their GAF
+sequences and shadows or their models, animated ones moving. **Metal**
+shows the map's metal (the schema's SurfaceMetal and what metal features
+paint), as does placing an extractor, which shows what it would take
+there. Shots fly with their weapons' own effects (lasers and lightning in
+the weapon's colours, plasma and flames from `anims/fx.gaf`, missiles as
+their models) and burst with their explosion art; the dead burst as their
+ExplodeAs weapon and leave their wrecks; builders spray nano-lathe
+particles. Units sound from `sounds/*.wav` through their sound category in
+`gamedata/sound.tdf`: select, order, weapons, explosions and finished
+builds. Nothing plays before the first click; the volume is the music's
+when the page has music, otherwise **Sound** under the commands. The panel
+under the selection shows a single unit's picture, name, description,
+health, economy, weapons and what it builds.
+
 Not in the browser yet: D-gun, reclaim, repair, assist, capture, load and
-unload, cloak, on and off, area orders, the megamap and the unit info
-panel.
+unload, cloak, on and off, area orders and the megamap.
 
 **Compatibility.** The rules stay simplified and do not match the engine:
 units move in straight lines with no pathfinding, collisions, terrain
 height or water; every shot hits, with an area of effect on enemies only;
-the economy uses the unit files' income and costs per second but no map
-metal, wind or tide (an extractor makes 2000 times its extraction, wind 10
-and tide 15 a second), and charges energy upkeep only to metal makers; a
+the economy uses the unit files' income and costs per second and the map's
+metal (an extractor makes its extraction times the metal under it plus
+one a plot, as the engine sets it, or 2000 times its extraction without a
+readable map) but no wind or tide (wind 10 and tide 15 a second), and
+charges energy upkeep only to metal makers; features and wrecks are drawn
+but do not block, burn or yield metal; a
 builder pays as it builds and builds alone; units have no scripts, so
 models stand still and pieces a script would move can sit apart. The
 computer uses timed reinforcements of its side's first factory's armed
@@ -85,17 +104,41 @@ units. This version also lacks naval simulation, scripted mission events,
 persistent saves and complete campaign progression. Unsupported missions
 can play differently or fail. Keep the Windows game for native play.
 
-**Synchronization.** The server advances a shared clock and logs authenticated
-orders in memory. Each client replays the same ordered input, checks unit
-ownership and runs the simulation locally. A returning browser can prepare
-its files again and replay the active battle while the room remains open.
-The room takes a run of up to 20 orders from a seat at once, refilled
-at 20 a second (`battle.py`). The page sends its orders one at a time
-and sends one refused for coming too quickly again after a moment, so
-quick play never shows the limit.
+**Synchronization.** The browsers play in deterministic lockstep
+(`public/lockstep.js`, `battle.py`). Each browser runs the same simulation
+from the same starting state and applies the same orders at the same ticks.
+The server runs no simulation: it owns the seats, the order log and the
+clock.
 
-This is suitable for trusted friends. Fog is a display feature. There is no
-anti-cheat, drift detection or recovery after server restart.
+- Each order is stamped with the seat of the signed-in session, never one
+  the request names, and with the tick it takes effect: three ticks after
+  the highest tick any browser has been allowed to reach, so it is in every
+  browser's future. Every browser's simulation acts on an order only for
+  units that seat owns. The server knows no units, so it cannot refuse an
+  order that names another seat's units; both simulations ignore them alike.
+- Before tick zero each seat reports its starting state: hashes of the map,
+  the battle settings, the archive version, the unit catalog read from its
+  own archives and the simulation's code, and the server's random seed. The
+  clock stays at zero until both agree. If they differ the battle does not
+  start, and both players see a message that names what differs.
+- The clock runs at most 15 ticks ahead of the slower browser, so the faster
+  one waits and says for whom. A browser that falls behind, or reloads and
+  replays the battle from its start, steps up to 240 ticks a request until
+  it catches up.
+- Every 20 ticks each browser sends a checksum of its state. If two
+  checksums for one tick differ, both browsers stop and show "Out of sync at
+  tick N", and orders are refused. The host's **Resync** makes both browsers
+  rebuild the battle from the starting state and replay the server's order
+  log, which is deterministic and needs no snapshot from either browser.
+  Then they compare checksums again.
+- Pause and resume work from either seat. End battle is the host's.
+
+The simulation sits behind one interface (`step()`, `apply(order)`, `tick`,
+`winner`, optional `checksum()`), described at the top of
+`public/lockstep.js`, so another simulation with the same shape plays in
+lockstep unchanged. This is suitable for trusted friends: a modified browser
+can still lie about its own state. Fog is a display feature. Nothing
+survives a server restart.
 
 ### Single player
 
@@ -107,6 +150,10 @@ against one computer army; campaign plays a mission's starting units at
 the chosen difficulty, with Next mission after a victory. Pause, Restart
 and End battle work with the one seat. Deathmatch, the guest seat and
 markers are hidden.
+
+The launcher remembers the last working game folder on this computer.
+Solo play tries port 18391 first so the browser can reuse cached files.
+If another program holds that port, the launcher picks a free one.
 
 The window makes a fresh launch link each time it opens the browser:
 `http://127.0.0.1:PORT/#launch=TOKEN`. The page exchanges the token once
@@ -284,7 +331,9 @@ For the simulated proxy regression tests run
 | Main menu | `reader/menu_art.hpp`, `public/menu.js` | MAINMENU.GUI from the first archive that also holds FrontendX. Buttons are bound and fitted to their GAF frames as the engine does it. Every picture is coloured through FrontendX's palette. Missing or unreadable files are listed and the page uses its own art. |
 | Map picture | `reader/map_picture.hpp` | One map's description (at most 1 MiB), the minimap its map file stores and the palette. Of the map file only the header and the minimap are read. The overview clips unused margins with the same dimensions as the engine. |
 | C++ boundary | `reader/wasm.cpp`, `public/reader.js`, `build.sh` | The module's calls and the only JavaScript that makes them. An ArchiveSource reads synchronously from the worker's local handle. The build compiles the engine's sources unchanged. The module has no unwinder: a C++ throw stops it, reader.js lets that surface as a WebAssembly.RuntimeError, and the worker reports it and makes a new module on the next check. `single/` stands in for the engine's lock in this build only. |
+| Lockstep | `battle.py`, `public/lockstep.js` | The server stamps each order with its seat and a tick past every granted tick, holds the clock within 15 ticks of the slowest seat, compares the starting states and the checksums made every 20 ticks, and stops both seats on drift until the host resyncs. Browsers apply orders only at their tick, through the simulation interface lockstep.js describes. |
 | Units | `reader/units.hpp`, `public/units.js`, `public/battle.js`, `public/play.js` | The catalog, pictures, models and pointers are read in the worker with the engine's parsers and drawn on the page; the battle rules and the controls, each citing the engine source it follows. |
+| Battlefield | `reader/battlefield.hpp`, `public/fx.js`, `public/sounds.js` | A map's features and metal through the engine's map preparation, the weapons' effects, the units' sounds and wrecks, GAF sequences and wave samples, read in the worker with the engine's parsers; drawn and played on the page, which never feeds them back to the rules but for an extractor's metal. |
 | Terrain | `public/worker.js`, `public/atlas.js` | Read grid indices and 64 KiB pixel blocks through the Wasm reader. Average palette colours for reduced zoom levels and render only the camera viewport. Each browser keeps its own camera. |
 | Room | `server.py` | POST /select from the verified host changes map revision. POST /mark places or removes the caller's pin. Stale revisions are rejected. The browser polls every 1.5 seconds. These endpoints are for planning only. |
 | UI | `public/app.js` | Sign-in, presence, the map list and the minimap. A verified seat reports the manifest version. That flag is client-provided and cannot authorise gameplay or prove an honest simulation. |
@@ -345,10 +394,37 @@ fresh folder. From the repository root run the following with absolute paths.
 makensis -DPAYLOAD=/absolute/folder -DOUTPUT=/absolute/TA-COOP-Browser-Battles.exe tools/coop/web/battle_room.nsi
 ```
 
+The Windows browser room workflow builds both this way and plays them on a
+Windows runner over made-up archives (`check_windows.py fixture OUT`):
+Start battle room.cmd, single player and the local two-player preview
+through the room's own window, whose buttons `check_windows_driver.py`
+presses, in the runner's Chrome, then the EXE. `check_windows.py run` holds
+each to a clean exit: no console, no process left and the port freed.
+
 ## Regression check
 
 Run `node tools/coop/web/check_battle.cjs` for production, combat, fog,
 ownership, AI and replay, with the fallback roster and a made-up catalog.
+`python -m unittest discover -s tools/coop/web` includes `test_lockstep.py`:
+order validation, order ticks, the clock's lead over the slowest seat,
+starting-state agreement and its messages, checksums, drift and resync,
+through the room's HTTP service too. It runs `check_lockstep.cjs` under Node
+when Node is installed. That check feeds two simulations the same order log
+in different batches and compares their checksums at every checkpoint and
+after a replay. It also checks that a changed state changes the checksum,
+that an order for another seat's units changes nothing, that late orders
+stop a simulation, and when orders apply.
+
+`python tools/coop/web/check_lockstep.py [folder] --chromium /path/to/chrome`
+plays an allied skirmish and a deathmatch in two browsers with profiles on
+disk. Every request waits 40 to 160 milliseconds each way. Both seats give
+orders. The check compares the browsers' checksums over the first 300 ticks
+and stalls the guest so that the host waits. It pauses from the guest and
+resumes from the host. It changes the guest's simulation so that both stop
+at the tick named. The host resyncs, the guest reloads and replays the
+battle, a third browser is refused and the host ends the battle. With no
+folder it uses the made-up archives of `check_browser.py`. `--profiles` keeps
+the two profiles and `--shots` saves screenshots.
 `python tools/coop/web/check_units.py` builds `reader-units-fixture`'s
 made-up archive of units (sides, menus with a download entry, weapons,
 PCX pictures, 3DO models with a team texture, pointers) and holds the
@@ -363,6 +439,20 @@ click, Shift-click, double-click and box selection, groups and their
 recall, an armed Move and its cancel, a move and a Shift-queued one, stop,
 fire states, Ctrl+A, Ctrl+C and the game's pointers.
 
+`python tools/coop/web/check_battlefield.py` does the same for the
+battlefield reader with `reader-battlefield-fixture`'s made-up archive
+(a map with a feature table, features in a subfolder, an effects archive,
+weapons, sound categories and sounds of each form the engine's loader
+reads): the effects catalog, the map's features and metal, sequences and
+sounds must match `reader-battlefield`, and what the archive holds; give
+real archives with `--map`, `--sheet ARCHIVE:SEQUENCE` and `--sound`.
+`python tools/coop/web/check_visuals.py --chromium /path/to/chrome` plays
+single player on that archive in headless Chromium: features drawn, an
+extractor on the metal patch, shots, bursts, wrecks and spray, the unit
+panel, the sounds only after a click, CORE's commander and menu, and the
+frame time with some hundreds of units. With a folder of real archives,
+`--map` and `--shots`, it plays a skirmish as ARM and as CORE and saves
+screenshots.
 
 ```sh
 python -m pip install ziglang==0.14.1

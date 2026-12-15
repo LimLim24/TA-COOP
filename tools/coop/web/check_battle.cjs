@@ -263,6 +263,11 @@ assert.deepEqual(
   ["corcom", "corlab", "corllt", "corpw", "corpw", "corpw"],
 );
 for (let j = 0; j < 200; j++) g.step();
+assert(
+  !g.units.some((u) => u.i === 2 && u.queue.length),
+  "opening build window",
+);
+for (let j = 200; j < 600; j++) g.step();
 assert(g.units.some((u) => u.i === 2 && u.queue.length));
 assert(g.units.filter((u) => u.i === 2).length > 6);
 // Single player: the player and the computer only, each on its own start.
@@ -288,9 +293,11 @@ const pace = (difficulty) => {
     solo: true,
     difficulty,
   });
-  for (let j = 0; j < 360; j++) g.step();
+  for (let j = 0; j < 190; j++) g.step();
+  const beforeContact = g.units.filter((u) => u.i === 2).length;
+  for (let j = 190; j < 600; j++) g.step();
   assert(g.units.some((u) => u.i === 2 && u.queue.length));
-  return g.units.filter((u) => u.i === 2).length;
+  return beforeContact;
 };
 assert(pace("Hard") > pace("Easy"));
 // A computer army left without its commander loses.

@@ -157,6 +157,7 @@ function show(s) {
 // markers for a teammate or deathmatch. The server says which room it is.
 function soloView(on) {
   solo = on;
+  document.body.classList.toggle("solo", on);
   el("badge").textContent = on ? "SINGLE PLAYER" : "PRIVATE SERVER";
   el("guestSeat").hidden = on;
   el("exit").hidden ||= on;
@@ -252,10 +253,13 @@ async function run(clear) {
     // A new worker for every check: ending the last one releases its files.
     worker?.terminate();
     loaded = false;
+    mapData = null;
+    el("battlePanel").hidden = true;
     atlas.reset();
-    el("instruction").textContent = solo
-      ? "Prepare your files to explore the terrain and start a battle."
-      : "Prepare your files to explore the terrain and share markers with your teammate.";
+    el("prepareTitle").textContent = clear
+      ? "Clearing local files"
+      : "Loading game files";
+    el("instruction").textContent = "Checking this computer’s saved copy…";
     el("maps").hidden = true;
     el("empty").hidden = false;
     worker = new Worker("/worker.js");
@@ -272,6 +276,8 @@ async function run(clear) {
   worker.onmessage = async ({ data: d }) => {
     if (d.progress) {
       el("progress").value = d.progress / total;
+      el("instruction").textContent =
+        d.name + " · " + Math.round((100 * d.progress) / total) + "%";
       el("report").textContent = d.name + " · " + size(d.progress) + " checked";
       return;
     }
@@ -292,6 +298,8 @@ async function run(clear) {
     }
     busy(false);
     if (d.error) {
+      el("prepareTitle").textContent = "Could not load files";
+      el("instruction").textContent = d.error;
       worker.terminate();
       error(Error(d.error));
       el("report").textContent = "Check incomplete.";
@@ -308,8 +316,12 @@ async function run(clear) {
         size(total - d.downloaded) +
         " reused";
     el("sync").textContent = clear ? "Prepare this computer" : "Check again";
-    if (clear) el("order").textContent = "";
-    else {
+    if (clear) {
+      el("order").textContent = "";
+      el("prepareTitle").textContent = "Local files cleared";
+      el("instruction").textContent =
+        "Choose Prepare this computer to play again.";
+    } else {
       maps(d);
       worker.postMessage({ menuArt: true });
     }
@@ -341,12 +353,20 @@ function maps(d) {
   el("instruction").textContent = d.maps.length
     ? "Prepare your files to view the map."
     : "No maps found. Add archives containing matching OTA and TNT files to the server.";
-  if (!d.maps.length) return;
+  if (!d.maps.length) {
+    el("prepareTitle").textContent = "No playable maps";
+    return;
+  }
   atlas.reset();
   loaded = true;
   el("empty").hidden = true;
   el("maps").hidden = false;
   if (selection && d.maps.includes(selection)) el("map").value = selection;
+  else if (seat === "host") {
+    const desired = (singleKind || el("mode").value) === "campaign";
+    const first = d.maps.find((n) => MISSION.test(n) === desired);
+    if (first) el("map").value = first;
+  }
   if (seat === "guest" && !selection) {
     el("map").selectedIndex = -1;
     el("title").textContent = "Waiting for host";
@@ -367,13 +387,22 @@ function draw(p) {
   canvas.hidden = false;
   el("overview").hidden = false;
   el("title").textContent = p.missionName || p.map;
+  const option = el("map").selectedOptions[0];
+  if (option && p.missionName && option.value !== p.missionName)
+    option.textContent = p.map + " · " + p.missionName;
   mapData = p;
   atlas.start(p);
   if (lastState) battleState(lastState);
   canvas.dataset.map = p.map;
-  el("mapinfo").textContent =
-    [p.missionName || p.map, p.planet, p.mapSize].filter(Boolean).join(" · ") +
-    " · read from this computer";
+  el("mapinfo").textContent = [
+    p.missionName || p.map,
+    p.planet,
+    p.mapSize,
+    "Scroll to zoom",
+    "Drag to pan",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 function readMap() {
   mapData = null;
@@ -455,7 +484,7 @@ function single(kind) {
     singleKind = kind;
     el("instruction").textContent =
       "Prepare your files, then start your " + kind + " battle.";
-    if (!el("sync").disabled) el("sync").focus();
+    if (!el("sync").disabled) run(false);
     return;
   }
   singleKind = null;
@@ -515,6 +544,7 @@ el("end").onclick = () => {
   if (confirm(solo ? "End the battle?" : "End the battle for both players?"))
     send("/end", {});
 };
+el("resync").onclick = () => send("/resync", {});
 el("restart").onclick = () => {
   if (confirm("Restart this battle from the beginning?")) send("/restart", {});
 };
@@ -551,7 +581,11 @@ function battleState(s) {
   )
     return;
   try {
-    game = playBattle(mapData, { ...s.battle.settings, solo });
+    game = playBattle(mapData, {
+      ...s.battle.settings,
+      seed: s.battle.seed,
+      solo,
+    });
     game.begin();
   } catch (e) {
     error(e);

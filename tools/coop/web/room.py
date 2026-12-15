@@ -191,7 +191,13 @@ class Room:
         return dict(rows=rows, note=note, open=links["host"], seats=seats)
 
     def _start_solo(self, folder, say):
-        http = server.RoomServer(("127.0.0.1", 0), server.Handler)
+        # The browser indexes archive storage by origin, including port.
+        # Reuse the address across launches without closing other listeners.
+        try:
+            http = server.RoomServer(("127.0.0.1", 18391), server.Handler)
+        except OSError:
+            http = server.RoomServer(("127.0.0.1", 0), server.Handler)
+            say("Usual local port busy. Using a separate browser cache.")
         with self.lock:
             self.http = http
         origin = f"http://127.0.0.1:{http.server_port}"

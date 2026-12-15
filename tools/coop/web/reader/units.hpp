@@ -141,8 +141,9 @@ class ModelPainter {
         bool team{}; ///< ten frames in logos.gaf, one for each team colour
     };
 
-    /// Reads the palette and every texture sequence of textures/*.gaf, the
-    /// first archive holding a name winning, with logos.gaf last.
+    /// Reads the palette and every textures/*.gaf sequence, logos.gaf last.
+    ///
+    /// @param mounts the mounted archives
     void load(const Mounts& mounts);
 
     bool loaded_{};

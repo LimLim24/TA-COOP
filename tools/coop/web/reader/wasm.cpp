@@ -7,6 +7,7 @@
 // the worker through local.read; nothing is fetched or kept here but the
 // archives' directories and the last picture.
 
+#include "battlefield.hpp"
 #include "map_picture.hpp"
 #include "menu_art.hpp"
 #include "mounts.hpp"
@@ -93,6 +94,13 @@ std::optional<oa::coop::web::Rgba> image;
 oa::coop::web::ModelPainter painter;
 std::string menu_lines;
 std::vector<uint8_t> menu_pixels;
+// The battlefield reader's state: the last text asked for, by its call,
+// the last sheet or sound, and the archives the sheet painter keeps.
+std::string field_key;
+std::string field_text;
+std::string field_head;
+std::vector<uint8_t> field_bytes;
+oa::coop::web::SheetPainter sheets;
 const char* last_error = "";
 
 std::optional<std::string_view> text(const char* at, uint32_t length) noexcept {
@@ -145,6 +153,10 @@ OA_WEB_EXPORT("mount") int32_t reader_mount() {
     painter.forget();
     menu_lines.clear();
     menu_pixels.clear();
+    sheets.forget();
+    field_key.clear();
+    field_head.clear();
+    field_bytes.clear();
     mounts = Mounts::open(std::exchange(offered, {}));
     return static_cast<int32_t>(mounts->names().size());
 }
@@ -392,6 +404,90 @@ OA_WEB_EXPORT("menu_art_pixels") const uint8_t* reader_menu_art_pixels() {
 
 OA_WEB_EXPORT("menu_art_pixel_bytes") uint32_t reader_menu_art_pixel_bytes() {
     return static_cast<uint32_t>(menu_pixels.size());
+}
+
+/// Gives a battlefield text: kind 0 is the map's features and metal
+/// (oa::coop::web::battlefield_map), kind 1 the effects catalog
+/// (oa::coop::web::effects_catalog, name ignored). The last one asked is
+/// kept, so the length and the copy are made once.
+///
+/// @return the text's length, whether or not it fitted, or -1
+OA_WEB_EXPORT("field_text")
+
+int32_t reader_field_text(
+    uint32_t kind, const char* name, uint32_t name_length, char* dest, uint32_t room
+) {
+    const auto named = text(name, name_length);
+    if (!mounts || !named || kind > 1)
+        return -1;
+    const std::string key = std::to_string(kind) + ":" + std::string(*named);
+    if (key != field_key) {
+        field_text = kind == 0 ? oa::coop::web::battlefield_map(*mounts, *named)
+                               : oa::coop::web::effects_catalog(*mounts);
+        field_key = key;
+    }
+    return give(field_text, dest, room);
+}
+
+/// Loads a battlefield blob: kind 0 a GAF sequence's frames, named
+/// "<archive>\n<sequence>" (oa::coop::web::SheetPainter); kind 1 a
+/// sound's samples (oa::coop::web::sound). Its description is field_head's
+/// JSON and its bytes field_bytes'.
+///
+/// @return 0, or the oa::base::bytes::DecodeCode of what was wrong
+OA_WEB_EXPORT("field_blob")
+
+int32_t reader_field_blob(uint32_t kind, const char* name, uint32_t name_length) {
+    field_head.clear();
+    field_bytes.clear();
+    const auto named = text(name, name_length);
+    if (!mounts || !named || kind > 1)
+        return static_cast<int32_t>(oa::base::bytes::DecodeCode::not_found);
+    if (kind == 0) {
+        const auto split = named->find('\n');
+        if (split == std::string_view::npos)
+            return static_cast<int32_t>(oa::base::bytes::DecodeCode::not_found);
+        auto sheet = sheets.paint(*mounts, named->substr(0, split), named->substr(split + 1));
+        if (!sheet.ok()) {
+            last_error = sheet.error.message;
+            return static_cast<int32_t>(sheet.error.code);
+        }
+        const auto& image = sheet.value->image;
+        field_head = "{\"width\":" + std::to_string(image.width) +
+                     ",\"height\":" + std::to_string(image.height) +
+                     ",\"originX\":" + std::to_string(image.origin_x) +
+                     ",\"originY\":" + std::to_string(image.origin_y) +
+                     ",\"frames\":" + std::to_string(sheet.value->frames) + ",\"duration\":[";
+        for (std::size_t i = 0; i < sheet.value->duration.size(); ++i)
+            field_head += (i ? "," : "") + std::to_string(sheet.value->duration[i]);
+        field_head += "]}";
+        field_bytes = std::move(sheet.value->image.rgba);
+        return 0;
+    }
+    auto sound = oa::coop::web::sound(*mounts, *named);
+    if (!sound.ok()) {
+        last_error = sound.error.message;
+        return static_cast<int32_t>(sound.error.code);
+    }
+    field_head = "{\"rate\":" + std::to_string(sound.value->rate) +
+                 ",\"bits\":" + std::to_string(sound.value->bits) +
+                 ",\"channels\":" + std::to_string(sound.value->channels) + "}";
+    field_bytes = std::move(sound.value->samples);
+    return 0;
+}
+
+/// @return the last blob's description's length, whether or not it fitted
+OA_WEB_EXPORT("field_head") int32_t reader_field_head(char* dest, uint32_t room) {
+    return give(field_head, dest, room);
+}
+
+/// @return the last blob's bytes, valid until the next blob or mount
+OA_WEB_EXPORT("field_bytes") const uint8_t* reader_field_bytes() {
+    return field_bytes.data();
+}
+
+OA_WEB_EXPORT("field_size") uint32_t reader_field_size() {
+    return static_cast<uint32_t>(field_bytes.size());
 }
 
 /// Gives what was wrong with the last failed read or picture.

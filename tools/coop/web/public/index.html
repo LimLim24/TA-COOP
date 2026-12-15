@@ -13,6 +13,9 @@ SPDX-License-Identifier: GPL-3.0-only
     <script defer src="/atlas.js"></script>
     <script defer src="/battle.js"></script>
     <script defer src="/units.js"></script>
+    <script defer src="/sounds.js"></script>
+    <script defer src="/fx.js"></script>
+    <script defer src="/lockstep.js"></script>
     <script defer src="/play.js"></script>
     <script defer src="/music.js"></script>
     <script defer src="/menu.js"></script>
@@ -56,7 +59,7 @@ SPDX-License-Identifier: GPL-3.0-only
       <div id="room" hidden>
         <aside>
           <small>BATTLE ROOM</small>
-          <h2>Squad</h2>
+          <h2>Players</h2>
           <div class="players">
             <div>
               <em>01</em> <span id="hostName">Host</span> <b id="host"></b>
@@ -67,7 +70,7 @@ SPDX-License-Identifier: GPL-3.0-only
           </div>
           <hr />
           <section id="battlePanel" hidden>
-            <small>BROWSER BATTLES · ALPHA</small>
+            <small>MATCH SETUP</small>
             <div id="setup">
               <label
                 >Game mode<select id="mode">
@@ -98,7 +101,7 @@ SPDX-License-Identifier: GPL-3.0-only
                   </select></label
                 >
                 <label
-                  >Starting stock<select id="resources">
+                  >Resources<select id="resources">
                     <option>500</option>
                     <option selected>1000</option>
                     <option>5000</option>
@@ -135,11 +138,28 @@ SPDX-License-Identifier: GPL-3.0-only
             <p id="waiting">Waiting for the host to start.</p>
             <div id="live" hidden>
               <h2 id="result"></h2>
+              <p id="lockNote" role="status"></p>
               <button hidden id="nextMission" class="primary">
                 Next mission
               </button>
               <p id="objective"></p>
-              <div id="stock"></div>
+              <div id="stock">
+                <div>
+                  Metal<strong id="metal"></strong
+                  ><meter id="metalFill" aria-label="Metal stores"></meter>
+                </div>
+                <div>
+                  Energy<strong id="energy"></strong
+                  ><meter id="energyFill" aria-label="Energy stores"></meter>
+                </div>
+                <div>
+                  Units<strong id="population"></strong
+                  ><meter
+                    id="populationFill"
+                    aria-label="Unit capacity"
+                  ></meter>
+                </div>
+              </div>
               <p id="picked"></p>
               <div id="choices"></div>
               <details id="help">
@@ -189,6 +209,7 @@ SPDX-License-Identifier: GPL-3.0-only
                 ><button id="pause">Pause</button
                 ><button id="surrender">Concede</button
                 ><button id="restart" hidden>Restart</button
+                ><button id="resync" hidden>Resync</button
                 ><button id="end">End battle</button>
               </div>
             </div>
@@ -214,7 +235,7 @@ SPDX-License-Identifier: GPL-3.0-only
         <div id="stage">
           <div id="empty">
             <div class="radar"></div>
-            <h2>Mission preview</h2>
+            <h2 id="prepareTitle">Prepare the battlefield</h2>
             <p id="instruction">
               Prepare your files to explore the terrain and share markers with
               your teammate.
