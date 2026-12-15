@@ -33,6 +33,10 @@ const MOVE_STATES = ["Hold position", "Manoeuvre", "Roam"];
 const TEAM_FRAMES = [0, 3, 1];
 // Below this many screen pixels a map pixel, units are drawn as symbols.
 const SYMBOL_SCALE = 0.3;
+// The room's answer to more orders a second than it takes (battle.py), and
+// how long an order it refused waits before it is sent again.
+const ORDER_LIMIT = "Order limit reached.";
+const ORDER_RETRY_MS = 120;
 
 function playBattle(p, c) {
   const sim = battleSimulation(p, c),
@@ -102,14 +106,48 @@ function playBattle(p, c) {
   }
   function order(op, at = [0, 0], extra = {}) {
     if (sim.winner !== null || !ids.length) return;
-    send("/order", {
-      ids,
+    post({
+      ids: ids.slice(),
       op,
       point: at,
       kind: extra.kind || "",
       queue: !!extra.queue,
       target: extra.target || 0,
     });
+  }
+  // Orders go to the room one at a time, in the order they were given. One
+  // the room refuses for coming too quickly waits a moment and goes again,
+  // so a quick run of clicks never shows the room's order limit.
+  const outbox = [];
+  let posting = false;
+  function post(o) {
+    outbox.push(o);
+    if (!posting) deliver();
+  }
+  async function deliver() {
+    posting = true;
+    while (outbox.length && game === match) {
+      try {
+        const s = await api("/order", { ...outbox[0], revision, version });
+        outbox.shift();
+        if (!s) {
+          outbox.length = 0;
+          break;
+        }
+        show(s);
+        el("error").textContent = "";
+      } catch (e) {
+        if (e.message === ORDER_LIMIT) {
+          await new Promise((done) => setTimeout(done, ORDER_RETRY_MS));
+          continue;
+        }
+        outbox.shift();
+        error(e);
+        await api("/state").then(show).catch(error);
+      }
+    }
+    if (game !== match) outbox.length = 0;
+    posting = false;
   }
   const mapPoint = (u) => [
     Math.round((u.x * 65535) / p.world.width),
@@ -507,7 +545,7 @@ function playBattle(p, c) {
     el("surrender").onclick = () => {
       if (sim.winner !== null) return;
       if (confirm(solo ? "Concede the battle?" : "Concede for your team?"))
-        send("/order", { ids: [], op: "surrender", point: [0, 0], kind: "" });
+        post({ ids: [], op: "surrender", point: [0, 0], kind: "" });
     };
     for (const op of ["move", "attack", "patrol", "guard"])
       el(op).onclick = () => arm(op);

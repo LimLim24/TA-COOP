@@ -22,6 +22,13 @@ OPS = (
 ORDER_UNITS = 200
 # A unit's name, as its unit file gives it, or a standing order's value.
 KIND = re.compile(r"[A-Za-z0-9_-]{0,32}")
+# Orders a seat may give: a run of up to ORDER_BURST at once, refilled at
+# ORDER_RATE a second. A player's quickest clicks and key presses stay well
+# inside it; a client sending orders in a loop does not.
+ORDER_BURST = 20
+ORDER_RATE = 20
+# Most orders one battle keeps.
+ORDER_HISTORY = 30000
 
 
 class Battle:
@@ -52,7 +59,8 @@ class Battle:
         self.paused = False
         self.waiting = True
         self.orders = []
-        self.recent = {}
+        # Each seat's unspent orders and when they were counted.
+        self.allowance = {}
 
     def update(self, now, online):
         elapsed = max(0, now - self.last)
@@ -64,7 +72,9 @@ class Battle:
     def command(self, seat, data, now):
         if self.paused or self.waiting:
             raise ValueError("Wait for both players to resume.")
-        if len(self.orders) >= 30000 or now - self.recent.get(seat, -10) < 0.05:
+        spare, since = self.allowance.get(seat, (ORDER_BURST, now))
+        spare = min(ORDER_BURST, spare + max(0, now - since) * ORDER_RATE)
+        if len(self.orders) >= ORDER_HISTORY or spare < 1:
             raise ValueError("Order limit reached.")
         op = data.get("op")
         ids = data.get("ids")
@@ -87,7 +97,7 @@ class Battle:
             or not 0 <= target <= 1000000
         ):
             raise ValueError("Invalid order.")
-        self.recent[seat] = now
+        self.allowance[seat] = (spare - 1, now)
         self.orders.append(
             [
                 int(self.clock) + 1,
