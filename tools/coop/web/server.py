@@ -29,11 +29,20 @@ STATIC = {
     "/lockstep.js": ("lockstep.js", "text/javascript"),
     "/atlas.js": ("atlas.js", "text/javascript"),
     "/reader.js": ("reader.js", "text/javascript"),
+    "/engine_host.js": ("engine_host.js", "text/javascript"),
+    "/engine_sim.js": ("engine_sim.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
     "/music.js": ("music.js", "text/javascript"),
     "/menu.js": ("menu.js", "text/javascript"),
     "/menu_worker.js": ("menu_worker.js", "text/javascript"),
     "/menu.css": ("menu.css", "text/css"),
+}
+# The engine's simulation for battles, as tools/coop/web/engine/build.sh
+# builds it. A room without it plays the script rules of battle.js.
+ENGINE = ROOT.parents[2] / "build-web" / "engine-wasm"
+ENGINE_FILES = {
+    "/engine.js": ("oa-web-bridge.js", "text/javascript"),
+    "/engine.wasm": ("oa-web-bridge.wasm", "application/wasm"),
 }
 SEATS = ("host", "guest")
 # A single-player launch link works once, within this many seconds of the
@@ -133,6 +142,7 @@ class Service:
         invites=None,
         solo=False,
         music=None,
+        engine=None,
     ):
         self.invites = invites
         self.solo = solo is True
@@ -173,6 +183,15 @@ class Service:
         self.keys = keys
         self.origin = origin
         self.wasm = wasm.read_bytes()
+        # The engine module's files, when a folder holding both is given.
+        self.engine = {}
+        if engine is not None and all(
+            (Path(engine) / file).is_file() for file, _ in ENGINE_FILES.values()
+        ):
+            self.engine = {
+                path: ((Path(engine) / file).read_bytes(), mime)
+                for path, (file, mime) in ENGINE_FILES.items()
+            }
         entries, self.locations = catalog(folder)
         version = sha256(self.wasm + json.dumps(entries).encode()).hexdigest()
         self.manifest = dict(files=entries, chunk=CHUNK, version=version)
@@ -614,6 +633,10 @@ class Handler(BaseHTTPRequestHandler):
             service.invites or service.accounts or self.identity != "local"
         ):
             return self.reply(403, {})
+        if self.path == "/engine.js":
+            if self.path not in service.engine:
+                return self.reply(404, {})
+            return self.reply(200, *service.engine[self.path])
         action = "/transfer" if self.path.startswith("/chunk/") else ""
         state = service.state(self.token(), self.identity, action)
         if not state:
@@ -626,6 +649,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, service.manifest)
         if self.path == "/reader.wasm":
             return self.reply(200, service.wasm, "application/wasm")
+        if self.path == "/engine.wasm" and self.path in service.engine:
+            return self.reply(200, *service.engine[self.path])
         if self.path.startswith("/chunk/"):
             digest = self.path[7:]
             location = service.locations.get(digest)
@@ -683,6 +708,12 @@ def main():
     parser.add_argument(
         "--wasm", type=Path, default=ROOT.parents[2] / "build-web/reader.wasm"
     )
+    parser.add_argument(
+        "--engine",
+        type=Path,
+        default=ENGINE,
+        help="the engine module's folder; battles use the script rules without it",
+    )
     args = parser.parse_args()
     if args.init:
         generate(args.keys)
@@ -717,6 +748,7 @@ def main():
             args.host_login,
             args.guest_login,
             music=music,
+            engine=args.engine,
         )
         print("TA-COOP archive prototype ready at", origin, flush=True)
         http.serve_forever()

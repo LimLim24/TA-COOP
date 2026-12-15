@@ -12,7 +12,8 @@ same state and compares the state checksums the seats report.
 import re
 import secrets
 
-# The orders public/battle.js applies.
+# The orders public/battle.js applies; the engine's simulation
+# (public/engine_sim.js) also takes reclaim, repair, capture and dgun.
 OPS = (
     "move",
     "stop",
@@ -25,6 +26,10 @@ OPS = (
     "firestate",
     "movestate",
     "selfd",
+    "reclaim",
+    "repair",
+    "capture",
+    "dgun",
 )
 # Most units one order names: the largest unit cap.
 ORDER_UNITS = 200
