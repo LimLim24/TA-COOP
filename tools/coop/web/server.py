@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Private two-seat archive service. Bind only to loopback behind Tailscale Serve."""
+"""Private two-seat archive service. Bind only to loopback behind the selected Tailscale proxy."""
 
 import argparse
 from collections import deque
@@ -88,9 +88,25 @@ def player_logins(origin, host=None, guest=None):
 
 
 class Service:
-    def __init__(self, folder, keys, origin, wasm, host=None, guest=None):
-        self.accounts = player_logins(origin, host, guest)
-        self.cookie = "__Host-ta_room" if self.accounts else "ta_session"
+    def __init__(
+        self, folder, keys, origin, wasm, host=None, guest=None, *, invites=None
+    ):
+        self.invites = invites
+        if invites is not None:
+            if (
+                not re.fullmatch(r"https://[a-z0-9.-]+[.]ts[.]net:(8443|10000)", origin)
+                or set(invites.values()) != set(SEATS)
+                or len(invites) != 2
+                or host is not None
+                or guest is not None
+            ):
+                raise ValueError("Invalid invite room")
+            self.accounts = {}
+        else:
+            self.accounts = player_logins(origin, host, guest)
+        self.cookie = (
+            "__Host-ta_room" if self.accounts or self.invites else "ta_session"
+        )
         self.keys = keys
         self.origin = origin
         self.wasm = wasm.read_bytes()
@@ -104,8 +120,15 @@ class Service:
         self.failures = {key: deque() for key in (*SEATS, "local")}
         self.lock = threading.Lock()
 
-    def login(self, code, identity):
-        if self.accounts and identity not in SEATS:
+    def login(self, code, identity, name=""):
+        if (self.accounts or self.invites) and identity not in SEATS:
+            return None
+        if not isinstance(name, str):
+            return None
+        name = name.strip()
+        if (self.invites and not name) or (
+            name and not re.fullmatch(r"[\w .’-]{1,18}", name)
+        ):
             return None
         now = time.monotonic()
         with self.lock:
@@ -121,9 +144,20 @@ class Service:
                 if identity not in ("local", seat):
                     continue
                 if secrets.compare_digest(self.keys[seat], digest):
+                    previous = self.sessions.get(seat)
+                    if (
+                        self.invites
+                        and previous
+                        and previous["expiry"] > now
+                        and now - previous["activity"] < 1800
+                    ):
+                        raise ValueError(
+                            "That seat is already in use. Sign out on the other browser or wait for the session to expire."
+                        )
                     token = secrets.token_urlsafe(32)
                     self.sessions[seat] = dict(
                         token=token,
+                        name=name or seat.title(),
                         expiry=now + 8 * 3600,
                         last=now,
                         activity=now,
@@ -137,7 +171,7 @@ class Service:
         now = time.monotonic()
         with self.lock:
             for seat, current in self.sessions.items():
-                if identity != (seat if self.accounts else "local"):
+                if identity != (seat if self.accounts or self.invites else "local"):
                     continue
                 if (
                     current["expiry"] <= now
@@ -201,11 +235,40 @@ class Service:
                 return dict(
                     seat=seat,
                     seats=seats,
+                    names={
+                        k: v["name"]
+                        for k, v in self.sessions.items()
+                        if seats[k] != "offline"
+                    },
                     selection=self.selection,
                     revision=self.revision,
                     pins=self.pins.copy(),
                 )
             return None
+
+
+class RoomServer(ThreadingHTTPServer):
+    """Bound resource use on the internet-facing launcher."""
+
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(32)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -255,6 +318,12 @@ class Handler(BaseHTTPRequestHandler):
             urlsplit(service.origin).netloc
         ]:
             return False
+        if service.invites:
+            # URL fragments stay in the browser. Require the matching secret
+            # on every API request, even with a valid session cookie.
+            values = self.headers.get_all("X-Room-Invite", [])
+            self.identity = service.invites.get(values[0]) if len(values) == 1 else None
+            return True
         # Only Tailscale Serve may forward to this local listener. It strips
         # caller-supplied identity headers and writes the authenticated login.
         logins = self.headers.get_all("Tailscale-User-Login", [])
@@ -292,7 +361,12 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.reply(400, {})
         if self.path == "/login":
-            token = service.login(data.get("code"), self.identity)
+            try:
+                token = service.login(
+                    data.get("code"), self.identity, data.get("name", "")
+                )
+            except ValueError as err:
+                return self.reply(409, {"error": str(err)})
             if not token:
                 return self.reply(401, {})
             return self.reply(200, {"ok": True}, cookie=token)

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
 importScripts("/reader.js");
+let inviteHeaders = {};
 async function get(path) {
-  const response = await fetch(path);
+  const response = await fetch(path, { headers: inviteHeaders });
   if (!response.ok)
     throw Error(
       response.status === 409
@@ -118,6 +119,7 @@ function picture(map) {
 }
 onmessage = async ({ data }) => {
   try {
+    if (data.invite) inviteHeaders = { "X-Room-Invite": data.invite };
     if (data.frame) {
       if (terrain?.map === data.map) terrain.render(data.frame);
     } else if (data.map !== undefined) picture(data.map);

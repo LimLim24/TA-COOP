@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
+const invite = location.hash.slice(1);
+const inviteHeaders = invite ? { "X-Room-Invite": invite } : {};
 const el = (id) => document.getElementById(id);
 const ctx = el("terrain").getContext("2d");
 ctx.strokeStyle = "#83afbd";
@@ -46,14 +48,16 @@ async function api(path, data) {
     data
       ? {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { ...inviteHeaders, "Content-Type": "application/json" },
           body: JSON.stringify(data),
         }
-      : {},
+      : { headers: inviteHeaders },
   );
   if (response.status === 401 || response.status === 403) {
     if (response.status === 401 && path === "/login")
-      throw Error("Check your player code or wait a minute and retry.");
+      throw Error(
+        "Check your invitation and password, or wait a minute and retry.",
+      );
     clearInterval(timer);
     worker?.terminate();
     loaded = false;
@@ -72,10 +76,10 @@ async function api(path, data) {
     busy(false);
     el("room").hidden = true;
     el("login").hidden = false;
-    el("intro").textContent = "Use your private player code to connect.";
+    el("intro").textContent = "Enter your name and the room password.";
     if (response.status === 403) {
       el("login").hidden = true;
-      error(Error("This Tailscale account is not authorised for the room."));
+      error(Error("Access denied. Check your room address."));
     }
     return null;
   }
@@ -93,6 +97,8 @@ function show(s) {
   el("map").dataset.revision = String(revision);
   selection = s.selection;
   for (const key of ["host", "guest"]) {
+    el(key + "Name").textContent =
+      s.names[key] || (key === "host" ? "Host" : "Guest");
     el(key).textContent = s.seats[key] + (seat === key ? " · you" : "");
     el(key).classList.toggle("active", s.seats[key] === "verified");
   }
@@ -144,7 +150,12 @@ el("login").onsubmit = async (e) => {
   e.preventDefault();
   el("error").textContent = "";
   try {
-    await api("/login", { code: el("code").value.trim() });
+    const name = el("playerName").value.trim();
+    if ((invite && !name) || (name && !/^[\p{L}\p{N}_ .’-]{1,18}$/u.test(name)))
+      throw Error(
+        "Use 1–18 letters, numbers, spaces, underscores, dots, apostrophes or hyphens.",
+      );
+    await api("/login", { name, code: el("code").value.trim() });
     el("code").value = "";
     await enter();
   } catch (err) {
@@ -242,7 +253,7 @@ async function run(clear) {
       error(err);
     }
   };
-  worker.postMessage({ clear, version });
+  worker.postMessage({ clear, version, invite });
 }
 // The maps the mounted archives hold, and the first one's stored minimap.
 function maps(d) {

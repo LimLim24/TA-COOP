@@ -60,7 +60,7 @@ def check_maps(page, folder, native):
         )
 
 
-def check_room(host, guest, origin, synthetic):
+def check_room(host, guest, origin, synthetic, invites):
     """Check the shared map, independent zoom, both markers and stale requests."""
     maps = host.locator("#map option").all_text_contents()
     if len(maps) < 2:
@@ -82,9 +82,13 @@ def check_room(host, guest, origin, synthetic):
             assert pixel[3] == 255, pixel
             if synthetic:
                 assert pixel == [42, 213, 38, 255], pixel
-        state = host.request.get(origin + "/state").json()
-        version = host.request.get(origin + "/manifest").json()["version"]
-        headers = {"Origin": origin}
+        state = host.request.get(
+            origin + "/state", headers={"X-Room-Invite": invites[0]}
+        ).json()
+        version = host.request.get(
+            origin + "/manifest", headers={"X-Room-Invite": invites[0]}
+        ).json()["version"]
+        headers = {"Origin": origin, "X-Room-Invite": invites[1]}
         common = {"version": version, "revision": state["revision"]}
         expect(guest.locator("#map")).to_have_attribute(
             "data-revision", str(state["revision"]), timeout=10000
@@ -110,18 +114,28 @@ def check_room(host, guest, origin, synthetic):
         expect(host.locator("#unmark")).to_be_enabled()
         guest.click("#field")
         expect(guest.locator("#unmark")).to_be_enabled()
-        assert set(guest.request.get(origin + "/state").json()["pins"]) == {
+        assert set(
+            guest.request.get(
+                origin + "/state", headers={"X-Room-Invite": invites[1]}
+            ).json()["pins"]
+        ) == {
             "host",
             "guest",
         }
         guest.click("#unmark")
         expect(guest.locator("#unmark")).to_be_disabled()
-        assert set(host.request.get(origin + "/state").json()["pins"]) == {"host"}
+        assert set(
+            host.request.get(
+                origin + "/state", headers={"X-Room-Invite": invites[0]}
+            ).json()["pins"]
+        ) == {"host"}
         host.select_option("#map", other)
         expect(guest.locator("#minimap")).to_have_attribute(
             "data-map", other, timeout=15000
         )
-        assert not guest.request.get(origin + "/state").json()["pins"]
+        assert not guest.request.get(
+            origin + "/state", headers={"X-Room-Invite": invites[1]}
+        ).json()["pins"]
         assert (
             guest.request.post(
                 origin + "/mark", headers=headers, data=dict(common, point=[1, 2])
@@ -134,14 +148,24 @@ def check_room(host, guest, origin, synthetic):
 
 
 def check(folder, wasm, chromium, native, synthetic=False):
-    codes = [secrets.token_urlsafe(24) for _ in server.SEATS]
+    codes = [secrets.token_urlsafe(24)] * 2
+    invites = [secrets.token_urlsafe(24) for _ in server.SEATS]
     keys = {
         seat: sha256(code.encode()).hexdigest()
         for seat, code in zip(server.SEATS, codes)
     }
-    with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as http:
+    with server.RoomServer(("127.0.0.1", 0), server.Handler) as http:
         origin = f"http://127.0.0.1:{http.server_port}"
-        http.service = server.Service(folder, keys, origin, wasm)
+        http.service = server.Service(
+            folder,
+            keys,
+            "https://fixture.example.ts.net:10000",
+            wasm,
+            invites=dict(zip(invites, server.SEATS)),
+        )
+        # Test the invitation protocol without requiring a public tunnel in CI.
+        http.service.origin = origin
+        http.service.cookie = "fixture_session"
         threading.Thread(target=http.serve_forever, daemon=True).start()
         try:
             with sync_playwright() as pw:
@@ -151,7 +175,7 @@ def check(folder, wasm, chromium, native, synthetic=False):
                     page = browser.new_page()
                     hosts.append(page)
                     page.on("pageerror", lambda e: print(e))
-                    page.goto(origin)
+                    page.goto(origin + "/#" + invites[i])
                     assert page.request.get(origin + "/manifest").status == 401
                     assert (
                         page.request.get(
@@ -159,6 +183,7 @@ def check(folder, wasm, chromium, native, synthetic=False):
                         ).status
                         == 401
                     )
+                    page.fill("#playerName", ["Will", "Ben"][i])
                     page.fill("#code", code)
                     page.click("#login button")
                     page.wait_for_selector("#room", timeout=8000)
@@ -179,7 +204,22 @@ def check(folder, wasm, chromium, native, synthetic=False):
                 expect(hosts[0].locator("#guest")).to_contain_text(
                     "verified", timeout=12000
                 )
-                check_room(*hosts, origin, synthetic)
+                expect(hosts[0].locator("#guestName")).to_have_text("Ben")
+                expect(hosts[1].locator("#hostName")).to_have_text("Will")
+                extra = browser.new_page()
+                extra.goto(origin + "/#" + invites[1])
+                extra.fill("#playerName", "Other")
+                extra.fill("#code", codes[1])
+                extra.click("#login button")
+                expect(extra.locator("#error")).to_contain_text("already in use")
+                assert (
+                    extra.request.get(
+                        origin + "/manifest", headers={"X-Room-Invite": invites[1]}
+                    ).status
+                    == 401
+                )
+                extra.close()
+                check_room(*hosts, origin, synthetic, invites)
                 page.reload()
                 page.click("#sync")
                 expect(page.locator("#report")).to_contain_text(

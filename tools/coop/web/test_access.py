@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import server
+import room
 
 ORIGIN = "https://room.example.ts.net:8443"
 HOST = "one@example.org"
@@ -29,7 +30,7 @@ class AccessTests(unittest.TestCase):
         wasm.write_bytes(b"fixture")
         self.codes = {s: secrets.token_urlsafe(24) for s in server.SEATS}
         keys = {k: sha256(v.encode()).hexdigest() for k, v in self.codes.items()}
-        self.http = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.http = server.RoomServer(("127.0.0.1", 0), server.Handler)
         self.addCleanup(self.http.server_close)
         self.http.service = server.Service(folder, keys, ORIGIN, wasm, HOST, GUEST)
         self.chunk = "/chunk/" + next(iter(self.http.service.locations))
@@ -38,7 +39,7 @@ class AccessTests(unittest.TestCase):
         ).start()
         self.addCleanup(self.http.shutdown)
 
-    def request(self, login, path, body=None, cookie="", origin=ORIGIN):
+    def request(self, login, path, body=None, cookie="", origin=ORIGIN, invite=None):
         conn = HTTPConnection(*self.http.server_address, timeout=3)
         try:
             conn.putrequest("POST" if body is not None else "GET", path, skip_host=True)
@@ -46,6 +47,8 @@ class AccessTests(unittest.TestCase):
             for value in login if isinstance(login, list) else [login]:
                 if value:
                     conn.putheader("Tailscale-User-Login", value)
+            if invite:
+                conn.putheader("X-Room-Invite", invite)
             if cookie:
                 conn.putheader("Cookie", cookie)
             payload = None
@@ -125,3 +128,50 @@ class AccessTests(unittest.TestCase):
         old = self.login(GUEST, "guest")
         self.login(GUEST, "guest")
         self.assertEqual(self.request(GUEST, "/manifest", cookie=old)[0], 401)
+
+    def test_invite_room(self):
+        svc = self.http.service
+        svc.accounts = {}
+        svc.invites = {"first": "host", "second": "guest"}
+        svc.keys["guest"] = svc.keys["host"]
+        data = {"code": self.codes["host"], "name": "Ben"}
+        for key, body in [
+            (None, data),
+            ("old", data),
+            ("second", dict(data, code="wrong")),
+            ("second", dict(data, name=" ")),
+            ("second", dict(data, name="<script>")),
+        ]:
+            self.assertEqual(self.request(None, "/login", body, invite=key)[0], 401)
+        status, cookie = self.request(None, "/login", data, invite="second")
+        self.assertEqual(status, 200)
+        self.assertIn("Secure", cookie)
+        cookie = cookie.split(";")[0]
+        self.assertEqual(svc.sessions["guest"]["name"], "Ben")
+        self.assertEqual(self.request(None, "/login", data, invite="second")[0], 409)
+        for route in [self.chunk, "/manifest", "/reader.wasm", "/state"]:
+            for key in [None, "old", "first"]:
+                self.assertEqual(
+                    self.request(None, route, cookie=cookie, invite=key)[0], 401
+                )
+            self.assertEqual(self.request(None, route, invite="second")[0], 401)
+            self.assertEqual(
+                self.request(None, route, cookie=cookie, invite="second")[0], 200
+            )
+        self.assertEqual(
+            self.request(None, "/login", dict(data, name="Will"), invite="first")[0],
+            200,
+        )
+        self.assertEqual(
+            self.request(None, "/logout", {}, cookie, invite="second")[0], 200
+        )
+        self.assertEqual(self.request(None, "/login", data, invite="second")[0], 200)
+
+    def test_reserved_ports(self):
+        self.assertEqual(room.choose_port({"TCP": {"443": {}}}), 10000)
+        self.assertEqual(
+            room.choose_port({"Foreground": {"a": {"Web": {"abc.ts.net:10000": {}}}}}),
+            8443,
+        )
+        with self.assertRaises(ValueError):
+            room.choose_port({"TCP": {"10000": {}, "8443": {}}})

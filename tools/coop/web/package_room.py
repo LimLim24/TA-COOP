@@ -53,21 +53,24 @@ def build():
             "Start here.txt",
             """TA-COOP   /   Shared map preview for Windows x64
 
-Extract the entire folder on the server. Double-click Start map room.cmd.
-Choose a dedicated folder of TA game archives you can share with both players.
-For a local test leave the address blank. Sign in with the displayed host code.
-Try the guest code in another browser profile. Select Prepare this computer.
+Extract the whole folder on your Windows server. Run Start map room.cmd.
+Choose a folder of game archives that both players may download and keep.
+Choose Yes to create internet links. Only the server needs Tailscale.
+Follow the console prompt if Tailscale needs first-time Funnel approval.
+Choose No for a local preview instead.
 
-For remote use set up a private Tailscale HTTPS proxy to 127.0.0.1:8085 first.
-Enter both players' separate Tailscale sign-in emails when prompted.
-Each person needs the matching code too. Use Tailscale Serve only.
-See tools/coop/web/README.md. This program makes no network configuration changes.
-Each launch generates two new codes. Browser caches persist after logout.
-To erase cached files open Archive details and choose Clear local files.
+Keep your private link. Send the guest link and password separately.
+Each player opens their link in Chrome or Edge, types their display name
+and the shared password, then selects Prepare this computer.
+
+The login page is public while the internet room is running. Anyone with
+both secrets can take a free seat and download files. Sign out to switch
+devices. End room stops sharing. Restart for new links and a new password.
+Use Clear local files before signing out to remove cached downloads.
 
 Map viewing and shared pins work. No mission simulation or unit controls yet.
 Game files are not included. Source and licence information:
-https://github.com/LimLim24/TA-COOP/tree/private-room
+https://github.com/LimLim24/TA-COOP/tree/invite-room
 """ + PYTHON,
         )
     with zipfile.ZipFile("TA-COOP-Map-Room.zip") as check:

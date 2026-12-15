@@ -23,17 +23,29 @@ the Windows client for gameplay. No service has been deployed to Tohyee.
 ### Windows server shortcut
 
 The packaged preview includes Python and the compiled WebAssembly reader.
-Extract it, run **Start map room.cmd** and choose the folder both players
-may access. Leave the address blank for a local preview or provide the
-HTTPS origin of the private proxy described below. Enter the two different Tailscale sign-in emails when prompted. The console displays
-fresh codes for this session. Closing it stops the room. For persistent
-codes use the manual steps below. Build the ZIP with
-`python tools/coop/web/package_room.py` after building the reader.
+Extract it on the server. Run **Start map room.cmd**, select the archive
+folder and choose **Yes** for an internet invitation. Only the server
+needs Tailscale. On first use follow any Funnel approval prompt in the
+console. The launcher checks existing routes, chooses free HTTPS port
+10000 or 8443 and runs a foreground [Funnel](https://tailscale.com/docs/features/tailscale-funnel)
+to a temporary loopback port. The login page is publicly reachable.
+If both ports are occupied the launcher stops. It never resets Serve.
 
-First target desktop Chromium. Each person should use their own trusted
-browser profile. Everyone with a valid code and network access can download
-every archive in the configured folder. Use only files you are authorised
-to provide to both players. Never commit game files, keys or player saves.
+Copy **Guest link** in full, including everything after the hash. Send the
+password separately. Open **Your private link** on the host's gaming PC.
+Both players enter a display name and the same generated password. The
+link selects the seat. Display names confer no permissions. Do not use
+both links in one browser profile. Sign out before changing computers.
+
+Anyone with both secrets can claim the corresponding free seat and keep
+the archives. Only share files both people may use. Links and passwords
+rotate on restart. **End room** closes the listener and stops the Funnel
+process. Cached files persist. Use **Clear local files** before leaving
+a shared PC. Funnel bandwidth limits may slow the first download.
+
+Choose **No** for a local-only preview with separate passwords. Build
+the package with `python tools/coop/web/package_room.py` after building
+the reader. The manual server below retains the older private Serve mode.
 
 ## Reproduce
 
@@ -67,7 +79,7 @@ The second check should fetch no archive chunks. Local files persist after
 logout. Use **Clear local files** before signing out on a shared device.
 Browser storage can be evicted. A different origin or profile gets a new cache.
 
-### Private access from both PCs
+### Optional manual private mode with Tailscale on both PCs
 
 Keep the service on loopback. Inspect `tailscale serve status` first.
 Choose an unused HTTPS port on the tailnet. For example, on a machine where

@@ -27,25 +27,36 @@ SPDX-License-Identifier: GPL-3.0-only
         ></canvas>
         <small>CAMPAIGN ROOM &nbsp; / &nbsp; 02 PLAYERS</small>
         <h1>Plan your mission</h1>
-        <p id="intro">Use your private player code to connect.</p>
-        <label for="code">Player code</label
+        <p id="intro">Enter your name and the room password.</p>
+        <label for="playerName">Display name</label>
+        <input
+          id="playerName"
+          maxlength="18"
+          autocomplete="nickname"
+          placeholder="Your name"
+        />
+        <label for="code">Room password</label
         ><input
           id="code"
           type="password"
           required
           autocomplete="current-password"
           maxlength="64"
-          placeholder="Enter your code"
+          placeholder="Enter password"
         />
-        <button class="primary">Sign in &nbsp; →</button>
+        <button class="primary">Join room &nbsp; →</button>
       </form>
       <div id="room" hidden>
         <aside>
           <small>CAMPAIGN ROOM</small>
           <h2>Squad</h2>
           <div class="players">
-            <div><em>01</em> Host <b id="host"></b></div>
-            <div><em>02</em> Guest <b id="guest"></b></div>
+            <div>
+              <em>01</em> <span id="hostName">Host</span> <b id="host"></b>
+            </div>
+            <div>
+              <em>02</em> <span id="guestName">Guest</span> <b id="guest"></b>
+            </div>
           </div>
           <hr />
           <h2>Game files</h2>
