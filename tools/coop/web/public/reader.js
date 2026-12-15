@@ -82,6 +82,29 @@ const TaReader = (() => {
       },
       // The decoded size of the file at a path, or -1.
       find: (path) => withText([path], (at, n) => x.find(at, n)),
+      // Copy a bounded span. A malformed offset never reaches the Wasm ABI.
+      range(path, offset, length) {
+        if (
+          !Number.isSafeInteger(offset) ||
+          !Number.isSafeInteger(length) ||
+          offset < 0 ||
+          length <= 0 ||
+          length > PIECE ||
+          offset + length > this.find(path)
+        )
+          throw Error("Invalid terrain range.");
+        return withText([path], (at, n) => {
+          const buffer = x.alloc(length);
+          if (!buffer) throw Error("Terrain buffer unavailable.");
+          try {
+            if (x.read(at, n, offset, buffer, length) !== length)
+              throw Error("Incomplete terrain data.");
+            return new Uint8Array(x.memory.buffer, buffer, length).slice();
+          } finally {
+            x.release(buffer);
+          }
+        });
+      },
       // The whole file at a path, or null when no mount holds one.
       read(path) {
         return withText([path], (at, n) => {
@@ -93,7 +116,7 @@ const TaReader = (() => {
           const buffer = x.alloc(Math.min(size, PIECE) || 1);
           if (!buffer) throw Error("The reader is out of memory.");
           try {
-            for (let done = 0; done < size;) {
+            for (let done = 0; done < size; ) {
               const got = x.read(
                 at,
                 n,

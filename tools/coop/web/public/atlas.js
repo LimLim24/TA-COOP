@@ -1,0 +1,249 @@
+// SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+// SPDX-License-Identifier: GPL-3.0-only
+"use strict";
+function makeAtlas(request, mark) {
+  const get = (id) => document.getElementById(id);
+  const field = get("field"),
+    pins = get("pins"),
+    mini = get("minimap"),
+    bounds = get("bounds");
+  let world = null,
+    scale = 1,
+    min = 1,
+    x = 0,
+    y = 0,
+    busy = false,
+    dirty = false,
+    serial = 0,
+    drag,
+    markers = {},
+    fit = true,
+    stamp = 0;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  function overlay() {
+    if (!world) return;
+    const ctx = pins.getContext("2d");
+    ctx.clearRect(0, 0, pins.width, pins.height);
+    const box = bounds.getContext("2d");
+    box.clearRect(0, 0, bounds.width, bounds.height);
+    const u = bounds.width / world.width,
+      v = bounds.height / world.height;
+    box.strokeStyle = "#fff";
+    box.lineWidth = 2;
+    box.strokeRect(
+      (x - field.width / scale / 2) * u,
+      (y - field.height / scale / 2) * v,
+      (field.width / scale) * u,
+      (field.height / scale) * v,
+    );
+    for (const [seat, point] of Object.entries(markers)) {
+      const px = (point[0] / 65535) * world.width,
+        py = (point[1] / 65535) * world.height;
+      const colour = seat === "host" ? "#ffc35a" : "#7ce5ff";
+      box.fillStyle = colour;
+      box.fillRect(px * u - 4, py * v - 4, 8, 8);
+      ctx.save();
+      ctx.translate(
+        (px - x) * scale + field.width / 2,
+        (py - y) * scale + field.height / 2,
+      );
+      ctx.fillStyle = "#101820";
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillRect(-28, -39, 56, 22);
+      ctx.fillStyle = colour;
+      ctx.font = "bold 13px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(seat.toUpperCase(), 0, -23);
+      ctx.restore();
+    }
+  }
+  function paint() {
+    if (!world) return;
+    const w = field.width,
+      h = field.height;
+    const dx = Math.min(world.width / 2, w / scale / 2),
+      dy = Math.min(world.height / 2, h / scale / 2);
+    x = clamp(x, dx, world.width - dx);
+    y = clamp(y, dy, world.height - dy);
+    overlay();
+    get("coords").textContent =
+      Math.round(scale * 100) + "%  /  " + Math.round(x) + ", " + Math.round(y);
+    if (busy) {
+      dirty = true;
+      return;
+    }
+    busy = true;
+    request({ map: world.map, frame: { w, h, x, y, scale, id: ++serial } });
+  }
+  function resize() {
+    if (!world) return;
+    const w = field.clientWidth,
+      h = field.clientHeight;
+    if (!w || !h) return;
+    const ratio = Math.min(1, Math.sqrt(3000000 / (w * h)));
+    pins.width = field.width = Math.floor(w * ratio);
+    pins.height = field.height = Math.floor(h * ratio);
+    min = Math.min(field.width / world.width, field.height / world.height);
+    scale = fit ? min : Math.max(scale, min);
+    paint();
+  }
+  function zoom(factor, a = 0, b = 0) {
+    if (!world) return;
+    const next = clamp(scale * factor, min, Math.max(min, 4));
+    x += a * (1 / scale - 1 / next);
+    y += b * (1 / scale - 1 / next);
+    scale = next;
+    fit = scale === min;
+    paint();
+  }
+  function position(e) {
+    const rect = field.getBoundingClientRect();
+    return [
+      ((e.clientX - rect.left - rect.width / 2) * field.width) / rect.width,
+      ((e.clientY - rect.top - rect.height / 2) * field.height) / rect.height,
+    ];
+  }
+  field.onwheel = (e) => {
+    if (world) {
+      e.preventDefault();
+      zoom(e.deltaY < 0 ? 1.25 : 0.8, ...position(e));
+    }
+  };
+  field.onpointerdown = (e) => {
+    if (!world || e.button !== 0 || !e.isPrimary) return;
+    field.setPointerCapture(e.pointerId);
+    drag = { pos: position(e), x, y, moved: false, id: e.pointerId };
+  };
+  field.onpointermove = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const [a, b] = position(e),
+      dx = a - drag.pos[0],
+      dy = b - drag.pos[1];
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    x = drag.x - dx / scale;
+    y = drag.y - dy / scale;
+    paint();
+  };
+  field.onpointerup = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const click = !drag.moved;
+    drag = null;
+    if (!click || !world || busy) return;
+    const [a, b] = position(e),
+      u = (x + a / scale) / world.width,
+      v = (y + b / scale) / world.height;
+    if (u >= 0 && u < 1 && v >= 0 && v < 1)
+      mark([Math.round(u * 65535), Math.round(v * 65535)]);
+  };
+  field.onlostpointercapture = () => {
+    drag = null;
+  };
+  field.onkeydown = (e) => {
+    if (!world) return;
+    const step = 80 / scale;
+    if (e.key === "ArrowLeft") x -= step;
+    else if (e.key === "ArrowRight") x += step;
+    else if (e.key === "ArrowUp") y -= step;
+    else if (e.key === "ArrowDown") y += step;
+    else return;
+    e.preventDefault();
+    paint();
+  };
+  mini.onclick = (e) => {
+    if (!world) return;
+    x = (e.offsetX / get("overview").clientWidth) * world.width;
+    y = (e.offsetY / get("overview").clientHeight) * world.height;
+    if (fit) zoom(3);
+    else paint();
+  };
+  get("plus").onclick = () => zoom(1.5);
+  get("minus").onclick = () => zoom(1 / 1.5);
+  get("fit").onclick = () => {
+    fit = true;
+    resize();
+  };
+  get("expand").onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await get("viewport").requestFullscreen();
+    } catch {
+      get("hint").textContent = "Full screen is unavailable in this browser.";
+    }
+  };
+  new ResizeObserver(resize).observe(field);
+  function reset() {
+    world = null;
+    drag = null;
+    dirty = busy = false;
+    serial++;
+    for (const canvas of [field, pins, bounds])
+      canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    mini.hidden = get("overview").hidden = get("tools").hidden = true;
+    delete mini.dataset.map;
+    delete field.dataset.map;
+    get("coords").textContent = get("hint").textContent = "";
+  }
+  return {
+    reset,
+    start(p) {
+      get("hint").textContent =
+        p.warning || "Drag to pan · Scroll to zoom · Click to pin";
+      // Match the engine's meaningful_span while preserving the raw pixels.
+      const a = p.squaresWide * 16 - 32,
+        b = p.squaresHigh * 16 - 128;
+      let mw = p.width,
+        mh = p.height;
+      if (a > 0 && b > 0) {
+        if (a >= b) mh = Math.floor((mh * b) / a) || mh;
+        else mw = Math.floor((mw * a) / b) || mw;
+      }
+      get("overview").style.aspectRatio = mw + " / " + mh;
+      mini.style.width = (100 * p.width) / mw + "%";
+      get("overview").classList.toggle("only", !p.world);
+      if (!p.world) return;
+      world = { ...p.world, map: p.map };
+      fit = false;
+      scale = Math.min(
+        1,
+        Math.max(
+          field.clientWidth / world.width,
+          field.clientHeight / world.height,
+        ),
+      );
+      get("tools").hidden = false;
+      x = world.width / 2;
+      y = world.height / 2;
+      bounds.width = mw;
+      bounds.height = mh;
+      resize();
+    },
+    show(data) {
+      markers = data;
+      overlay();
+    },
+    receive(frame) {
+      if (!world || frame.id !== serial) return;
+      busy = false;
+      if (dirty) {
+        dirty = false;
+        paint();
+        return;
+      }
+      field
+        .getContext("2d")
+        .putImageData(
+          new ImageData(new Uint8ClampedArray(frame.bytes), frame.w, frame.h),
+          0,
+          0,
+        );
+      field.dataset.map = frame.map;
+      field.dataset.frame = String(++stamp);
+    },
+  };
+}

@@ -16,7 +16,29 @@ for (let n = 0; n < 52; n++) {
   }
   ctx.stroke();
 }
-let worker, timer, version, total;
+let worker,
+  timer,
+  version,
+  total,
+  seat,
+  selection,
+  loaded = false,
+  choosing = false,
+  revision = -1;
+const atlas = makeAtlas(
+  (message) => worker.postMessage(message),
+  (point) => send("/mark", { point }),
+);
+el("unmark").onclick = () => send("/mark", { point: null });
+async function send(path, data) {
+  try {
+    show(await api(path, { ...data, revision, version }));
+    el("error").textContent = "";
+  } catch (err) {
+    error(err);
+    await api("/state").then(show).catch(error);
+  }
+}
 const size = (n) => (n / 1048576).toFixed(1) + " MiB";
 async function api(path, data) {
   const response = await fetch(
@@ -34,11 +56,26 @@ async function api(path, data) {
       throw Error("Check your player code or wait a minute and retry.");
     clearInterval(timer);
     worker?.terminate();
+    loaded = false;
+    revision = -1;
+    selection = null;
+    atlas.reset();
+    el("instruction").textContent =
+      "Prepare your files to explore the terrain and share markers with your teammate.";
+    el("maps").hidden = true;
+    el("empty").hidden = false;
+    el("exit").hidden = true;
+    el("report").textContent = "Files stay on this computer after sign-out.";
+    el("progress").value = 0;
+    el("order").textContent = "";
+    el("files").replaceChildren();
+    busy(false);
     el("room").hidden = true;
     el("login").hidden = false;
     el("intro").textContent = "Use your private player code to connect.";
     return null;
   }
+  if (response.status === 409) throw Error((await response.json()).error);
   if (!response.ok) throw Error("Server unavailable. Reload to reconnect.");
   return response.json();
 }
@@ -46,9 +83,30 @@ function error(e) {
   el("error").textContent = e.message;
 }
 function show(s) {
-  if (!s) return;
-  for (const seat of ["host", "guest"])
-    el(seat).textContent = s.seats[seat] + (s.seat === seat ? " · you" : "");
+  if (!s || s.revision < revision) return;
+  seat = s.seat;
+  revision = s.revision;
+  el("map").dataset.revision = String(revision);
+  selection = s.selection;
+  for (const key of ["host", "guest"]) {
+    el(key).textContent = s.seats[key] + (seat === key ? " · you" : "");
+    el(key).classList.toggle("active", s.seats[key] === "verified");
+  }
+  if (!loaded) return;
+  el("role").textContent =
+    seat === "host" ? "CHOOSE A MAP" : "HOST’S SELECTION";
+  el("map").disabled = seat !== "host" || choosing;
+  el("unmark").disabled = !s.pins[seat];
+  atlas.show(s.pins);
+  if (selection && selection !== el("map").value && !choosing) {
+    el("map").value = selection;
+    if (el("map").value) readMap();
+    else {
+      atlas.reset();
+      el("mapinfo").textContent =
+        "Shared map unavailable. Check your files again.";
+    }
+  }
 }
 async function enter() {
   const s = await api("/state");
@@ -56,19 +114,19 @@ async function enter() {
   const m = await api("/manifest");
   if (!m) return;
   el("login").hidden = true;
+  el("exit").hidden = false;
   el("room").hidden = false;
   show(s);
   el("intro").textContent =
     "Game data stays on this browser after sign-out. Use a trusted computer.";
   version = m.version;
   total = m.files.reduce((sum, f) => sum + f.size, 0);
-  el("summary").textContent =
-    m.files.length +
-    " archive(s)  /  " +
-    size(total) +
-    (m.files.some((f) => f.name === "totala1.hpi")
-      ? ""
-      : "  /  Base game missing");
+  const edition = m.files.some((f) => f.name === "totala1.hpi")
+    ? "Total Annihilation"
+    : m.files.some((f) => f.name === "tademo.hpi")
+      ? "1997 demo"
+      : "Partial game data";
+  el("summary").textContent = edition + " · " + size(total);
   el("files").replaceChildren();
   for (const f of m.files) {
     const li = document.createElement("li");
@@ -76,7 +134,7 @@ async function enter() {
     el("files").append(li);
   }
   clearInterval(timer);
-  timer = setInterval(() => api("/state").then(show).catch(error), 5000);
+  timer = setInterval(() => api("/state").then(show).catch(error), 1500);
 }
 el("login").onsubmit = async (e) => {
   e.preventDefault();
@@ -116,7 +174,12 @@ async function run(clear) {
     show(state);
     // A new worker for every check: ending the last one releases its files.
     worker?.terminate();
+    loaded = false;
+    atlas.reset();
+    el("instruction").textContent =
+      "Prepare your files to explore the terrain and share markers with your teammate.";
     el("maps").hidden = true;
+    el("empty").hidden = false;
     worker = new Worker("/worker.js");
   } catch (err) {
     busy(false);
@@ -133,8 +196,15 @@ async function run(clear) {
       el("report").textContent = d.name + " · " + size(d.progress) + " checked";
       return;
     }
-    if (d.picture) return draw(d.picture);
+    if (d.frame) return atlas.receive(d.frame);
+    if (d.picture) {
+      if (d.picture.map === el("map").value) draw(d.picture);
+      return;
+    }
     if (d.error && d.map !== undefined) {
+      if (d.map !== el("map").value) return;
+      atlas.reset();
+      el("hint").textContent = "Preview unavailable";
       el("mapinfo").textContent = d.map + " · " + d.error;
       el("minimap").hidden = true;
       return;
@@ -157,9 +227,13 @@ async function run(clear) {
         size(total - d.downloaded) +
         " reused";
     el("sync").textContent = clear ? "Prepare this computer" : "Check again";
-    if (!clear) maps(d);
+    if (clear) el("order").textContent = "";
+    else maps(d);
     try {
-      show(await api("/ready", { version: clear ? null : version }));
+      const result = await api("/ready", { version: clear ? null : version });
+      if (!result) return;
+      show(result);
+      if (loaded && seat === "host" && !selection) await chooseMap();
     } catch (err) {
       error(err);
     }
@@ -179,9 +253,20 @@ function maps(d) {
       return option;
     }),
   );
+  el("instruction").textContent = d.maps.length
+    ? "Prepare your files to view the map."
+    : "No maps found. Add archives containing matching OTA and TNT files to the server.";
+  if (!d.maps.length) return;
+  atlas.reset();
+  loaded = true;
+  el("empty").hidden = true;
   el("maps").hidden = false;
-  if (d.maps.length) worker.postMessage({ map: el("map").value });
-  else el("mapinfo").textContent = "These archives hold no maps.";
+  if (selection && d.maps.includes(selection)) el("map").value = selection;
+  if (seat === "guest" && !selection) {
+    el("map").selectedIndex = -1;
+    el("title").textContent = "Waiting for host";
+    el("mapinfo").textContent = "Waiting for a shared map.";
+  } else if (selection) readMap();
 }
 function draw(p) {
   const canvas = el("minimap");
@@ -195,15 +280,30 @@ function draw(p) {
       0,
     );
   canvas.hidden = false;
+  el("overview").hidden = false;
+  el("title").textContent = p.missionName || p.map;
+  atlas.start(p);
   canvas.dataset.map = p.map;
   el("mapinfo").textContent =
     [p.missionName || p.map, p.planet, p.mapSize].filter(Boolean).join(" · ") +
     " · read from this computer";
 }
-el("map").onchange = () => {
+function readMap() {
+  atlas.reset();
+  el("title").textContent = el("map").value;
   el("mapinfo").textContent = "Reading…";
   worker.postMessage({ map: el("map").value });
-};
+}
+async function chooseMap() {
+  if (!loaded || seat !== "host") return;
+  choosing = true;
+  el("map").disabled = true;
+  readMap();
+  await send("/select", { map: el("map").value });
+  choosing = false;
+  el("map").disabled = false;
+}
+el("map").onchange = chooseMap;
 el("sync").onclick = () => run(false);
 el("clear").onclick = () => {
   if (confirm("Delete TA-COOP archives cached in this browser?")) run(true);

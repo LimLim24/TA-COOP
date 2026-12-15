@@ -53,6 +53,15 @@ map_file(uint32_t squares_wide, uint32_t squares_high, bool minimap, uint8_t see
     word(offsetof(tnt::Header, height), squares_high);
     if (!minimap)
         return out;
+    // The Base map has one solid tile, palette index 42. Its grid and
+    // pixels straddle a compression block boundary to exercise range reads.
+    if (seed == 5) {
+        out.resize(65536 - 512);
+        word(offsetof(tnt::Header, tile_map_offset), tnt::layout::header_bytes);
+        word(offsetof(tnt::Header, tile_count), 1);
+        word(offsetof(tnt::Header, tile_pixels_offset), static_cast<uint32_t>(out.size()));
+        out.resize(out.size() + tnt::layout::tile_bytes, 42);
+    }
     // Padding before the minimap, so its offset is not the header's end.
     out.resize(out.size() + 40, 0xee);
     word(offsetof(tnt::Header, minimap_offset), static_cast<uint32_t>(out.size()));
@@ -100,7 +109,7 @@ void archive(const std::filesystem::path& path, const std::vector<HpiWriteFile>&
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
+    if (argc != 2 && !(argc == 3 && std::string(argv[2]) == "--browser")) {
         std::fprintf(stderr, "usage: reader-fixture <folder>\n");
         return 2;
     }
@@ -152,7 +161,8 @@ int main(int argc, char** argv) {
     }
     // Named by the plain group and not an archive: it is passed over and
     // does not count toward the limit.
-    save(folder / "aaa-broken.hpi", bytes_of("not an archive"));
+    if (argc == 2)
+        save(folder / "aaa-broken.hpi", bytes_of("not an archive"));
     save(folder / "notes.txt", bytes_of("named by no group"));
     return 0;
 }

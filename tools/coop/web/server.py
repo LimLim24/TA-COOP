@@ -21,6 +21,7 @@ STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/worker.js": ("worker.js", "text/javascript"),
+    "/atlas.js": ("atlas.js", "text/javascript"),
     "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }
@@ -74,6 +75,9 @@ class Service:
         entries, self.locations = catalog(folder)
         version = sha256(self.wasm + json.dumps(entries).encode()).hexdigest()
         self.manifest = dict(files=entries, chunk=CHUNK, version=version)
+        self.selection = None
+        self.revision = 0
+        self.pins = {}
         self.sessions = {}
         self.failures = deque()
         self.lock = threading.Lock()
@@ -96,7 +100,7 @@ class Service:
             self.failures.append(now)
             return None
 
-    def state(self, token, action="", version=None):
+    def state(self, token, action="", version=None, data=None):
         now = time.monotonic()
         with self.lock:
             for seat, current in self.sessions.items():
@@ -110,6 +114,41 @@ class Service:
                 current["last"] = now
                 if action == "/ready":
                     current["ready"] = version == self.manifest["version"]
+                if action in ("/select", "/mark"):
+                    if not current["ready"] or version != self.manifest["version"]:
+                        raise ValueError("Verify your archives first.")
+                    if data.get("revision") != self.revision:
+                        raise ValueError("Map changed. Please try again.")
+                    if action == "/select":
+                        if seat != "host":
+                            raise ValueError("Only the host can select a map.")
+                        name = data.get("map")
+                        if (
+                            not isinstance(name, str)
+                            or not name.isprintable()
+                            or not 1 <= len(name) <= 180
+                            or "/" in name
+                            or chr(92) in name
+                        ):
+                            raise ValueError("Invalid map name.")
+                        if name != self.selection:
+                            self.selection = name
+                            self.pins.clear()
+                            self.revision += 1
+                    else:
+                        if self.selection is None:
+                            raise ValueError("Choose a map first.")
+                        point = data.get("point", False)
+                        if point is None:
+                            self.pins.pop(seat, None)
+                        elif (
+                            isinstance(point, list)
+                            and len(point) == 2
+                            and all(type(n) is int and 0 <= n <= 65535 for n in point)
+                        ):
+                            self.pins[seat] = point
+                        else:
+                            raise ValueError("Invalid marker.")
                 seats = {}
                 for key in SEATS:
                     s = self.sessions.get(key)
@@ -118,7 +157,13 @@ class Service:
                         if not s or now >= s["expiry"] or now - s["last"] > 20
                         else ("verified" if s["ready"] else "online")
                     )
-                return dict(seat=seat, seats=seats)
+                return dict(
+                    seat=seat,
+                    seats=seats,
+                    selection=self.selection,
+                    revision=self.revision,
+                    pins=self.pins.copy(),
+                )
             return None
 
 
@@ -183,9 +228,12 @@ class Handler(BaseHTTPRequestHandler):
             if not token:
                 return self.reply(401, {})
             return self.reply(200, {"ok": True}, cookie=token)
-        if self.path not in ("/logout", "/ready"):
+        if self.path not in ("/logout", "/ready", "/select", "/mark"):
             return self.reply(404, {})
-        state = service.state(self.token(), self.path, data.get("version"))
+        try:
+            state = service.state(self.token(), self.path, data.get("version"), data)
+        except ValueError as error:
+            return self.reply(409, {"error": str(error)})
         if not state:
             return self.reply(401, {})
         return self.reply(200, state, cookie="" if self.path == "/logout" else None)

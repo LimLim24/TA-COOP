@@ -102,14 +102,25 @@ async function sync({ version, clear }) {
       .map((name) => name.slice(0, -4)),
   };
 }
+let terrain;
 function picture(map) {
+  terrain = null;
   if (!reader) throw Error("Prepare this computer first.");
   const p = reader.picture(map);
+  try {
+    terrain = openTerrain(map);
+    p.world = { width: terrain.width, height: terrain.height };
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) throw error;
+    p.warning = error.message;
+  }
   postMessage({ picture: { map, ...p } }, [p.rgba.buffer, p.indices.buffer]);
 }
 onmessage = async ({ data }) => {
   try {
-    if (data.map !== undefined) picture(data.map);
+    if (data.frame) {
+      if (terrain?.map === data.map) terrain.render(data.frame);
+    } else if (data.map !== undefined) picture(data.map);
     else postMessage({ done: await sync(data) });
   } catch (e) {
     // A stopped module cannot be called again; the next check makes a new one.
@@ -125,3 +136,129 @@ onmessage = async ({ data }) => {
     }
   }
 };
+
+// Read the visible part of a TNT through the mounted archive. Grid cells are
+// little-endian tile indices. Each unique tile holds 32 x 32 palette indices.
+function openTerrain(map) {
+  const path = "maps/" + map + ".tnt",
+    size = reader.find(path);
+  const head = new DataView(reader.range(path, 0, 64).buffer);
+  const field = (n) => head.getUint32(n, true);
+  const cols = Math.floor(field(4) / 2),
+    rows = Math.floor(field(8) / 2);
+  const grid = field(12),
+    pixels = field(20),
+    tiles = field(24);
+  if (
+    ![0x2000, 0x1020].includes(field(0)) ||
+    size > 256 * 1024 ** 2 ||
+    !cols ||
+    !rows ||
+    cols > 2048 ||
+    rows > 2048 ||
+    !tiles ||
+    tiles > 65536 ||
+    grid < 64 ||
+    pixels < 64 ||
+    grid + cols * rows * 2 > size ||
+    pixels + tiles * 1024 > size
+  )
+    throw Error("No usable terrain tiles.");
+  const palette = reader.range("palettes/palette.pal", 0, 1024);
+  for (let i = 3; i < 1024; i += 4) palette[i] = 255;
+  const colours = new Uint32Array(palette.buffer);
+  const ids = new Uint16Array(cols * rows);
+  for (let i = 0; i < ids.length; i += 1048576) {
+    const count = Math.min(1048576, ids.length - i);
+    ids.set(
+      new Uint16Array(reader.range(path, grid + i * 2, count * 2).buffer),
+      i,
+    );
+  }
+  if (ids.some((id) => id >= tiles)) throw Error("Invalid terrain tile.");
+  // Absolute positions are aligned to the archive reader's 64 KiB blocks.
+  // At most 64 MiB of indexed tiles, independent of map dimensions.
+  const blocks = [];
+  const width = cols * 32,
+    height = rows * 32;
+  function sample(at) {
+    const page = at >>> 16;
+    const bytes = (blocks[page] ??= reader.range(
+      path,
+      page * 65536,
+      Math.min(65536, size - page * 65536),
+    ));
+    return colours[bytes[at & 65535]];
+  }
+  // Average palette colours once per unique tile to avoid flickering grass and
+  // water at tactical zoom. Cache a single level, bounded by the tile count.
+  let step = 0,
+    reduced = [];
+  function downsample(id) {
+    const side = 32 / step,
+      out = new Uint32Array(side * side),
+      area = step * step;
+    const start = pixels + id * 1024;
+    for (let j = 0; j < side; j++)
+      for (let i = 0; i < side; i++) {
+        let r = 0,
+          g = 0,
+          b = 0;
+        for (let v = 0; v < step; v++)
+          for (let u = 0; u < step; u++) {
+            const c = sample(start + (j * step + v) * 32 + i * step + u);
+            r += c & 255;
+            g += (c >>> 8) & 255;
+            b += (c >>> 16) & 255;
+          }
+        out[j * side + i] =
+          0xff000000 |
+          ((b / area) << 16) |
+          ((g / area) << 8) |
+          ((r / area) | 0);
+      }
+    return out;
+  }
+  function render({ w, h, x, y, scale, id }) {
+    if (
+      !Number.isInteger(w) ||
+      !Number.isInteger(h) ||
+      w <= 0 ||
+      h <= 0 ||
+      w * h > 3000000 ||
+      !(scale > 0)
+    )
+      return;
+    const level = scale < 0.12 ? 8 : scale < 0.33 ? 4 : scale < 0.72 ? 2 : 1;
+    if (step !== level) {
+      step = level;
+      reduced = [];
+    }
+    const frame = new Uint32Array(w * h);
+    for (let j = 0; j < h; j++) {
+      const sy = Math.floor(y + (j - h / 2) / scale);
+      if (sy < 0 || sy >= height) continue;
+      const row = (sy >> 5) * cols,
+        offset = pixels + (sy & 31) * 32;
+      for (let i = 0; i < w; i++) {
+        const sx = Math.floor(x + (i - w / 2) / scale);
+        if (sx < 0 || sx >= width) continue;
+        const tile = ids[row + (sx >> 5)];
+        if (step === 1)
+          frame[j * w + i] = sample(offset + tile * 1024 + (sx & 31));
+        else {
+          const source = (reduced[tile] ??= downsample(tile));
+          frame[j * w + i] =
+            source[
+              Math.floor((sy & 31) / step) * (32 / step) +
+                Math.floor((sx & 31) / step)
+            ];
+        }
+      }
+    }
+    postMessage({ frame: { map, w, h, id, bytes: frame.buffer } }, [
+      frame.buffer,
+    ]);
+  }
+  return { map, width, height, render };
+}

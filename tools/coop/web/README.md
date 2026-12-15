@@ -9,17 +9,26 @@ There is no video stream or remote desktop in this design.
 
 ## What runs today
 
-This branch builds on **native-campaign** at `aff8e586` (PR #6). Its Windows
-client remains the playable path. The browser prototype stops at **a map's
-minimap read from local files**. It has two seats, private codes, presence, a
-manifest and resumable downloads. A dedicated worker mounts the verified local
-archives in the order the engine mounts a game folder's, lists the maps they
-hold, and for the chosen map reads its description, the minimap its map file
-stores and the game's palette, and the page draws the minimap. The reading is
-the engine's own C++ compiled to WebAssembly: its archive reader, both
-decoders and its map and description parsers. It does not render terrain,
-simulate a mission or send orders yet. No service has been deployed to the
-Tohyee machine.
+The host selects a map and both browsers display the same terrain from
+local archives. Drag or use the arrow keys to pan. Scroll to zoom, click
+the overview to recenter, or choose Fit to see the whole map. Each player
+has one shared pin. Click to place it, click elsewhere to move it, or
+remove it with the button under the map. The host's pin is gold and the
+guest's is blue. Switching maps clears both pins.
+
+This is a planning view of terrain textures. It has no units, mission
+simulation, feature objects, elevation projection or game orders. Use
+the Windows client for gameplay. No service has been deployed to Tohyee.
+
+### Windows server shortcut
+
+The packaged preview includes Python and the compiled WebAssembly reader.
+Extract it, run **Start map room.cmd** and choose the folder both players
+may access. Leave the address blank for a local preview or provide the
+HTTPS origin of the private proxy described below. The console displays
+fresh codes for this session. Closing it stops the room. For persistent
+codes use the manual steps below. Build the ZIP with
+`python tools/coop/web/package_room.py` after building the reader.
 
 First target desktop Chromium. Each person should use their own trusted
 browser profile. Everyone with a valid code and network access can download
@@ -85,19 +94,20 @@ See [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve).
 | Distribution | `server.py` | Exact static allowlist. Login, logout and ready are same-origin JSON POSTs. State, manifest, reader and chunk GETs require a session. A chunk request carries only a SHA-256 digest. |
 | Local storage | `public/worker.js` | Origin-private file system (OPFS), keyed by normalised filename hash. Recheck each 4 MiB block with Web Crypto. Fetch and verify changed blocks only. The worker keeps every verified file open for the reader until the page ends it. |
 | Mounts | `reader/mounts.hpp` | A folder's archives in the engine's order: the revision archive, `*.CCX`, `*.UFO`, then ten `*.HPI`, each group as Windows lists a folder. A path resolves in the first mount holding it. Reads are ranges of a file, never a whole archive. No file system and no threads, so the same code runs in the worker and natively. |
-| Map picture | `reader/map_picture.hpp` | One map's description (at most 1 MiB), the minimap its map file stores and the palette. Of the map file only the header and the minimap are read. The minimap is shown as stored, with the unused margin the engine's previews crop. |
+| Map picture | `reader/map_picture.hpp` | One map's description (at most 1 MiB), the minimap its map file stores and the palette. Of the map file only the header and the minimap are read. The overview clips unused margins with the same dimensions as the engine. |
 | C++ boundary | `reader/wasm.cpp`, `public/reader.js`, `build.sh` | The module's calls and the only JavaScript that makes them. An ArchiveSource reads synchronously from the worker's local handle. The build compiles the engine's sources unchanged. The module has no unwinder: a C++ throw stops it, reader.js lets that surface as a WebAssembly.RuntimeError, and the worker reports it and makes a new module on the next check. `single/` stands in for the engine's lock in this build only. |
+| Terrain | `public/worker.js`, `public/atlas.js` | Read grid indices and 64 KiB pixel blocks through the Wasm reader. Average palette colours for reduced zoom levels and render only the camera viewport. Each browser keeps its own camera. |
+| Room | `server.py` | POST /select from the verified host changes map revision. POST /mark places or removes the caller's pin. Stale revisions are rejected. The browser polls every 1.5 seconds. These endpoints are for planning only. |
 | UI | `public/app.js` | Sign-in, presence, the map list and the minimap. A verified seat reports the manifest version. That flag is client-provided and cannot authorise gameplay or prove an honest simulation. |
 | Native reference | `src/app/campaign_link.cpp`, `tools/coop/native.py`, `tools/coop/check_native_pair.py` | Same seed, shared army, host orders before guest orders, one barrier every four ticks. Selection and camera stay local. |
 
 ## Fable's next PRs, in order
 
-1. **Read a real map locally.** Done for a made-up folder; see the
-   regression check. Still open: run `check_reader.py` and `check_browser.py`
-   on the user's complete retail archives, which no build machine has had.
-   Then crop the minimap to the map's playable part as the engine's map
-   previews do (src/ui/map-previews), and read a map's terrain tiles in
-   ranges for a first drawn view.
+1. **Terrain follow-up.** The three original demo maps now load and
+   their minimap pixels match the native reader. Verify the retail campaigns
+   on the owner's archives. Compare the terrain with native rendering,
+   including height, water and features. For large maps profile the block
+   cache and downsampled tiles. The current view draws the flat tile layer.
 2. **Run a single local mission.** Evaluate Emscripten with SDL3 for the
    game target separately from this small WASI reader. Keep filesystem reads
    in the worker. Split the blocking loop in src/app/runtime.cpp into
@@ -151,6 +161,7 @@ same comparison on them.
 ```sh
 python -m pip install playwright
 python -m playwright install chromium
+python tools/coop/web/check_browser.py
 python tools/coop/web/check_browser.py /path/to/private-archives
 python -m unittest discover -s tools/coop
 ```
@@ -166,3 +177,10 @@ read, each context read 837 entries from 76.3 MiB, a reload transferred zero
 archive bytes, and corrupting one byte caused a 4 MiB repair and reused
 72.3 MiB. These results cover made-up archives and one real archive on one
 host, not the retail campaign, two physical PCs or playable browser co-op.
+
+With no folder argument, the browser check builds a temporary test folder
+using reader-fixture --browser. The separate reader test retains its
+intentionally invalid archive. The browser test checks a known terrain
+pixel, separate camera zoom, the host-only map change, both players' pins,
+removal and stale updates. The demo check uses the TADemo.hpi unpacked by
+the native engine in its Games/totala-demo folder, never the installer EXE.

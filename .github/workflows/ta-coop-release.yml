@@ -33,6 +33,11 @@ jobs:
         run: |
           python -m pip install ziglang==0.14.1
           python tools/coop/web/check_reader.py
+      - name: Verify two browser seats on synthetic maps
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium --only-shell
+          python tools/coop/web/check_browser.py
       - name: Build campaign engine
         run: |
           sudo apt-get update

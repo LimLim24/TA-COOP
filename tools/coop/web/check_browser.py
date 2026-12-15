@@ -60,7 +60,80 @@ def check_maps(page, folder, native):
         )
 
 
-def check(folder, wasm, chromium, native):
+def check_room(host, guest, origin, synthetic):
+    """Check the shared map, independent zoom, both markers and stale requests."""
+    maps = host.locator("#map option").all_text_contents()
+    if len(maps) < 2:
+        return
+    expect(guest.locator("#map")).to_be_disabled()
+    if synthetic or "AC01" in maps:
+        first = "Base" if synthetic else "AC01"
+        other = "Second" if synthetic else "AC02"
+        if other not in maps:
+            return
+        host.select_option("#map", first)
+        for page in (host, guest):
+            expect(page.locator("#field")).to_have_attribute(
+                "data-map", first, timeout=20000
+            )
+            pixel = page.locator("#field").evaluate(
+                """canvas=>Array.from(canvas.getContext('2d').getImageData(canvas.width/2,canvas.height/2,1,1).data)"""
+            )
+            assert pixel[3] == 255, pixel
+            if synthetic:
+                assert pixel == [42, 213, 38, 255], pixel
+        state = host.request.get(origin + "/state").json()
+        version = host.request.get(origin + "/manifest").json()["version"]
+        headers = {"Origin": origin}
+        common = {"version": version, "revision": state["revision"]}
+        expect(guest.locator("#map")).to_have_attribute(
+            "data-revision", str(state["revision"]), timeout=10000
+        )
+        assert (
+            guest.request.post(
+                origin + "/select", headers=headers, data=dict(common, map=other)
+            ).status
+            == 409
+        )
+        assert (
+            guest.request.post(
+                origin + "/mark", headers=headers, data=dict(common, point=[1, -2])
+            ).status
+            == 409
+        )
+        old = guest.inner_text("#coords")
+        frame = host.locator("#field").get_attribute("data-frame")
+        host.click("#plus")
+        expect(host.locator("#field")).not_to_have_attribute("data-frame", frame)
+        assert guest.inner_text("#coords") == old
+        host.click("#field")
+        expect(host.locator("#unmark")).to_be_enabled()
+        guest.click("#field")
+        expect(guest.locator("#unmark")).to_be_enabled()
+        assert set(guest.request.get(origin + "/state").json()["pins"]) == {
+            "host",
+            "guest",
+        }
+        guest.click("#unmark")
+        expect(guest.locator("#unmark")).to_be_disabled()
+        assert set(host.request.get(origin + "/state").json()["pins"]) == {"host"}
+        host.select_option("#map", other)
+        expect(guest.locator("#minimap")).to_have_attribute(
+            "data-map", other, timeout=15000
+        )
+        assert not guest.request.get(origin + "/state").json()["pins"]
+        assert (
+            guest.request.post(
+                origin + "/mark", headers=headers, data=dict(common, point=[1, 2])
+            ).status
+            == 409
+        )
+        print(
+            "Room: local terrain, independent zoom, two pins, shared selection and stale pin rejection passed"
+        )
+
+
+def check(folder, wasm, chromium, native, synthetic=False):
     codes = [secrets.token_urlsafe(24) for _ in server.SEATS]
     keys = {
         seat: sha256(code.encode()).hexdigest()
@@ -106,6 +179,7 @@ def check(folder, wasm, chromium, native):
                 expect(hosts[0].locator("#guest")).to_contain_text(
                     "verified", timeout=12000
                 )
+                check_room(*hosts, origin, synthetic)
                 page.reload()
                 page.click("#sync")
                 expect(page.locator("#report")).to_contain_text(
@@ -142,6 +216,7 @@ def check(folder, wasm, chromium, native):
                 print("Repair:", page.inner_text("#report"))
                 assert len(requested) == 1 and not page.inner_text("#error")
                 page.on("dialog", lambda d: d.accept())
+                page.click("details summary")
                 page.click("#clear")
                 expect(page.locator("#report")).to_contain_text("cleared")
                 page.click("#exit")
@@ -154,7 +229,7 @@ def check(folder, wasm, chromium, native):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path)
+    parser.add_argument("folder", type=Path, nargs="?")
     parser.add_argument("--wasm", type=Path, default=Path("build-web/reader.wasm"))
     parser.add_argument("--chromium")
     parser.add_argument(
@@ -164,4 +239,17 @@ if __name__ == "__main__":
         help="the reader built for this machine by build.sh --native, to compare maps with",
     )
     opts = parser.parse_args()
-    check(opts.folder, opts.wasm, opts.chromium, opts.native)
+    if opts.folder:
+        check(opts.folder, opts.wasm, opts.chromium, opts.native)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "archives"
+            subprocess.run(
+                [
+                    str(opts.native.with_name("reader-fixture")),
+                    str(folder),
+                    "--browser",
+                ],
+                check=True,
+            )
+            check(folder, opts.wasm, opts.chromium, opts.native, True)

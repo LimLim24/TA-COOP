@@ -9,64 +9,108 @@ SPDX-License-Identifier: GPL-3.0-only
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>TA-COOP · Campaign room</title>
     <link rel="stylesheet" href="/style.css" />
+    <script defer src="/atlas.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
+    <header>
+      <strong><i></i>TA<span> / </span>CO-OP</strong
+      ><small>PRIVATE SERVER</small><button id="exit" hidden>Sign out</button>
+    </header>
     <main>
-      <header>
-        <strong>TA<span> / </span>CO-OP</strong><small>PRIVATE SERVER</small>
-      </header>
-      <section>
+      <form id="login" hidden>
         <canvas
           id="terrain"
-          width="1000"
-          height="680"
+          width="920"
+          height="700"
           aria-hidden="true"
         ></canvas>
-        <div class="badge">01 &nbsp; / &nbsp; BROWSER PROTOTYPE</div>
-        <h1>Campaign room</h1>
+        <small>CAMPAIGN ROOM &nbsp; / &nbsp; 02 PLAYERS</small>
+        <h1>Plan your mission</h1>
         <p id="intro">Use your private player code to connect.</p>
-        <form id="login">
-          <label for="code">Player code</label>
-          <input
-            id="code"
-            type="password"
-            required
-            autocomplete="current-password"
-            maxlength="64"
-            placeholder="Enter your code"
-          />
-          <button>Sign in →</button>
-        </form>
-        <div id="room" hidden>
+        <label for="code">Player code</label
+        ><input
+          id="code"
+          type="password"
+          required
+          autocomplete="current-password"
+          maxlength="64"
+          placeholder="Enter your code"
+        />
+        <button class="primary">Sign in &nbsp; →</button>
+      </form>
+      <div id="room" hidden>
+        <aside>
+          <small>CAMPAIGN ROOM</small>
+          <h2>Squad</h2>
           <div class="players">
-            <div>Host <b id="host"></b></div>
-            <div>Guest <b id="guest"></b></div>
+            <div><em>01</em> Host <b id="host"></b></div>
+            <div><em>02</em> Guest <b id="guest"></b></div>
           </div>
+          <hr />
+          <h2>Game files</h2>
           <p id="summary"></p>
           <progress id="progress" max="1" value="0"></progress>
-          <p id="report" role="status"></p>
-          <button id="sync">Prepare this computer</button>
-          <div id="maps" hidden>
-            <label for="map">Map</label>
-            <select id="map"></select>
-            <canvas id="minimap" hidden aria-label="The map's minimap"></canvas>
-            <p id="mapinfo" role="status"></p>
-            <p id="order"></p>
-          </div>
+          <p id="report" role="status">
+            Files stay in this browser after sign-out. Only use a trusted
+            computer.
+          </p>
+          <button class="primary" id="sync">Prepare this computer</button>
           <details>
             <summary>Archive details</summary>
             <ul id="files"></ul>
+            <p id="order"></p>
+            <button id="clear">Clear local files</button>
           </details>
-          <div class="links">
-            <button id="clear">Clear local files</button
-            ><button id="exit">Sign out</button>
+        </aside>
+        <div id="stage">
+          <div id="empty">
+            <div class="radar"></div>
+            <h2>Mission preview</h2>
+            <p id="instruction">
+              Prepare your files to explore the terrain and share markers with
+              your teammate.
+            </p>
+          </div>
+          <div id="maps" hidden>
+            <div class="bar">
+              <div>
+                <small id="role">MISSION</small>
+                <h2 id="title">Select a map</h2>
+              </div>
+              <select aria-label="Map" id="map"></select>
+            </div>
+            <div id="viewport">
+              <canvas
+                id="field"
+                tabindex="0"
+                aria-label="Map terrain. Drag or use arrow keys to move. Click to share a marker."
+              ></canvas>
+              <canvas id="pins" aria-hidden="true"></canvas>
+              <div id="tools">
+                <button id="plus" aria-label="Zoom in">+</button
+                ><button id="minus" aria-label="Zoom out">−</button
+                ><button id="fit">Fit</button
+                ><button id="expand" aria-label="Full screen">⛶</button>
+              </div>
+              <div id="overview" hidden>
+                <canvas id="minimap" hidden aria-label="Map overview"></canvas
+                ><canvas id="bounds" aria-hidden="true"></canvas>
+              </div>
+              <div id="coords"></div>
+              <p id="hint"></p>
+            </div>
+            <div class="bottom">
+              <p id="mapinfo" role="status"></p>
+              <button id="unmark" disabled>Remove my pin</button>
+            </div>
           </div>
         </div>
-        <p id="error" role="alert"></p>
-      </section>
+      </div>
+      <p id="error" role="alert"></p>
       <footer>
-        Archive transfer and local map reading only. Gameplay is in development.
+        Mission planning preview &nbsp; · &nbsp; Units and gameplay are still in
+        development.
       </footer>
     </main>
   </body>
