@@ -351,6 +351,7 @@ for (const type of ["pointerdown", "wheel", "keydown"])
 
 let mapData, lastState, game;
 function resetBattle() {
+  window.TaMusic?.setScene("menu");
   game = null;
   lastState = null;
   mapData = null;
@@ -413,6 +414,7 @@ function battleState(s) {
   if (!on) el("nextMission").hidden = true;
   el("field").classList.toggle("battling", on);
   if (!on) {
+    window.TaMusic?.setScene("menu");
     game = null;
     el("hint").textContent = "";
     return;
@@ -650,6 +652,8 @@ function playBattle(p, c) {
             sim.apply(queue.shift());
           if (sim.winner !== null) break;
           sim.step();
+          // Music: the combat mood and the end of the match (public/music.js).
+          window.TaMusic?.battleStep(sim, i);
           if (sim.shots.length) lastShot = [sim.tick, sim.shots.slice()];
         }
       }

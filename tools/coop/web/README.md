@@ -51,6 +51,24 @@ its files again and replay the active battle while the room remains open.
 This is suitable for trusted friends. Fog is a display feature. There is no
 anti-cheat, drift detection or recovery after server restart.
 
+**Music.** The page plays the player's own soundtrack as the engine's CD
+music does (`src/audio/README.md`): `music/2.mp3` up to the first missing
+number are the tracks (0 and 1 never play), files 2-8 are battle and 9 on
+calm, menus are silent, a battle starts calm and heavy fighting switches to
+battle. Open **♪ Music** to pick a music folder or files (MP3, OGG, FLAC,
+WAV) in each browser; they stay in that browser. A loopback room started
+with `server.py` also plays the `--data` folder's `music` folder (or
+`--music`) to its own signed-in browsers; Serve and invite rooms never
+serve music. Nothing plays before a click. Volume and mute are kept per
+browser. A missing or undecodable track is skipped with a note.
+`window.TaMusic` is the page's music interface, documented in
+`public/music.js`. Run `python tools/coop/web/check_music.py --chromium
+/path/to/chrome` for the synthetic-audio browser check, adding `--install
+"/path/to/Total Annihilation"` to play an installation's music folder in
+place. Unverified: Firefox and Safari, Windows, a Funnel room and the
+saved folder permission of the File System Access API (the folder is
+picked again on each visit).
+
 ### Windows server shortcut
 
 Run **TA-COOP-Browser-Battles.exe** on the Windows server. The portable
