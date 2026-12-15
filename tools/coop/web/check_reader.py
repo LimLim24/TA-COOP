@@ -39,8 +39,8 @@ FIXTURE_PATHS = [
 ]
 FIXTURE_MOUNTS = (
     ["rev31.gp3", "alpha.ccx", "Beta.UFO", "totala1.hpi"]
-    + [f"zz-plain-{n:02}.hpi" for n in range(1, 10)]
-    + ["records 39"]
+    + [f"zz-plain-{n:02}.hpi" for n in range(1, 12)]
+    + ["records 43"]
 )
 FIXTURE_MAPS = {
     "Base": "Base, from totala1.hpi",
@@ -96,18 +96,16 @@ def check_fixture(native):
         outcomes["aaa-broken.hpi"] == "rejected"
         and outcomes["notes.txt"] == "not named"
     )
-    assert [outcomes[f"zz-plain-{n}.hpi"] for n in ("09", "10", "11")] == [
-        "mounted",
-        "over limit",
-        "over limit",
-    ]
+    # Ten plain archives mount under the limit; the game's last scan of the
+    # folder then mounts the two it left out.
+    assert all(outcomes[f"zz-plain-{n:02}.hpi"] == "mounted" for n in range(1, 12))
     read = lambda i: (native / f"file-{i}.bin").read_bytes()
     assert b"Shared, from the revision archive" in read(0)
     assert b"Second, from alpha.ccx" in read(1)
     assert len(read(2)) == 1024
     assert [len(read(i)) for i in (3, 4, 5)] == [70000, 200000, 300000]
     assert read(6) == read(7)[:9] + b"01" and read(7) == b"zz-plain-09"
-    assert (native / "file-8.missing").exists() and (native / "file-9.missing").exists()
+    assert read(8) == b"zz-plain-10" and (native / "file-9.missing").exists()
 
 
 def check(folder, paths, build):
