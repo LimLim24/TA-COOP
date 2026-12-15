@@ -266,6 +266,24 @@ def place_first_structure(page):
     return name
 
 
+# Orders pressed in one quick run, more than the room takes at once.
+ORDER_RUN = 40
+# How many orders the room's battle holds, read as the page reads them.
+ORDERS_GIVEN = """async () => {
+  let cursor = 0;
+  for (;;) {
+    const r = await fetch("/turn", {
+      method: "POST",
+      headers: { ...inviteHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ cursor, revision, version }),
+    });
+    const t = await r.json();
+    cursor += t.orders.length;
+    if (!t.more) return cursor;
+  }
+}"""
+
+
 def check_controls(page):
     """Hold the battle's mouse and keys to the game's default controls."""
     own = "game.sim.units.filter((u) => u.i === game.sim.owner(seat))"
@@ -311,19 +329,15 @@ def check_controls(page):
     expect(page.locator("#picked")).to_contain_text(title)
     page.mouse.click(*page.evaluate(SCREEN, [com["x"] + 200, com["y"]]))
     wait(f"() => {own}.find((u) => u.t.commander).queue.length === 1")
-    page.wait_for_timeout(150)
     page.keyboard.down("Shift")
     page.mouse.click(*page.evaluate(SCREEN, [com["x"] + 200, com["y"] - 120]))
     page.keyboard.up("Shift")
     wait(f"() => {own}.find((u) => u.t.commander).queue.length === 2")
     # S stops at once; F steps the fire state from fire at will to hold.
-    page.wait_for_timeout(150)
     page.keyboard.press("s")
     wait(f"() => {own}.find((u) => u.t.commander).queue.length === 0")
-    page.wait_for_timeout(150)
     page.keyboard.press("f")
     expect(page.locator("#picked")).to_contain_text("Hold fire")
-    page.wait_for_timeout(150)
     page.keyboard.press("f")
     expect(page.locator("#picked")).to_contain_text("Return fire")
     # Ctrl+A selects every unit; Ctrl+C the commander alone.
@@ -348,6 +362,18 @@ def check_controls(page):
     page.mouse.move(x, y)
     shown = page.eval_on_selector("#field", "f => f.style.cursor")
     assert "url(" in shown and shown.endswith("pointer"), shown[-80:]
+    # Orders in a quick run all reach the room, with no error: the page
+    # sends them one at a time and waits out the room's limit.
+    page.keyboard.press("Control+c")
+    given = page.evaluate(ORDERS_GIVEN)
+    for _ in range(ORDER_RUN):
+        page.keyboard.press("s")
+    page.wait_for_function(
+        f"async (n) => (await ({ORDERS_GIVEN})()) >= n",
+        arg=given + ORDER_RUN,
+        timeout=20000,
+    )
+    assert "limit" not in page.inner_text("#error"), page.inner_text("#error")
     print(
         "Controls: right-click deselect, click and box select, groups and recall, "
         "armed Move and cancel, move and Shift queue, stop, fire states, Ctrl+A, "

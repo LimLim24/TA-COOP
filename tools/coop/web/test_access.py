@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import battle
 import server
 import room
 
@@ -259,6 +260,49 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(post("/end", GUEST), 409)
         self.assertEqual(post("/end"), 200)
         self.assertIsNone(svc.battle)
+
+
+class OrderLimitTests(unittest.TestCase):
+    """Quick play never meets the order limit; a client sending in a loop does."""
+
+    def setUp(self):
+        settings = dict(
+            mode="skirmish",
+            difficulty="Medium",
+            host="ARM",
+            guest="CORE",
+            fog=True,
+            resources=1000,
+            limit=100,
+            victory="commander",
+            speed=1,
+        )
+        self.battle = battle.Battle(settings, 0.0)
+        self.battle.update(0.0, True)
+        self.order = dict(op="move", ids=[1], point=[10, 10], kind="")
+
+    def test_quick_play(self):
+        # Shift-placing a row of buildings, then an order every 60 ms.
+        for n in range(battle.ORDER_BURST):
+            self.battle.command("host", self.order, 1.0 + n * 0.001)
+        for n in range(200):
+            self.battle.command("host", self.order, 1.1 + n * 0.06)
+        # The other seat has its own allowance.
+        for n in range(battle.ORDER_BURST):
+            self.battle.command("guest", self.order, 13.1)
+        self.assertEqual(len(self.battle.orders), 220 + battle.ORDER_BURST)
+
+    def test_flood(self):
+        refused = 0
+        for n in range(1000):
+            try:
+                self.battle.command("host", self.order, 1.0 + n * 0.001)
+            except ValueError as error:
+                self.assertEqual(str(error), "Order limit reached.")
+                refused += 1
+        # One second: the burst and a second's refill, and no more.
+        self.assertLessEqual(1000 - refused, battle.ORDER_BURST + battle.ORDER_RATE + 1)
+        self.assertGreater(refused, 900)
 
 
 class LocalRoomTests(unittest.TestCase):
