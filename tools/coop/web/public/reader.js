@@ -116,7 +116,7 @@ const TaReader = (() => {
           const buffer = x.alloc(Math.min(size, PIECE) || 1);
           if (!buffer) throw Error("The reader is out of memory.");
           try {
-            for (let done = 0; done < size; ) {
+            for (let done = 0; done < size;) {
               const got = x.read(
                 at,
                 n,
@@ -169,7 +169,39 @@ const TaReader = (() => {
           indices: copy(x.picture_indices(), width * height),
         };
       },
+      // The units of the mounts: sides, unit fields, weapons and the build
+      // menus (reader/units.hpp unit_catalog), parsed.
+      unitCatalog() {
+        const json = text((at, room) => x.unit_catalog(at, room));
+        return json ? JSON.parse(json) : null;
+      },
+      // A unit's build picture, a model drawn in headings stacked top to
+      // bottom, or one of the game's pointers: {width, height, originX,
+      // originY, rgba}, or null when there is none.
+      unitPicture: (unit) =>
+        image(withText([unit], (at, n) => x.unit_picture(at, n))),
+      unitModel: (object, team, headings, samples) =>
+        image(
+          withText([object], (at, n) =>
+            x.unit_model(at, n, team, headings, samples),
+          ),
+        ),
+      pointer: (name) => image(withText([name], (at, n) => x.pointer(at, n))),
     };
+    function image(code) {
+      if (code) return null;
+      const width = x.image_width(),
+        height = x.image_height();
+      return {
+        width,
+        height,
+        originX: x.image_origin_x(),
+        originY: x.image_origin_y(),
+        rgba: new Uint8ClampedArray(
+          new Uint8Array(x.memory.buffer, x.image_rgba(), width * height * 4),
+        ),
+      };
+    }
   }
   return { create, MAPS_FOLDER: "maps", DESCRIPTION_PATTERN: "*.ota" };
 })();

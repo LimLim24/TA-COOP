@@ -9,6 +9,7 @@
 
 #include "map_picture.hpp"
 #include "mounts.hpp"
+#include "units.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -84,6 +85,11 @@ class LocalArchive final : public oa::ArchiveSource {
 std::vector<Candidate> offered;
 std::optional<Mounts> mounts;
 std::optional<MapPicture> picture;
+// The units reader's state: the catalog text, the last image and the
+// textures the model painter keeps between calls.
+std::optional<std::string> catalog;
+std::optional<oa::coop::web::Rgba> image;
+oa::coop::web::ModelPainter painter;
 const char* last_error = "";
 
 std::optional<std::string_view> text(const char* at, uint32_t length) noexcept {
@@ -131,6 +137,9 @@ int32_t reader_offer(uint32_t file, const char* name, uint32_t name_length, uint
 /// @return the number mounted
 OA_WEB_EXPORT("mount") int32_t reader_mount() {
     picture.reset();
+    catalog.reset();
+    image.reset();
+    painter.forget();
     mounts = Mounts::open(std::exchange(offered, {}));
     return static_cast<int32_t>(mounts->names().size());
 }
@@ -263,6 +272,92 @@ OA_WEB_EXPORT("picture_text") int32_t reader_picture_text(char* dest, uint32_t r
     return give(
         picture->mission_name + '\n' + picture->planet + '\n' + picture->map_size, dest, room
     );
+}
+
+/// Gives the mounted units' catalog, oa::coop::web::unit_catalog's JSON,
+/// made on the first call after a mount.
+///
+/// @return the text's length, whether or not it fitted, or -1
+OA_WEB_EXPORT("unit_catalog") int32_t reader_unit_catalog(char* dest, uint32_t room) {
+    if (!mounts)
+        return -1;
+    if (!catalog)
+        catalog = oa::coop::web::unit_catalog(*mounts);
+    return give(*catalog, dest, room);
+}
+
+namespace {
+
+/// Keeps a decoded image for the image_ calls.
+///
+/// @return 0, or the oa::base::bytes::DecodeCode of what was wrong
+int32_t keep_image(oa::base::bytes::Decoded<oa::coop::web::Rgba> decoded) {
+    image.reset();
+    if (!decoded.ok()) {
+        last_error = decoded.error.message;
+        return static_cast<int32_t>(decoded.error.code);
+    }
+    image = std::move(*decoded.value);
+    return 0;
+}
+
+} // namespace
+
+/// Loads a unit's build picture as the image.
+///
+/// @return 0, or the oa::base::bytes::DecodeCode of what was wrong
+OA_WEB_EXPORT("unit_picture") int32_t reader_unit_picture(const char* unit, uint32_t unit_length) {
+    const auto named = text(unit, unit_length);
+    if (!mounts || !named)
+        return static_cast<int32_t>(oa::base::bytes::DecodeCode::not_found);
+    return keep_image(oa::coop::web::unit_picture(*mounts, *named));
+}
+
+/// Draws a model in its headings as the image.
+///
+/// @return 0, or the oa::base::bytes::DecodeCode of what was wrong
+OA_WEB_EXPORT("unit_model")
+
+int32_t reader_unit_model(
+    const char* object, uint32_t object_length, uint32_t team, uint32_t headings, uint32_t samples
+) {
+    const auto named = text(object, object_length);
+    if (!mounts || !named || team > 9)
+        return static_cast<int32_t>(oa::base::bytes::DecodeCode::not_found);
+    return keep_image(
+        painter.paint(*mounts, *named, static_cast<uint8_t>(team), headings, samples)
+    );
+}
+
+/// Draws one of the game's pointers as the image.
+///
+/// @return 0, or the oa::base::bytes::DecodeCode of what was wrong
+OA_WEB_EXPORT("pointer") int32_t reader_pointer(const char* name, uint32_t name_length) {
+    const auto named = text(name, name_length);
+    if (!mounts || !named)
+        return static_cast<int32_t>(oa::base::bytes::DecodeCode::not_found);
+    return keep_image(oa::coop::web::cursor_picture(*mounts, *named));
+}
+
+OA_WEB_EXPORT("image_width") uint32_t reader_image_width() {
+    return image ? image->width : 0;
+}
+
+OA_WEB_EXPORT("image_height") uint32_t reader_image_height() {
+    return image ? image->height : 0;
+}
+
+OA_WEB_EXPORT("image_origin_x") int32_t reader_image_origin_x() {
+    return image ? image->origin_x : 0;
+}
+
+OA_WEB_EXPORT("image_origin_y") int32_t reader_image_origin_y() {
+    return image ? image->origin_y : 0;
+}
+
+/// @return width x height x 4 bytes, valid until the next image or mount
+OA_WEB_EXPORT("image_rgba") const uint8_t* reader_image_rgba() {
+    return image ? image->rgba.data() : nullptr;
 }
 
 /// Gives what was wrong with the last failed read or picture.
