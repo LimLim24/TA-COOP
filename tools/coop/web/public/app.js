@@ -515,6 +515,7 @@ el("end").onclick = () => {
   if (confirm(solo ? "End the battle?" : "End the battle for both players?"))
     send("/end", {});
 };
+el("resync").onclick = () => send("/resync", {});
 el("restart").onclick = () => {
   if (confirm("Restart this battle from the beginning?")) send("/restart", {});
 };
@@ -551,7 +552,11 @@ function battleState(s) {
   )
     return;
   try {
-    game = playBattle(mapData, { ...s.battle.settings, solo });
+    game = playBattle(mapData, {
+      ...s.battle.settings,
+      seed: s.battle.seed,
+      solo,
+    });
     game.begin();
   } catch (e) {
     error(e);
