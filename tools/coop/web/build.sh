@@ -1,16 +1,69 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
+#
+# Builds the browser's archive reader, build-web/reader.wasm, from the
+# engine's own sources with Zig's C++ compiler (pip install ziglang==0.14.1).
+# With --native it also builds, for this machine, build-web/reader-native
+# (the same reader), build-web/reader-engine (the engine's asset store) and
+# build-web/reader-fixture (a fixture writer), which
+# tools/coop/web/check_reader.py compares the module against.
 set -eu
 cd "$(dirname "$0")/../../.."
 web=tools/coop/web
-mkdir -p build-web
-python -c 'import sys; sys.path.insert(0,"tools"); import bootstrap_windows_deps as d; d.zlib_source(d.ROOT / "local/deps")'
-grep -q 'HpiArchive::read_node(uint32_t index) const {' src/formats/hpi/archive.cpp
-cp local/deps/zlib-1.3.1/zconf.h.in build-web/zconf.h
-# Only the directory reader is needed. The later full-file reader requires C++ exceptions.
-sed '/HpiArchive::read_node(uint32_t index) const {/,$d' src/formats/hpi/archive.cpp > build-web/catalog.cpp
-echo "} // namespace oa" >> build-web/catalog.cpp
-python -m ziglang c++ -target wasm32-wasi -mexec-model=reactor -std=c++20 -fno-exceptions -Oz -Wl,--strip-all \
-  -I"$web/single" -Isrc/base/bytes/include -Isrc/formats/hpi/include -Isrc/formats/sqsh/include -Ibuild-web -Ilocal/deps/zlib-1.3.1 \
-  "$web/reader.cpp" build-web/catalog.cpp -o build-web/reader.wasm
+out=build-web
+python=${PYTHON:-python}
+mkdir -p "$out"
+"$python" -c 'import sys; sys.path.insert(0,"tools"); import bootstrap_windows_deps as d; d.zlib_source(d.ROOT / "local/deps")'
+zlib=local/deps/zlib-1.3.1
+cp "$zlib/zconf.h.in" "$out/zconf.h"
+
+includes="-I$web/reader -Isrc/base/bytes/include -Isrc/formats/hpi/include -Isrc/formats/sqsh/include
+  -Isrc/formats/tnt/include -Isrc/formats/ota/include -I$out -I$zlib"
+# The reader and the engine sources it is made of: the archive reader, its
+# two decoders, and the map and description parsers.
+reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
+  src/formats/hpi/archive.cpp src/formats/sqsh/src/sqsh.cpp src/base/bytes/src/bytes.cpp
+  src/formats/tnt/src/tnt.cpp src/formats/ota/src/ota.cpp"
+inflate="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c
+  $zlib/zutil.c $zlib/uncompr.c"
+
+# zlib is C and the rest C++, so its files are compiled apart, one a call,
+# and linked in.
+compile_c() { # folder, compiler arguments..., then the sources after --
+  folder=$1
+  shift
+  mkdir -p "$folder"
+  flags=
+  while [ "$1" != "--" ]; do
+    flags="$flags $1"
+    shift
+  done
+  shift
+  for source in "$@"; do
+    "$python" -m ziglang cc $flags -I"$out" -c "$source" -o "$folder/$(basename "$source" .c).o"
+  done
+}
+compile_c "$out/zlib-wasm" -target wasm32-wasi -Oz -- $inflate
+# $web/single stands in for the engine's lock, which one worker never
+# contends for; it is on no native build's include path.
+"$python" -m ziglang c++ -target wasm32-wasi -mexec-model=reactor -std=c++20 -Oz -Wl,--strip-all \
+  -I"$web/single" $includes "$web/reader/wasm.cpp" $reader "$out"/zlib-wasm/*.o -o "$out/reader.wasm"
+
+if [ "${1:-}" = "--native" ]; then
+  compile_c "$out/zlib-native" -O2 -- $inflate $zlib/deflate.c $zlib/trees.c $zlib/compress.c
+  # The native programs take the engine's own lock.
+  native="-std=c++20 -O2 -pthread -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
+  threads="src/base/threads/src/threads.cpp src/base/float-precision/src/float_precision.cpp"
+  "$python" -m ziglang c++ $native "$web/reader/native.cpp" $reader $threads \
+    "$out"/zlib-native/*.o -o "$out/reader-native"
+  "$python" -m ziglang c++ $native "$web/reader/fixture.cpp" src/formats/hpi/archive.cpp \
+    src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
+    src/base/bytes/src/bytes.cpp $threads "$out"/zlib-native/*.o -o "$out/reader-fixture"
+  # The engine's whole asset store, for the order and the bytes it gives.
+  "$python" -m ziglang c++ $native -Isrc/formats/zip/include "$web/reader/engine.cpp" \
+    src/formats/hpi/archive.cpp src/formats/hpi/asset_store.cpp src/formats/hpi/assets.cpp \
+    src/formats/sqsh/src/sqsh.cpp src/base/bytes/src/bytes.cpp src/formats/zip/src/common.cpp \
+    src/formats/zip/src/inflater.cpp src/formats/zip/src/read.cpp src/formats/zip/src/stream.cpp \
+    $threads "$out"/zlib-native/*.o -o "$out/reader-engine"
+fi

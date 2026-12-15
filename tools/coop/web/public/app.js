@@ -114,6 +114,9 @@ async function run(clear) {
       return;
     }
     show(state);
+    // A new worker for every check: ending the last one releases its files.
+    worker?.terminate();
+    el("maps").hidden = true;
     worker = new Worker("/worker.js");
   } catch (err) {
     busy(false);
@@ -130,13 +133,21 @@ async function run(clear) {
       el("report").textContent = d.name + " · " + size(d.progress) + " checked";
       return;
     }
+    if (d.picture) return draw(d.picture);
+    if (d.error && d.map !== undefined) {
+      el("mapinfo").textContent = d.map + " · " + d.error;
+      el("minimap").hidden = true;
+      return;
+    }
     busy(false);
-    worker.terminate();
     if (d.error) {
+      worker.terminate();
       error(Error(d.error));
       el("report").textContent = "Check incomplete.";
       return;
     }
+    d = d.done;
+    if (clear) worker.terminate();
     el("report").textContent = clear
       ? "Local archives cleared."
       : d.count +
@@ -146,6 +157,7 @@ async function run(clear) {
         size(total - d.downloaded) +
         " reused";
     el("sync").textContent = clear ? "Prepare this computer" : "Check again";
+    if (!clear) maps(d);
     try {
       show(await api("/ready", { version: clear ? null : version }));
     } catch (err) {
@@ -154,6 +166,44 @@ async function run(clear) {
   };
   worker.postMessage({ clear, version });
 }
+// The maps the mounted archives hold, and the first one's stored minimap.
+function maps(d) {
+  el("order").textContent =
+    "Mounted in the game's order: " +
+    d.mounted.join(", ") +
+    (d.unused.length ? " · not mounted: " + d.unused.join(", ") : "");
+  el("map").replaceChildren(
+    ...d.maps.map((name) => {
+      const option = document.createElement("option");
+      option.textContent = option.value = name;
+      return option;
+    }),
+  );
+  el("maps").hidden = false;
+  if (d.maps.length) worker.postMessage({ map: el("map").value });
+  else el("mapinfo").textContent = "These archives hold no maps.";
+}
+function draw(p) {
+  const canvas = el("minimap");
+  canvas.width = p.width;
+  canvas.height = p.height;
+  canvas
+    .getContext("2d")
+    .putImageData(
+      new ImageData(new Uint8ClampedArray(p.rgba.buffer), p.width, p.height),
+      0,
+      0,
+    );
+  canvas.hidden = false;
+  canvas.dataset.map = p.map;
+  el("mapinfo").textContent =
+    [p.missionName || p.map, p.planet, p.mapSize].filter(Boolean).join(" · ") +
+    " · read from this computer";
+}
+el("map").onchange = () => {
+  el("mapinfo").textContent = "Reading…";
+  worker.postMessage({ map: el("map").value });
+};
 el("sync").onclick = () => run(false);
 el("clear").onclick = () => {
   if (confirm("Delete TA-COOP archives cached in this browser?")) run(true);

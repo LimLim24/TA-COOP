@@ -21,6 +21,7 @@ STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/worker.js": ("worker.js", "text/javascript"),
+    "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }
 SEATS = ("host", "guest")

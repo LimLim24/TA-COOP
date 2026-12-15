@@ -47,6 +47,13 @@ SPDX-License-Identifier: GPL-3.0-only
           <progress id="progress" max="1" value="0"></progress>
           <p id="report" role="status"></p>
           <button id="sync">Prepare this computer</button>
+          <div id="maps" hidden>
+            <label for="map">Map</label>
+            <select id="map"></select>
+            <canvas id="minimap" hidden aria-label="The map's minimap"></canvas>
+            <p id="mapinfo" role="status"></p>
+            <p id="order"></p>
+          </div>
           <details>
             <summary>Archive details</summary>
             <ul id="files"></ul>
@@ -59,8 +66,7 @@ SPDX-License-Identifier: GPL-3.0-only
         <p id="error" role="alert"></p>
       </section>
       <footer>
-        Archive transfer and local WebAssembly checks only. Gameplay is in
-        development.
+        Archive transfer and local map reading only. Gameplay is in development.
       </footer>
     </main>
   </body>
