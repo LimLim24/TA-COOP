@@ -47,6 +47,8 @@ def build():
             "public/worker.js",
             "public/reader.js",
             "public/style.css",
+            "public/campaign.js",
+            "public/campaign.css",
         ):
             path = WEB / name
             out.write(path, path.relative_to(ROOT))

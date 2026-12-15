@@ -242,6 +242,25 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(post("/start", GUEST, settings=options), 409)
         self.assertEqual(post("/start", settings=dict(options, limit=999)), 409)
         self.assertEqual(post("/start", settings=dict(options, solo=True)), 409)
+        # A campaign's keys come together and only in a campaign; a saved
+        # game loads only in single player.
+        chosen = dict(options, mode="campaign", campaign="Arm Campaign", mission=2)
+        self.assertEqual(post("/start", settings=chosen), 409)
+        self.assertEqual(
+            post("/start", settings=dict(chosen, side="CORE", mission=256)), 409
+        )
+        self.assertEqual(
+            post("/start", settings=dict(chosen, side="CORE", campaign="a/b")), 409
+        )
+        self.assertEqual(post("/start", settings=dict(options, side="ARM")), 409)
+        self.assertEqual(
+            post("/start", settings=dict(chosen, side="ARM", save="AC03 1")), 409
+        )
+        self.assertEqual(post("/start", settings=dict(chosen, side="ARM")), 200)
+        self.assertEqual(svc.battle.settings["campaign"], "Arm Campaign")
+        common["revision"] = svc.revision
+        self.assertEqual(post("/end"), 200)
+        common["revision"] = svc.revision
         self.assertEqual(post("/start", settings=options), 200)
         self.assertEqual(post("/turn", cursor=0), 409)
         common["revision"] = svc.revision
@@ -456,8 +475,16 @@ class SoloTests(unittest.TestCase):
         self.assertEqual(
             (status, state["error"]), (409, "Deathmatch needs two players.")
         )
-        for mode in ("skirmish", "campaign"):
-            status, state = post("/start", settings=dict(options, mode=mode))
+        for mode, extra in (
+            ("skirmish", {}),
+            ("campaign", {}),
+            ("skirmish", dict(save="Metal Heck 12")),
+            (
+                "campaign",
+                dict(campaign="Core Campaign", mission=0, side="CORE", save="CC01"),
+            ),
+        ):
+            status, state = post("/start", settings=dict(options, mode=mode, **extra))
             self.assertEqual(status, 200)
             self.assertEqual(state["battle"]["settings"]["mode"], mode)
             common["revision"] = svc.revision

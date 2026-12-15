@@ -23,6 +23,21 @@ a battle. Three modes share the invitation system.
   difficulty. Both players control the same army. Basic reach-location and
   destroy-target objectives are supported. After victory, Next mission
   selects a matching numbered successor when present.
+- **Campaigns** (public/campaign.js, on the engine's simulation): with
+  Campaign chosen, the host picks any campaign the archives hold (ARM,
+  CORE, Core Contingency, Battle Tactics, Krogoth Encounter), its side
+  where it names both, a mission and the difficulty. Mission briefing shows
+  the mission's text, with its highlights, and plays its narration, both
+  read from the archives by the engine's campaign loader; sound starts from
+  that click. Start mission starts it as the game's campaign start does:
+  only the types its use-only file lists exist, the mission's own
+  conditions decide victory and defeat, and its header funds both players.
+  Each browser remembers the missions won and offers the next one after a
+  victory; Any mission opens the rest. During an engine battle Save writes
+  the match in the game's save format into this browser's IndexedDB; in
+  single player the saved games list Load, Delete and Export, and a save of
+  the game (.sav) can be imported. The engine's README describes how a
+  loaded match plays on.
 - **Allied skirmish** gives each player a base, commander and resources.
   One computer army attacks and reinforces from its factory.
 - **Deathmatch** puts the players on opposing teams. Skirmish and deathmatch
@@ -92,8 +107,9 @@ and tide 15 a second), and charges energy upkeep only to metal makers; a
 builder pays as it builds and builds alone; units have no scripts, so
 models stand still and pieces a script would move can sit apart. The
 computer uses timed reinforcements of its side's first factory's armed
-units. This version also lacks naval simulation, scripted mission events,
-persistent saves and complete campaign progression. Unsupported missions
+units. The script rules also lack naval simulation, scripted mission
+events, saves and complete campaign progression, which the engine's
+campaigns above have. Unsupported missions
 can play differently or fail. Keep the Windows game for native play.
 
 **Synchronization.** The server advances a shared clock and logs authenticated
@@ -256,7 +272,10 @@ missions from a retail folder give the same digests natively and under
 Node. `engine/bridge.cpp` puts the same simulation behind a small C
 interface that the page's battles use (see Engine simulation above), and
 `engine/check_bridge.cjs` and `check_engine.py` hold it to the native build
-and play it in headless Chrome. The tracker there lists what is missing
+and play it in headless Chrome. `engine/check_campaign.cjs` holds its
+campaigns, briefings and saves to the native build, and
+`check_campaign_page.py` plays them in the page, both on a made-up
+campaign with no game data or on a game folder. The tracker there lists what is missing
 against the Windows engine and how the main loop would split.
 
 ## Fable's next PRs, in order

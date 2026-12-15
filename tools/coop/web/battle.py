@@ -27,6 +27,18 @@ OPS = (
 ORDER_UNITS = 200
 # A unit's name, as its unit file gives it, or a standing order's value.
 KIND = re.compile(r"[A-Za-z0-9_-]{0,32}")
+# A campaign's name as its file in camps/ gives it ("Arm Campaign - Core
+# Contingency "), or the name a browser keeps a saved game under.
+NAME = re.compile(r"[A-Za-z0-9 _.,'()&!-]{1,64}")
+# The optional settings of a campaign mission (public/campaign.js): the
+# campaign, the mission's index in it and the side the player plays; and,
+# in single player, the saved game a mission or skirmish resumes from.
+CAMPAIGN = dict(
+    campaign=lambda v: type(v) is str and NAME.fullmatch(v),
+    mission=lambda v: type(v) is int and 0 <= v < 256,
+    side=lambda v: v in ("ARM", "CORE"),
+    save=lambda v: type(v) is str and NAME.fullmatch(v),
+)
 
 
 class Battle:
@@ -42,13 +54,17 @@ class Battle:
             victory=("commander", "annihilation"),
             speed=(1, 2),
         )
+        extra = set(settings) - set(allowed) if isinstance(settings, dict) else set()
         if (
             not isinstance(settings, dict)
-            or set(settings) != set(allowed)
+            or not set(allowed) <= set(settings)
             or any(
                 type(settings[k]) is not type(choices[0]) or settings[k] not in choices
                 for k, choices in allowed.items()
             )
+            or not extra <= set(CAMPAIGN)
+            or any(not CAMPAIGN[k](settings[k]) for k in extra)
+            or not self.campaign_keys_fit(settings["mode"], extra)
         ):
             raise ValueError("Invalid battle settings.")
         self.settings = settings
@@ -58,6 +74,15 @@ class Battle:
         self.waiting = True
         self.orders = []
         self.recent = {}
+
+    @staticmethod
+    def campaign_keys_fit(mode, extra):
+        """A campaign's keys come together, in a campaign; a saved game
+        resumes a campaign mission or a skirmish."""
+        chosen = extra & {"campaign", "mission", "side"}
+        if chosen and (mode != "campaign" or len(chosen) != 3):
+            return False
+        return "save" not in extra or bool(chosen) or mode == "skirmish"
 
     def update(self, now, online):
         elapsed = max(0, now - self.last)

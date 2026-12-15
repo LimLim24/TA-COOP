@@ -16,6 +16,14 @@
 //   skirmish MAP METAL ENERGY LIMIT DIFFICULTY SEED FLAGS STATUS SIDE START ALLIANCE...
 //   order TICK PLAYER ORDER UNIT TARGET X Z PARAMETER QUEUE
 //   run TICKS
+//   campaign CAMPAIGN INDEX SIDE DIFFICULTY SEED FLAGS
+//   campaigns                     the campaigns and their missions
+//   info CAMPAIGN INDEX DIFFICULTY  a mission's briefing and start
+//   conditions                    the running mission's conditions
+//   types                         the match's unit types
+//   read PATH FILE                writes a file of the archives to FILE
+//   save [FILE]                   saves the match, and writes it to FILE
+//   load SEED FLAGS [FILE]        starts from the last save, or FILE's
 //
 // A unit is a slot number, or @PLAYER.N for the player's Nth live unit in
 // slot order (from 0), or @PLAYER:NAME for its first unit of a type, or
@@ -71,6 +79,24 @@ uint32_t oa_web_digest_low();
 int32_t oa_web_type_count();
 const char* oa_web_type_name(int32_t type);
 const int32_t* oa_web_snapshot(int32_t flags);
+int32_t oa_web_start_campaign(
+    const char* campaign,
+    int32_t mission,
+    int32_t side,
+    int32_t difficulty,
+    uint32_t seed,
+    int32_t flags
+);
+const char* oa_web_campaigns();
+const char* oa_web_mission_info(const char* campaign, int32_t mission, int32_t difficulty);
+const char* oa_web_conditions();
+int32_t oa_web_save(const char* description, int32_t game_id);
+const uint8_t* oa_web_save_data();
+const char* oa_web_save_summary(const uint8_t* bytes, int32_t size);
+int32_t oa_web_load(const uint8_t* bytes, int32_t size, uint32_t seed, int32_t flags);
+int32_t oa_web_read(const char* path);
+int32_t oa_web_outcome();
+const uint8_t* oa_web_read_data();
 }
 
 namespace {
@@ -177,6 +203,7 @@ int main(int argc, char** argv) {
     std::istringstream lines(script);
     std::string line;
     std::vector<Pending> orders;
+    std::vector<uint8_t> saved;
     int32_t played = 0;
     while (std::getline(lines, line)) {
         std::istringstream in(line);
@@ -221,6 +248,91 @@ int main(int argc, char** argv) {
                 static_cast<uint32_t>(std::strtoul(words[6].c_str(), nullptr, 10)),
                 std::atoi(words[7].c_str())
             );
+        } else if (command == "campaign" && words.size() == 7)
+            status = oa_web_start_campaign(
+                spaced(words[1]).c_str(),
+                std::atoi(words[2].c_str()),
+                std::atoi(words[3].c_str()),
+                std::atoi(words[4].c_str()),
+                static_cast<uint32_t>(std::strtoul(words[5].c_str(), nullptr, 10)),
+                std::atoi(words[6].c_str())
+            );
+        else if (command == "campaigns" && words.size() == 1)
+            std::printf("campaigns %s\n", oa_web_campaigns());
+        else if (command == "info" && words.size() == 4) {
+            const char* info = oa_web_mission_info(
+                spaced(words[1]).c_str(), std::atoi(words[2].c_str()), std::atoi(words[3].c_str())
+            );
+            status = info[0] != '\0' ? 0 : -1;
+            std::printf("info %s\n", info);
+        } else if (command == "types" && words.size() == 1) {
+            std::printf("types");
+            for (int32_t type = 1; type < oa_web_type_count(); ++type)
+                std::printf(" %s", oa_web_type_name(type));
+            std::printf("\n");
+        } else if (command == "read" && words.size() == 3) {
+            const int32_t size = oa_web_read(spaced(words[1]).c_str());
+            status = size >= 0 ? 0 : -1;
+            if (size >= 0) {
+                std::FILE* file = std::fopen(words[2].c_str(), "wb");
+                if (file == nullptr ||
+                    std::fwrite(oa_web_read_data(), 1, static_cast<std::size_t>(size), file) !=
+                        static_cast<std::size_t>(size))
+                    status = -1;
+                if (file != nullptr)
+                    std::fclose(file);
+                std::printf("read %s %" PRId32 " bytes\n", words[1].c_str(), size);
+            }
+        } else if (command == "conditions" && words.size() == 1)
+            std::printf("conditions %s\n", oa_web_conditions());
+        else if (command == "save" && (words.size() == 1 || words.size() == 2)) {
+            const int32_t size = oa_web_save("Generic Game Description", 0x29a);
+            status = size > 0 ? 0 : -1;
+            if (size > 0) {
+                saved.assign(oa_web_save_data(), oa_web_save_data() + size);
+                if (words.size() == 2) {
+                    std::FILE* file = std::fopen(words[1].c_str(), "wb");
+                    status = file != nullptr && std::fwrite(saved.data(), 1, saved.size(), file) ==
+                                                    saved.size()
+                                 ? 0
+                                 : -1;
+                    if (file != nullptr)
+                        std::fclose(file);
+                }
+                std::printf(
+                    "saved %" PRId32 " bytes at %" PRId32 " %08" PRIx32 "%08" PRIx32 " %s\n",
+                    size,
+                    played,
+                    oa_web_digest_high(),
+                    oa_web_digest_low(),
+                    oa_web_save_summary(saved.data(), size)
+                );
+            }
+        } else if (command == "load" && (words.size() == 3 || words.size() == 4)) {
+            if (words.size() == 4) {
+                saved.clear();
+                if (std::FILE* file = std::fopen(words[3].c_str(), "rb")) {
+                    uint8_t chunk[65536];
+                    for (std::size_t got; (got = std::fread(chunk, 1, sizeof chunk, file)) > 0;)
+                        saved.insert(saved.end(), chunk, chunk + got);
+                    std::fclose(file);
+                }
+            }
+            status = oa_web_load(
+                saved.data(),
+                static_cast<int32_t>(saved.size()),
+                static_cast<uint32_t>(std::strtoul(words[1].c_str(), nullptr, 10)),
+                std::atoi(words[2].c_str())
+            );
+            if (status == 0)
+                std::printf(
+                    "loaded at %" PRId32 " %08" PRIx32 "%08" PRIx32 "%s%s\n",
+                    played,
+                    oa_web_digest_high(),
+                    oa_web_digest_low(),
+                    oa_web_error()[0] != '\0' ? "; " : "",
+                    oa_web_error()
+                );
         } else if (command == "order" && words.size() == 10)
             orders.push_back({std::atoi(words[1].c_str()), words});
         else if (command == "run" && words.size() == 2) {
@@ -279,6 +391,7 @@ int main(int argc, char** argv) {
                         );
                 }
             const std::vector<Unit> standing = units_now();
+            std::printf("outcome %" PRId32 "\n", oa_web_outcome());
             std::printf("units %zu\n", standing.size());
             for (const Unit& unit : standing)
                 std::printf(

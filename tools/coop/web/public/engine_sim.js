@@ -150,18 +150,30 @@ function makeSimulation(p, c) {
 }
 
 function engineSimulation(p, c, post) {
+  // A campaign's mission chosen by campaign and index (campaign.js) starts
+  // as the game's campaign start does, and its own conditions decide it;
+  // the script's helpers then come from a skirmish on the same map, as the
+  // script cannot play every mission.
+  const chosen = c.mode === "campaign" && typeof c.campaign === "string";
   // The script simulation's helpers: types, map points, sites, the
   // objective and the settings' checks (a campaign map needs its units).
-  const rules = battleSimulation(p, c);
-  const { typeOf, point, dist, site, owner, team } = rules;
+  const rules = battleSimulation(
+    p,
+    chosen ? { ...c, mode: "skirmish", solo: true, host: c.side } : c,
+  );
+  const { typeOf, point, dist, site } = rules;
   const campaign = c.mode === "campaign",
     duel = c.mode === "duel";
+  const owner = chosen ? () => 0 : rules.owner,
+    team = chosen ? (army) => (army === 2 ? 1 : 0) : rules.team;
   // The armies the battle has, as battle.js numbers them, and the engine's
   // player of each: the mission's player and computer, or one player an
   // army in a skirmish.
   const armies = duel ? [0, 1] : campaign || c.solo ? [0, 2] : [0, 1, 2];
   const armyOf = (player) => armies[player] ?? player;
-  const sides = [c.host, c.guest, c.host === "CORE" ? "ARM" : "CORE"];
+  const sides = chosen
+    ? [c.side, c.side, c.side === "CORE" ? "ARM" : "CORE"]
+    : [c.host, c.guest, c.host === "CORE" ? "ARM" : "CORE"];
   const sideIndex = (army) => {
     const at = p.scenario.catalog.sides.findIndex(
       (s) => s.name.toUpperCase() === sides[army],
@@ -170,33 +182,46 @@ function engineSimulation(p, c, post) {
   };
   const difficulty = { Easy: 0, Medium: 1, Hard: 2 }[c.difficulty] ?? 1;
   const flags = ENGINE_START_COMPUTER | ENGINE_START_AS_GAME;
-  const setup = campaign
-    ? {
-        kind: "mission",
-        campaign: "",
-        mission: p.map,
-        difficulty,
-        seed: ENGINE_SEED,
-        flags,
-      }
-    : {
-        kind: "skirmish",
-        map: p.map,
-        // A person's army, or the computer's; allies share an alliance.
-        seats: armies.map((army) => ({
-          status: army === 2 ? 2 : 1,
-          side: sideIndex(army),
-          // Single player: the computer takes the second start.
-          start: c.solo && army === 2 ? 1 : army,
-          alliance: team(army),
-        })),
-        metal: c.resources,
-        energy: c.resources,
-        limit: c.limit,
-        difficulty,
-        seed: ENGINE_SEED,
-        flags,
-      };
+  // A saved game (campaign.js keeps it) starts the match it holds.
+  const setup = c.save
+    ? { kind: "load", save: c.save, seed: ENGINE_SEED, flags }
+    : chosen
+      ? {
+          kind: "campaign",
+          campaign: c.campaign,
+          mission: c.mission,
+          side: sideIndex(0),
+          difficulty,
+          seed: ENGINE_SEED,
+          flags,
+        }
+      : campaign
+        ? {
+            kind: "mission",
+            campaign: "",
+            mission: p.map,
+            difficulty,
+            seed: ENGINE_SEED,
+            flags,
+          }
+        : {
+            kind: "skirmish",
+            map: p.map,
+            // A person's army, or the computer's; allies share an alliance.
+            seats: armies.map((army) => ({
+              status: army === 2 ? 2 : 1,
+              side: sideIndex(army),
+              // Single player: the computer takes the second start.
+              start: c.solo && army === 2 ? 1 : army,
+              alliance: team(army),
+            })),
+            metal: c.resources,
+            energy: c.resources,
+            limit: c.limit,
+            difficulty,
+            seed: ENGINE_SEED,
+            flags,
+          };
   const seatPlayer = { host: 0, guest: campaign ? 0 : armies.indexOf(1) };
   const plan = {
     seatPlayer,
@@ -206,6 +231,9 @@ function engineSimulation(p, c, post) {
   };
 
   let names = [],
+    allowed = null,
+    conditions = null,
+    note = "",
     featureTypes = {},
     tick = 0,
     settled = 0,
@@ -346,6 +374,7 @@ function engineSimulation(p, c, post) {
         if (closed) return;
         if (reply.error) return failed(reply.error);
         for (const [t, digest] of reply.digests) sums.set(t, digest);
+        if (chosen && reply.conditions) conditions = reply.conditions;
         take(reply.words);
         settle(sent.at(-1).tick);
         if (winner === null) flush();
@@ -353,7 +382,16 @@ function engineSimulation(p, c, post) {
     );
   }
 
-  const ready = new Promise((resolve) => {
+  const ready = new Promise(async (resolve) => {
+    // A saved game's bytes, which this browser keeps (campaign.js).
+    if (setup.kind === "load") {
+      try {
+        setup.bytes = await campaignSaves.bytes(setup.save);
+      } catch (e) {
+        failed("the saved game is not in this browser");
+        return resolve(true);
+      }
+    }
     engineSim.ask(post, { op: "start", setup, plan }, (reply) => {
       if (reply.error) {
         console.warn("engine: " + reply.error + "; the script plays instead.");
@@ -367,6 +405,10 @@ function engineSimulation(p, c, post) {
         return resolve(false);
       }
       names = reply.started.names;
+      // A campaign's catalogue holds only the types its mission allows.
+      if (chosen) allowed = new Set(names.slice(1).map((n) => n.toLowerCase()));
+      conditions = reply.started.conditions;
+      note = reply.started.note || "";
       featureTypes = reply.started.featureTypes;
       take(reply.words);
       sums.set(0, decodeEngineSnapshot(reply.words).digest);
@@ -389,8 +431,41 @@ function engineSimulation(p, c, post) {
     typeOf,
     site,
     side: rules.side,
-    objective: rules.objective,
-    goal: rules.goal,
+    get objective() {
+      return chosen && typeof campaignObjective === "function"
+        ? campaignObjective(conditions)
+        : rules.objective;
+    },
+    // The beacon a MoveUnitToRadius condition marks: [type, x, y, radius].
+    get goal() {
+      if (!chosen) return rules.goal;
+      const move = conditions?.victory.find(
+        (v) => v.key === "MoveUnitToRadius",
+      );
+      return move ? [move.type, move.x, move.z, move.radius] : null;
+    },
+    get conditions() {
+      return conditions;
+    },
+    get note() {
+      return note;
+    },
+    // Whether the match's catalogue has a unit type: a campaign mission's
+    // holds only those its use-only file lists.
+    buildable: (name) => !allowed || allowed.has(String(name).toLowerCase()),
+    // Saves the match as it stands once the state settles, in the game's
+    // save format: resolves { save (bytes), summary }.
+    save(description = "", gameId = 0) {
+      return new Promise((resolve, reject) => {
+        const asked = () =>
+          engineSim.ask(post, { op: "save", description, gameId }, (reply) =>
+            reply.error ? reject(Error(reply.error)) : resolve(reply),
+          );
+        if (sending || batches.length)
+          sim.whenSettled(tick).then(() => queueMicrotask(asked));
+        else asked();
+      });
+    },
     fallback: false,
     wantPieces: false,
     visible: (u, i) =>
