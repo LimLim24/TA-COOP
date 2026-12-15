@@ -13,6 +13,10 @@ import tailnet
 from host import serve
 
 
+class Interrupted(ValueError):
+    pass
+
+
 class Forward:
     """Forward the two authenticated game operations to one fixed Tailscale peer."""
 
@@ -24,11 +28,12 @@ class Forward:
                 or url.username is not None or url.path != "/" or url.query
                 or not re.fullmatch(r"[A-Za-z0-9_-]{32}", url.fragment)):
             raise ValueError("Paste the complete Tailscale invite from Host co-op.")
+        self.native = False
         self.peer = str(ip)
         self.auth = "Bearer " + url.fragment
 
     def handle(self, path, data):
-        if path not in ("/state", "/order") or not isinstance(data, dict):
+        if path not in (("/state", "/turn") if self.native else ("/state", "/order")) or not isinstance(data, dict):
             raise ValueError("Unsupported game request.")
         conn = http.client.HTTPConnection(self.peer, tailnet.PORT, timeout=10)
         try:
@@ -46,7 +51,7 @@ class Forward:
                 raise ValueError(str(result.get("error", "Order refused."))[:250])
             return result
         except http.client.HTTPException as error:
-            raise ValueError("Connection to game host interrupted.") from error
+            raise Interrupted("Connection to game host interrupted.") from error
         finally:
             conn.close()
 
@@ -57,7 +62,7 @@ def connect(invite):
     if address == remote.peer or remote.peer not in tailnet.peers():
         raise ValueError("The gaming PC must be another visible peer on this tailnet.")
     # Check the invitation before opening the listener. Never retry an order.
-    remote.handle("/state", {})
+    remote.native = remote.handle("/state", {}).get("native") is True
     return serve(remote, (address, tailnet.PORT))
 
 

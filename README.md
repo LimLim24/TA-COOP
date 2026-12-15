@@ -1,6 +1,6 @@
 **[Windows download](https://github.com/LimLim24/TA-COOP/releases)** · Extract TA-COOP-Windows-x64.zip and open Play.cmd or Host co-op.cmd. Put your own TA-Data.zip beside Play.cmd or run Make game data.cmd once.
 
-**[Play the two-player campaign](tools/coop/README.md)** · One native host and one browser tactical map on a trusted LAN.
+**[Play the two-player campaign](tools/coop/README.md)** · For two full game windows, run Host native co-op.cmd and Join native co-op.cmd on separate Tailscale PCs with the same TA-Data.zip. Host co-op.cmd still offers the browser map.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/open-annihilation/branding/main/logos/open-annihilation-header.png" alt="Open Annihilation" width="760">

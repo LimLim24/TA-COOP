@@ -3,6 +3,7 @@
 
 // HUD gadget actions, build placement, features and wrecks.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "oa/core/map_plot.h"
 #include "oa/data/defs/unit_catalog.hpp"
 #include "oa/sim/feature_runtime.hpp"
@@ -201,7 +202,7 @@ bool Runtime::run_match_order_button(std::size_t index, std::string_view gadget_
     } else if (press_match_command_button(index)) {
     } else if (action == "SELFD" || action == "DESTRUCT") {
         if (match_)
-            match_->toggle_self_destruct(selected_local_ids());
+            campaign_link::Input{*match_}.toggle_self_destruct(selected_local_ids());
         status_ = "Self-destruct";
     } else {
         return false;
@@ -294,7 +295,7 @@ bool Runtime::press_match_command_button(std::size_t index) {
     auto events = order_panel_events();
     events.apply_standing_order = [](void* user, const char*, int32_t) {
         auto& self = *static_cast<Runtime*>(user);
-        self.for_each_selected([&](uint16_t id) { self.match_->issue_stop(id); });
+        self.for_each_selected([&](uint16_t id) { campaign_link::Input{*self.match_}.issue_stop(id); });
     };
     auto& game = match_->state().game;
     if (!oa::ui::hud::order_panel_command(game, gadget.common.name.c_str(), status, events))
@@ -358,7 +359,7 @@ bool Runtime::arm_match_command(std::string_view name, bool toggle) {
     auto events = order_panel_events();
     events.apply_standing_order = [](void* user, const char*, int32_t) {
         auto& self = *static_cast<Runtime*>(user);
-        self.for_each_selected([&](uint16_t id) { self.match_->issue_stop(id); });
+        self.for_each_selected([&](uint16_t id) { campaign_link::Input{*self.match_}.issue_stop(id); });
     };
     auto& game = match_->state().game;
     const std::string order_name(name);
@@ -476,7 +477,7 @@ void Runtime::issue_pending_build(const oa::sim::ground_orders::Point& site, boo
             // The building is placed facing as the player turned it
             // (units.build-rotation).
             if (!cancels_queued_order(id, order, 0, site, queue))
-                match_->issue_mobile_build(
+                campaign_link::Input{*match_}.issue_mobile_build(
                     id,
                     pending_build_type_,
                     site,
@@ -709,7 +710,7 @@ bool Runtime::try_reclaim_feature_at(float x, float y) {
             if (!cancels_queued_command(
                     id, oa::sim::gameplay_input::OrderCommand::reclaim, 0, destination, queueing()
                 ))
-                match_->issue_feature_reclaim(id, *destination, queueing());
+                campaign_link::Input{*match_}.issue_feature_reclaim(id, *destination, queueing());
         });
     } catch (const std::exception& error) {
         status_ = std::string("reclaim command: ") + error.what();

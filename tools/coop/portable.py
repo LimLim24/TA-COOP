@@ -102,6 +102,10 @@ def start():
 
 
 def play(folder):
+    if "--native-host" in sys.argv or "--native-join" in sys.argv:
+        from native import desktop
+        desktop(ENGINE, folder, "--native-join" in sys.argv)
+        return
     if "--host" in sys.argv:
         show_host(ENGINE, folder)
         return

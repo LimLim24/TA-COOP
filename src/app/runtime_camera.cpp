@@ -3,6 +3,7 @@
 
 // Radar interaction, zoom, camera panning and move/patrol orders.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "oa_layer.hpp"
 #include "oa/app/far_view.hpp"
 #include "oa/app/frame_coordinates.hpp"
@@ -1183,10 +1184,10 @@ void Runtime::issue_resume_or_repair_from(uint16_t source, uint16_t id, bool que
     auto& slot = match_->world().slots[id];
     const auto unfinished = slot.unit && slot.build_remaining != 0.0F;
     if (unfinished) {
-        match_->issue_help_build(source, id, queue);
+        campaign_link::Input{*match_}.issue_help_build(source, id, queue);
         status_ = "Resume construction";
     } else {
-        match_->issue_repair(source, id, queue);
+        campaign_link::Input{*match_}.issue_repair(source, id, queue);
         status_ = "Repair";
     }
 }
@@ -1223,7 +1224,7 @@ void Runtime::issue_selection_move(
                 return;
             const auto at = group_order_destination(centre, command, id, 0, point);
             if (!cancels_queued_command(id, command, 0, at, queue) && match_->takes_move_order(id))
-                match_->issue_ground_move(id, at, queue);
+                campaign_link::Input{*match_}.issue_ground_move(id, at, queue);
         });
     } catch (const std::exception& error) {
         status_ = std::string("move command: ") + error.what();
@@ -1268,7 +1269,7 @@ bool Runtime::issue_selection_patrol(
                 return;
             const auto at = group_order_destination(centre, command, id, 0, point);
             if (!cancels_queued_command(id, command, 0, at, queue))
-                match_->issue_patrol(id, at, queue);
+                campaign_link::Input{*match_}.issue_patrol(id, at, queue);
         });
     } catch (const std::exception& error) {
         status_ = std::string("patrol command: ") + error.what();

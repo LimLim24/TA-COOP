@@ -5,6 +5,7 @@
 // radar scrolls, mouse look, and the orders the pointer gives the selection
 // with the queued-order cancel.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "oa/data/mission_types.hpp"
 #include "oa/present/world_renderer/world_camera.hpp"
 #include <SDL3/SDL.h>
@@ -368,41 +369,41 @@ std::string_view Runtime::issue_selection_orders(
             case input::UnitOrder::vtol_help_build:
                 if (bound == 0)
                     break;
-                match_->issue_help_build(source, bound, queue);
+                campaign_link::Input{*match_}.issue_help_build(source, bound, queue);
                 issued = "Assist";
                 break;
             case input::UnitOrder::repair_unit:
             case input::UnitOrder::vtol_repair_unit:
                 if (bound == 0)
                     break;
-                match_->issue_repair(source, bound, queue);
+                campaign_link::Input{*match_}.issue_repair(source, bound, queue);
                 issued = "Repair";
                 break;
             case input::UnitOrder::follow_ground:
             case input::UnitOrder::vtol_follow:
                 if (bound == 0)
                     break;
-                match_->issue_guard(source, bound, queue);
+                campaign_link::Input{*match_}.issue_guard(source, bound, queue);
                 issued = "Guard";
                 break;
             case input::UnitOrder::reclaim_unit:
             case input::UnitOrder::vtol_reclaim_unit:
                 if (bound == 0)
                     break;
-                match_->issue_reclaim(source, bound, queue);
+                campaign_link::Input{*match_}.issue_reclaim(source, bound, queue);
                 issued = "Reclaim";
                 break;
             case input::UnitOrder::capture:
                 if (bound == 0)
                     break;
-                match_->issue_capture(source, bound, queue);
+                campaign_link::Input{*match_}.issue_capture(source, bound, queue);
                 issued = "Capture";
                 break;
             case input::UnitOrder::ground_pickup:
             case input::UnitOrder::vtol_pickup:
                 if (bound == 0)
                     break;
-                match_->issue_load(source, bound, queue);
+                campaign_link::Input{*match_}.issue_load(source, bound, queue);
                 issued = "Load";
                 break;
             case input::UnitOrder::attack_chase:
@@ -414,12 +415,12 @@ std::string_view Runtime::issue_selection_orders(
             case input::UnitOrder::air_to_ground_hover:
                 // A unit no attack resolves for is given no order.
                 if (bound != 0) {
-                    std::ignore = match_->issue_attack_command(
+                    std::ignore = campaign_link::Input{*match_}.issue_attack_command(
                         source, bound, queue, ground ? &*ground : nullptr
                     );
                     issued = "Attack";
                 } else if (ground) {
-                    std::ignore = match_->issue_attack_ground(source, *ground, queue);
+                    std::ignore = campaign_link::Input{*match_}.issue_attack_ground(source, *ground, queue);
                     issued = "Attack ground";
                 }
                 break;
@@ -427,13 +428,13 @@ std::string_view Runtime::issue_selection_orders(
                 // The ground under the pointer, as for every other order;
                 // the unit there is not followed.
                 if (const auto& at = ground ? ground : target_point) {
-                    std::ignore = match_->issue_attack_ground(source, *at, queue);
+                    std::ignore = campaign_link::Input{*match_}.issue_attack_ground(source, *at, queue);
                     issued = "Attack ground";
                 }
                 break;
             case input::UnitOrder::attack_special:
                 if (const auto& at = ground ? ground : target_point) {
-                    match_->issue_attack_special(source, *at, queue, bound);
+                    campaign_link::Input{*match_}.issue_attack_special(source, *at, queue, bound);
                     issued = "D-Gun";
                 }
                 break;
@@ -442,7 +443,7 @@ std::string_view Runtime::issue_selection_orders(
                 if (const auto at =
                         ground ? feature_reclaim_point(feature_point_under_pointer(*ground))
                                : std::nullopt) {
-                    match_->issue_feature_reclaim(source, *at, queue);
+                    campaign_link::Input{*match_}.issue_feature_reclaim(source, *at, queue);
                     issued = "Reclaim";
                 }
                 break;
@@ -450,7 +451,7 @@ std::string_view Runtime::issue_selection_orders(
                 if (const auto at =
                         ground ? feature_reclaim_point(feature_point_under_pointer(*ground))
                                : std::nullopt) {
-                    match_->issue_order(
+                    campaign_link::Input{*match_}.issue_order(
                         source,
                         oa::data::mission_types::index_for_name(input::unit_order_name(order)),
                         queue,
@@ -468,7 +469,7 @@ std::string_view Runtime::issue_selection_orders(
             case input::UnitOrder::vtol_repair_patrol:
             case input::UnitOrder::qpatrol:
                 if (destination) {
-                    match_->issue_patrol(source, *destination, queue);
+                    campaign_link::Input{*match_}.issue_patrol(source, *destination, queue);
                     if (issued.empty())
                         issued = "Patrol";
                 }
@@ -476,7 +477,7 @@ std::string_view Runtime::issue_selection_orders(
             case input::UnitOrder::ground_unload:
             case input::UnitOrder::vtol_unload:
                 if (ground) {
-                    match_->issue_unload(source, *ground, queue);
+                    campaign_link::Input{*match_}.issue_unload(source, *ground, queue);
                     issued = "Unload";
                 }
                 break;
@@ -485,7 +486,7 @@ std::string_view Runtime::issue_selection_orders(
                 // transport hands its cargo to the pad.
                 if (bound == 0)
                     break;
-                match_->issue_order(
+                campaign_link::Input{*match_}.issue_order(
                     source, oa::sim::ground_orders::vtol_landing_kind, queue, bound, nullptr, 0, 0
                 );
                 issued = "Land";
@@ -494,7 +495,7 @@ std::string_view Runtime::issue_selection_orders(
             case input::UnitOrder::vtol_move:
             case input::UnitOrder::qmove:
                 if (destination && match_->takes_move_order(source)) {
-                    match_->issue_ground_move(source, *destination, queue);
+                    campaign_link::Input{*match_}.issue_ground_move(source, *destination, queue);
                     if (issued.empty())
                         issued = "Move";
                 }
@@ -522,6 +523,8 @@ bool Runtime::cancels_queued_order(
         return false;
     const auto kind = oa::data::mission_types::index_for_name(input::unit_order_name(order));
     if (kind == oa::data::mission_types::unknown_mission)
+        return false;
+    if (campaign_link::active(*match_))
         return false;
     return match_->cancel_queued_order(
         source, kind, target, ground ? &*ground : nullptr, reclaim_click_snapped_

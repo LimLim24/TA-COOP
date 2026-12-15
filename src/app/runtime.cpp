@@ -3,6 +3,7 @@
 
 // Runtime construction, main loop and screen loading.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "bench.hpp"
 #include "oa_layer.hpp"
 #include "photo_clipboard.hpp"
@@ -1958,6 +1959,8 @@ void Runtime::snap_held_clock() {
 }
 
 bool Runtime::run_one_match_step() {
+    if (campaign_mission_ && !campaign_link::ready(*match_, match_timing_.tick))
+        return false;
     // Each step that runs a tick is timed for the frame statistics,
     // on the real clock; a step the extension holds runs none.
     const auto step_start = std::chrono::steady_clock::now();

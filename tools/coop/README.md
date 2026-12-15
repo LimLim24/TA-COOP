@@ -1,5 +1,33 @@
 # Two-player campaign co-op
 
+## Two full game clients over Tailscale (beta)
+
+Each PC runs its own game window, camera, selection and build menus. You share
+one army, economy and objective. Use identical builds and game archives.
+The launcher checks their SHA-256 hashes before joining.
+
+1. Extract this build on both gaming PCs. Put your private **TA-Data.zip**
+   beside **Play.cmd** on each PC. Connect both to Tailscale.
+2. On PC one open **Host native co-op.cmd**, click **Start hosting**,
+   then **Copy invite**. Use Alt+Tab to get back to the launcher.
+3. Optional server hop — open **Tailscale relay.cmd** from this same build
+   on the server, paste the host invite and start the relay. Use the resulting
+   player two invite. The server needs no game archives or ERP access.
+4. On PC two open **Join native co-op.cmd**, paste the private invite and
+   click **Join**. Keep all launcher and relay windows open.
+5. Both choose **Single Player → New Campaign**, the same side and
+   difficulty, then start the same mission. The first game waits at tick zero.
+
+Share invites only with a trusted player. Every four ticks the two games
+compare mission and live unit information and apply orders in host then
+guest order. Simultaneous commands can override each other. Network delay
+and pausing can slow or hold both games. The checks sample game state and
+cannot detect every difference. Use fresh missions, avoid cheats, loading
+saves and dragging queued orders. Shift-click queue cancellation is disabled.
+After a mismatch or disconnect exit both games and make a fresh invite.
+
+## Browser alternative
+
 The host plays the original mission in Open Annihilation. The guest uses a
 browser on the same network to command units on a live tactical map. You
 share the army, commander, resources, objectives and outcome. Each player
@@ -23,12 +51,12 @@ Allow enough free disk space for a copy. Other files are ignored.
 Without a ZIP the launcher still checks for an installed game and loose files
 in **Game Data**. **Change game folder.cmd** lets you override the ZIP for one run.
 
-For co-op, open **Host co-op.cmd**, choose the host LAN address and click
+For browser co-op, open **Host co-op.cmd**, choose the host LAN address and click
 **Launch game**. Share **Copy link** with the other player on your trusted LAN.
 Then open **Single Player → New Campaign**. The guest has a browser tactical map.
 No separate Python or engine install is required.
 
-## Tailscale co-op with a separate server
+## Browser co-op with a separate Tailscale server
 
 Use the same portable build on both machines. Only the gaming PC needs
 TA-Data.zip. The relay is a separate program and uses no ERP account or database.
@@ -57,13 +85,13 @@ can use the original host invite and skip the server.
 Publish a GitHub release from a new tag on the updated main branch.
 The Windows campaign download workflow adds the ZIP after checking the
 bundled runtime and engine on Windows. The automatic source archives
-contain source only. For a local build run
-`python tools/coop/package_windows.py` from the repository root with
-Python 3.12. The script bundles the pinned stock 0.9.7 binary and this
-repository's co-op scripts. Native engine edits require a new engine build.
-No original game archives go into the release.
+contain source only. For a local build on Linux, install the MinGW x64
+POSIX compiler and run `OA_HOST_OA_TOOL="" bash tools/build_windows.sh --no-tests --target oa-game`
+then `python tools/coop/package_windows.py` with Python 3.12.
+The packager includes the locally built engine and uses the pinned upstream
+archive for supporting files. No original game archives go into the release.
 
-## Start from source on Windows
+## Start browser mode from source on Windows
 
 1. Install [Open Annihilation 0.9.7](https://github.com/open-annihilation/open-annihilation/releases/tag/v0.9.7)
    and [Python 3.12 or later](https://www.python.org/downloads/windows/) with Tcl/Tk.

@@ -3,7 +3,7 @@
 name: Windows campaign download
 on:
   pull_request:
-    paths: [".github/workflows/ta-coop-release.yml", "tools/coop/**"]
+    paths: [".github/workflows/ta-coop-release.yml", "tools/coop/**", "src/app/campaign_link.*"]
   release:
     types: [published]
   workflow_dispatch:
@@ -15,9 +15,9 @@ on:
 permissions:
   contents: read
 jobs:
-  package:
-    runs-on: windows-latest
-    timeout-minutes: 15
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,8 +26,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m unittest discover -s tools/coop
+      - name: Build campaign engine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix
+          OA_HOST_OA_TOOL="" CMAKE_GENERATOR="Unix Makefiles" bash tools/build_windows.sh --no-tests --jobs 4 --target oa-game
       - name: Bundle portable engine and campaign launcher
         run: python tools/coop/package_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-windows
+          path: TA-COOP-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 3
+  package:
+    needs: compile
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-windows
       - name: Smoke test the extracted Windows package
         shell: pwsh
         run: |
@@ -37,12 +56,6 @@ jobs:
           $env:TK_LIBRARY = "$pwd\python\tcl\tk8.6"
           & .\python\python.exe -E -s -B .\coop\portable.py --check
           if ($LASTEXITCODE -ne 0) { throw "Launcher check failed" }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: portable-windows
-          path: TA-COOP-Windows-x64.zip
-          if-no-files-found: error
-          retention-days: 3
   attach:
     needs: package
     if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')

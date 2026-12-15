@@ -3,6 +3,7 @@
 
 // Skirmish match bootstrap from the selected map and players.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "oa/platform/files.hpp"
 #include "oa/ui/hud/unit_labels.hpp"
 #include "engine_settings_state.hpp"
@@ -1284,6 +1285,7 @@ void Runtime::bootstrap_match(const MatchBootstrap& bootstrap) {
         if (const char* refused = oa::sim::match_runtime::Match::input_error(inputs))
             throw std::runtime_error(std::string("cannot start the match: ") + refused);
         match_ = std::make_unique<oa::sim::match_runtime::Match>(inputs, offline_services_);
+        campaign_link::begin(*match_, campaign_mission_ ? bound_mission_name() : std::string{});
         // A next-game unit limit an extension set belongs to the next new
         // game: a match at the run's limit, or a multiplayer game, which a
         // joined one ends though it plays at its host's limit. A match that
