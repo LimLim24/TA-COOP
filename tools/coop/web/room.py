@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Launch a two-seat invitation room or a loopback preview."""
+"""Launch a two-seat invitation room or a loopback preview.
+
+The host sees one window (room_window.py) and no console: every line this
+prints, and every line Tailscale prints, goes to the window.
+"""
 
 from hashlib import sha256
 import json
@@ -10,8 +14,9 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
-import webbrowser
+import time
 
 import server
 
@@ -26,12 +31,12 @@ def choose_port(config):
     raise ValueError("Both Funnel ports are busy. Existing routes left alone.")
 
 
-def relay_output(stream):
+def relay_output(stream, say):
     for line in stream:
-        print(line, end="", flush=True)
+        say(line)
 
 
-def start_funnel(local):
+def start_funnel(local, say=print):
     exe = (
         str(Path(os.environ["ProgramFiles"]) / "Tailscale" / "tailscale.exe")
         if os.name == "nt"
@@ -39,31 +44,36 @@ def start_funnel(local):
     )
     if not exe or not Path(exe).is_file():
         raise ValueError("Install and sign in to Tailscale on this server first.")
+    # No console window of Tailscale's own beside the room's window.
+    quiet = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == "nt" else {}
     result = subprocess.run(
-        [exe, "serve", "status", "--json"], check=True, capture_output=True, timeout=15
+        [exe, "serve", "status", "--json"],
+        check=True,
+        capture_output=True,
+        timeout=15,
+        **quiet,
     )
     port = choose_port(json.loads(result.stdout))
-    print(
-        "Starting the game link. Follow any first-time approval instructions below.",
-        flush=True,
-    )
+    say("Starting the game link. Follow any first-time approval instructions below.")
     proc = subprocess.Popen(
         [exe, "funnel", f"--https={port}", local],
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
+        **quiet,
     )
     try:
         for line in proc.stdout:
-            print(line, end="", flush=True)
+            say(line)
             match = re.fullmatch(
                 r"(https://[a-z0-9.-]+[.]ts[.]net:" + str(port) + r")/?", line.strip()
             )
             if match:
                 threading.Thread(
                     target=relay_output,
-                    args=(proc.stdout,),
+                    args=(proc.stdout, say),
                     daemon=True,
                 ).start()
                 return proc, match[1]
@@ -85,25 +95,31 @@ def stop(proc):
             proc.wait()
 
 
-def main():
-    from tkinter import Tk, filedialog, messagebox, ttk
+def seat_states(service):
+    """Each seat's display name and whether its browser is away, signed in or prepared."""
+    now = time.monotonic()
+    seats = {}
+    with service.lock:
+        for seat in server.SEATS:
+            s = service.sessions.get(seat)
+            if not s or now >= s["expiry"] or now - s["last"] > 20:
+                seats[seat] = ("", "offline")
+            else:
+                seats[seat] = (s["name"], "ready" if s["ready"] else "online")
+    return seats
 
-    root = Tk()
-    root.withdraw()
-    proc = None
-    try:
-        folder = filedialog.askdirectory(
-            title="Choose the TA archives both players may download", mustexist=True
-        )
-        if not folder:
-            return
-        online = messagebox.askyesnocancel(
-            "TA-COOP",
-            "Create an internet invitation?\n\nYes opens a temporary Tailscale Funnel for this room. Anyone with a link and password can download and keep the selected archives.\n\nNo starts a local preview only.",
-            parent=root,
-        )
-        if online is None:
-            return
+
+class Room:
+    """One room's server and, for an invitation, its Tailscale link."""
+
+    def __init__(self, wasm=None):
+        self.wasm = wasm or server.ROOT.parents[2] / "build-web/reader.wasm"
+        self.http = None
+        self.proc = None
+        self.lock = threading.Lock()
+
+    def start(self, folder, online, say):
+        """Open the room; called off the window's thread. Returns what the window shows."""
         password = "-".join(secrets.token_hex(3) for _ in range(3))
         invites = {secrets.token_urlsafe(24): seat for seat in server.SEATS}
         codes = {
@@ -111,79 +127,74 @@ def main():
             for seat in server.SEATS
         }
         keys = {s: sha256(c.encode()).hexdigest() for s, c in codes.items()}
-        wasm = server.ROOT.parents[2] / "build-web/reader.wasm"
-        with server.RoomServer(("127.0.0.1", 0), server.Handler) as http:
-            origin = f"http://127.0.0.1:{http.server_port}"
-            print("Preparing room...", flush=True)
-            if online:
-                proc, origin = start_funnel(origin)
-            http.service = server.Service(
-                Path(folder), keys, origin, wasm, invites=invites if online else None
-            )
-            threading.Thread(target=http.serve_forever, daemon=True).start()
-            try:
-                links = {
-                    seat: origin + "/#" + key if online else origin
-                    for key, seat in invites.items()
-                }
-                root.title("TA-COOP   /   Room open")
-                panel = ttk.Frame(root, padding=22)
-                panel.pack()
+        http = server.RoomServer(("127.0.0.1", 0), server.Handler)
+        with self.lock:
+            self.http = http
+        origin = f"http://127.0.0.1:{http.server_port}"
+        say("Preparing room...")
+        if online:
+            proc, origin = start_funnel(origin, say)
+            with self.lock:
+                self.proc = proc
+        say("Reading the archives in " + folder)
+        service = http.service = server.Service(
+            Path(folder), keys, origin, self.wasm, invites=invites if online else None
+        )
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        say(f"{len(service.manifest['files'])} archive(s) ready to share.")
+        links = {
+            seat: origin + "/#" + key if online else origin
+            for key, seat in invites.items()
+        }
+        if online:
+            rows = [
+                ("Guest link", links["guest"]),
+                ("Room password", password),
+                ("Your private link", links["host"]),
+            ]
+            note = "Send the guest link and password separately. Keep your private link to yourself."
+        else:
+            rows = [
+                ("Local address", origin),
+                ("Host password", codes["host"]),
+                ("Guest password", codes["guest"]),
+            ]
+            note = "Open the local address in two separate browser profiles."
 
-                def copy(text):
-                    root.clipboard_clear()
-                    root.clipboard_append(text)
+        def seats():
+            if self.proc and self.proc.poll() is not None:
+                raise ValueError("The Tailscale connection ended, so the room closed.")
+            return seat_states(service)
 
-                def row(i, label, value):
-                    ttk.Label(panel, text=label).grid(row=i, column=0, sticky="w")
-                    field = ttk.Entry(panel, width=54)
-                    field.insert(0, value)
-                    field.configure(state="readonly")
-                    field.grid(row=i, column=1, padx=9, pady=6)
-                    ttk.Button(panel, text="Copy", command=lambda: copy(value)).grid(
-                        row=i, column=2
-                    )
+        return dict(rows=rows, note=note, open=links["host"], seats=seats)
 
-                if online:
-                    row(0, "Guest link", links["guest"])
-                    row(1, "Room password", password)
-                    row(2, "Your private link", links["host"])
-                    note = "Send the guest link and password separately. Keep your private link to yourself."
-                else:
-                    row(0, "Local address", origin)
-                    row(1, "Host password", codes["host"])
-                    row(2, "Guest password", codes["guest"])
-                    note = "Open the local address in two separate browser profiles."
-                ttk.Label(panel, text=note).grid(row=3, columnspan=3, pady=12)
-                ttk.Button(
-                    panel,
-                    text="Open my room",
-                    command=lambda: webbrowser.open(links["host"]),
-                ).grid(row=4, column=0)
-                ttk.Button(panel, text="End room", command=root.quit).grid(
-                    row=4, column=2
-                )
+    def stop(self):
+        """End the server and the link, whichever were started."""
+        with self.lock:
+            http, proc = self.http, self.proc
+            self.http = self.proc = None
+        try:
+            if http:
+                # shutdown() waits for a serving thread, which a room that
+                # failed before it served never had.
+                if getattr(http, "service", None) is not None:
+                    http.shutdown()
+                http.server_close()
+        finally:
+            stop(proc)
 
-                def monitor():
-                    if proc and proc.poll() is not None:
-                        messagebox.showerror(
-                            "Room closed",
-                            "The Tailscale connection ended.",
-                            parent=root,
-                        )
-                        root.quit()
-                    else:
-                        root.after(1000, monitor)
 
-                root.protocol("WM_DELETE_WINDOW", root.quit)
-                root.deiconify()
-                monitor()
-                root.mainloop()
-            finally:
-                http.shutdown()
+def main():
+    # Started without a console (pythonw), there is nowhere to print to.
+    if sys.stdout is None or sys.stderr is None:
+        sys.stdout = sys.stderr = open(os.devnull, "w")
+    from room_window import RoomWindow
+
+    room = Room()
+    try:
+        RoomWindow(room.start, room.stop).run()
     finally:
-        stop(proc)
-        root.destroy()
+        room.stop()
 
 
 if __name__ == "__main__":
@@ -191,6 +202,3 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
-    except (ValueError, OSError, subprocess.SubprocessError) as exc:
-        print("Cannot start room.", exc)
-        raise SystemExit(1)

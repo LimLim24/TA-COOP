@@ -221,3 +221,48 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(post("/end", GUEST), 409)
         self.assertEqual(post("/end"), 200)
         self.assertIsNone(svc.battle)
+
+
+class LocalRoomTests(unittest.TestCase):
+    """The launcher's room without its window: a local preview opens, serves and ends."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.wasm = self.folder / "reader.wasm"
+        self.wasm.write_bytes(b"fixture")
+
+    def test_local_preview(self):
+        (self.folder / "data.hpi").write_bytes(b"HAPI\x00\x00\x01\x00fixture")
+        said = []
+        local = room.Room(self.wasm)
+        self.addCleanup(local.stop)
+        shown = local.start(str(self.folder), False, said.append)
+        labels = [label for label, _ in shown["rows"]]
+        self.assertEqual(labels, ["Local address", "Host password", "Guest password"])
+        origin = dict(shown["rows"])["Local address"]
+        self.assertRegex(origin, r"^http://127[.]0[.]0[.]1:[0-9]+$")
+        self.assertEqual(shown["open"], origin)
+        self.assertTrue(any("1 archive(s)" in line for line in said), said)
+        host, port = origin.split("//")[1].split(":")
+        conn = HTTPConnection(host, int(port), timeout=3)
+        conn.request("GET", "/")
+        self.assertEqual(conn.getresponse().status, 200)
+        conn.close()
+        offline = {seat: ("", "offline") for seat in server.SEATS}
+        self.assertEqual(shown["seats"](), offline)
+        code = dict(shown["rows"])["Host password"]
+        self.assertTrue(local.http.service.login(code, "local"))
+        self.assertEqual(shown["seats"]()["host"], ("Host", "online"))
+        local.stop()
+        local.stop()  # ending twice is harmless
+        with self.assertRaises(OSError):
+            HTTPConnection(host, int(port), timeout=1).request("GET", "/")
+
+    def test_folder_without_archives(self):
+        local = room.Room(self.wasm)
+        with self.assertRaises(ValueError):
+            local.start(str(self.folder), False, lambda line: None)
+        local.stop()
+        self.assertIsNone(local.http)

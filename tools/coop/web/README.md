@@ -56,10 +56,11 @@ anti-cheat, drift detection or recovery after server restart.
 Run **TA-COOP-Browser-Battles.exe** on the Windows server. The portable
 executable unpacks into a temporary directory for the session. Only the
 server needs Tailscale. For the ZIP alternative, follow these steps.
-Extract it on the server. Run **Start battle room.cmd**, select the archive
-folder and choose **Yes** for an internet invitation. Only the server
-needs Tailscale. On first use follow any Funnel approval prompt in the
-console. The launcher checks existing routes, chooses free HTTPS port
+Extract it on the server. Run **Start battle room.cmd**. The host sees one
+window and no console: choose the archive folder and **Internet
+invitation**, then **Open room**. Only the server needs Tailscale. On
+first use the window shows Tailscale's Funnel approval address and a button
+that opens it. The launcher checks existing routes, chooses free HTTPS port
 10000 or 8443 and runs a foreground [Funnel](https://tailscale.com/docs/features/tailscale-funnel)
 to a temporary loopback port. The login page is publicly reachable.
 If both ports are occupied the launcher stops. It never resets Serve.

@@ -12,7 +12,9 @@ Section
   SetOutPath "$PLUGINSDIR"
   File /r "${PAYLOAD}/*"
   ClearErrors
-  ExecWait '"$SYSDIR\cmd.exe" /D /C "Start battle room.cmd"' $0
+  ; pythonw directly, with no command window: the room's window is all the
+  ; host sees. The working folder is the payload's, set above.
+  ExecWait '"$PLUGINSDIR\python\pythonw.exe" -E -s -B "tools\coop\web\room.py"' $0
   IfErrors 0 +2
     MessageBox MB_ICONSTOP "Could not start the battle room."
   SetOutPath "$TEMP"
