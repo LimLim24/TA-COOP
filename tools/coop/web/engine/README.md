@@ -1,0 +1,160 @@
+# The engine in the browser
+
+This folder builds the engine's own simulation for WebAssembly, separately
+from the alpha page and its small archive reader, and holds it to the same
+code built for this machine. It is the first step of moving the native
+engine into the browser. The alpha page in `tools/coop/web/public` is
+unchanged and still plays the simplified JavaScript rules.
+
+| File | What it is |
+|---|---|
+| `CMakeLists.txt` | Adds the engine's simulation, data and format modules with their own build files, unchanged, and two programs over them. No SDL, window, sound, font or game data. |
+| `match.cpp` | `oa-web-match`: a builder, a tank and a factory type on a flat map, with no game data. The tank is sent to a point, stopped and sent on, and the builder builds a factory. It prints the match-state digest each tick. |
+| `mission.cpp` | `oa-web-mission`: a campaign mission from the player's game folder. It plays scripted move, stop and build orders and prints the digest each tick. |
+| `build.sh` | Builds both programs with Emscripten into `build-web/engine-wasm` and with the host compiler into `build-web/engine-native`. |
+| `check.py` | Runs both builds, natively, under Node and in headless Chrome, and exits non-zero when any line differs. |
+
+```sh
+bash tools/coop/web/engine/build.sh
+python3 tools/coop/web/engine/check.py
+python3 tools/coop/web/engine/check.py --no-browser --game-dir "/path/to/Total Annihilation"
+```
+
+`build.sh` uses Emscripten 4.0.0. If no such `emcc` is on the path, it
+sets one up in `local/deps` from GitHub only: Emscripten's source, the
+Binaryen 121 release and the npm packages. That setup uses the
+distribution's LLVM 20 (`clang-20`, `lld-20`, `llvm-20`). The official
+`emsdk install 4.0.0` gives the same compiler where its download host can
+be reached. The check needs Node 18 or newer. The browser run needs
+`pip install playwright` and a Chrome or Chromium (`--chromium PATH`).
+
+The digest is `match_state_hash` (`src/sim/state-hash`), the one a saved
+game carries. It covers every player's economy, each live unit's record,
+weapons, script state, movement and saved orders, the plots' metal, the
+sight words and the rule state. Each tick's line must be the same in every
+build. The game folder is read in place and nothing of it is copied. CI has
+no game data, so the committed check runs without it.
+
+## What ran
+
+All runs were on one Linux x86-64 container with 2 cores and no GPU,
+using g++ 13 for native and Emscripten 4.0.0 with LLVM 20 for Wasm. The
+numbers below are wall time on that machine, from one run of `check.py`;
+they vary by tens of percent between runs.
+The browser played only the match with no game data.
+
+| Run | Native | Wasm | Result |
+|---|---|---|---|
+| `oa-web-match`, 360 ticks, no game data | 0.02 s | Node 22: 0.17 s; headless Chrome 158 | 360 distinct digests, every line identical in all three |
+| AC01 "A Hero Returns", retail data, 360 ticks | load 0.59 s (cold), ticks 0.14 s | Node 22: load 0.44 s, ticks 0.49 s | 19 archives mounted, 272 unit types, 193 weapons, 34 mission units placed; 360 distinct digests, identical |
+| AC02 "CORE KBot Base, Destroy It!", retail data, 360 ticks | load 0.13 s, ticks 0.20 s | Node 22: load 0.38 s, ticks 0.56 s | 54 mission units; the ARM Commander moves, stops, walks to a site and puts up a Solar Collector frame that is 63% built at tick 359; 360 distinct digests, identical |
+
+On AC01 the first unit that can move is an ARM Jeffy (`ARMFAV`). It is
+ordered 120 world units east and 90 north at tick 4. At tick 60 it is
+stopped and it does not move again. No unit of the player can build, so
+the build order is left out. On AC02 the ARM Commander takes the same
+move and stop. At tick 90 it is ordered to build `ARMSOLAR` 160 units east
+of where it started. It walks there, places the frame and builds it while
+the player's metal and energy fall.
+
+Each run was compared with itself built two ways from the same sources.
+None was compared with the game itself. The Windows engine, `run.sh` and a
+two-player network check did not run here. This machine cannot configure
+the whole engine because its font downloads are not reachable, and it has
+no Windows. Matching the game is a further step; see the tracker below.
+
+## Build notes
+
+- The engine's modules build unchanged under Emscripten 4.0.0 with C++
+  exceptions on. The match tick throws none, while the loaders catch
+  their own.
+- Emscripten's CMake toolchain names the processor `x86`, and
+  `cmake/OaOptions.cmake` would then treat the build as 32-bit x86. It
+  would add `-msse -mfpmath=sse`, which WebAssembly refuses, and link
+  `oa-base-float-precision` whole, which Emscripten's linker cannot do.
+  This build sets the processor to `wasm32` first. The engine's options
+  file could leave out Emscripten in the same test.
+- Emscripten 3.1.6, the Ubuntu 24.04 package, cannot build the engine
+  because its library lacks `std::bit_cast`. Emscripten 3.1.52 with LLVM
+  18 cannot build it either. Its C++ library (LLVM 18) checks
+  `std::span<Player>` against the range concepts while `Player` is still
+  incomplete, in `oa/sim/unit_spawn/legacy_views.hpp` (`RefField`). The
+  check reaches `span::end` and fails there. The C++ library of LLVM 19
+  and newer builds it, and so do GCC and Zig's library.
+- `mission.cpp` reads the game folder through Node's file system
+  (`NODERAWFS`), so its Wasm build runs only under Node for now. In a
+  browser the archives sit in the origin-private file system. There they
+  must reach `AssetStore` through the archive source the reader already
+  uses (`tools/coop/web/reader/mounts.hpp`), not through a path.
+
+## Tracker
+
+Status of each part of the game in this browser build, measured against
+the engine on Windows, which plays the whole game. "Same in Wasm" means
+the native and Wasm builds of this folder gave identical digests every
+tick. It says nothing about agreement with the game.
+
+| Area | Browser build today | Evidence | Next step | Blocker |
+|---|---|---|---|---|
+| Mission loading | Loads a campaign mission's map, features, weapons, unit types, sides and placed units through the engine's own loaders. It skips the mod profile, rule keys, build menus, campaign unit availability, feature drawing and sound. | AC01 and AC02 from the retail folder, the same in Wasm | Move the mission start in `src/app/runtime_skirmish_start.cpp` and `runtime_campaign.cpp` into a library both the game and this build call. Then the digests can be compared with the game's. | None here. It is engine work, and the game must still build and pass its checks on every platform. |
+| Archives | `AssetStore` mounts the folder as the game does, with the installation folder as its own disc: 19 archives with Battle Tactics. | Retail folder, the same in Wasm under Node | Give `AssetStore` an archive source seam, so that the browser's OPFS files mount without a path. | Engine change to `src/formats/hpi` |
+| Pathfinding and movement | Ground moves, stop and the walk to a build site run in the match tick on real maps. | AC01 and AC02, 360 ticks, the same in Wasm | Longer runs, ships, aircraft and blocked routes. Then compare with the game. | Needs the shared mission start |
+| Terrain | Real TNT plots, features, collision plots, sight masks and line-of-sight tables are prepared by `src/sim/map-runtime`. | AC01 (140 by 180 plots) and AC02 (128 by 136) | Draw them. The alpha page draws only the flat tile layer. | Rendering, below |
+| Units | 272 unit types with their FBI, model and COB loaded. Mission units placed with their InitialMission scripts. | AC01 34 units, AC02 54 | Campaign unit availability (`src/ui/campaign`) and build menus | Both live in UI modules |
+| Economy | Mission start resources and storage, construction spending | AC02: metal and energy fall while the Solar Collector frame is built | Production from mines and solars over longer runs, factories | None |
+| Combat | Weapons (193 installed) and the combat code are compiled in and run each tick. | Compiled and ticked. No fight was scripted or measured. | Script an attack and compare damage and kills | None |
+| Unit scripts | The COB virtual machine runs every unit's scripts inside the tick. | Part of every digest | None beyond the above | None |
+| Computer player | No brain is seated. The computer's units run only their own scripts. | None | Seat `src/sim/ai` and `src/sim/brains` as the campaign start does | Needs the shared mission start |
+| Saves | `src/data/persist` is compiled in. The digest is the save's. | Nothing was saved or loaded | Save at a tick and load it in the other build | Browser storage for save files |
+| Rendering, sound and input | None in this build. The engine's pinned SDL 3.4.16 builds as a static library with Emscripten 4.0.0 (tried once, not committed). Its release archive on GitHub has the pinned SHA-256. | SDL build only | Split the main loop (below), then build `src/present`, `src/audio` and `src/ui` against that SDL. Then canvas, pointer capture, keys, resizing and sound after a gesture. | Main loop split. The presentation needs a WebGL or WebGPU path through SDL; the engine links no graphics API itself. `tools/bootstrap_sdl.py` downloads from www.libsdl.org, which this machine cannot reach. |
+| Two players | None in this build; the alpha's room relays orders for the JavaScript rules | `tools/coop/check_native_pair.py` runs two native engines; not run here | An in-memory turn interface in `src/app/campaign_link.cpp` | Needs the main loop split |
+| Windows comparison | Not run | None | Run the game on Windows with `--mcp --mcp-clock stepped --seed 73517`. Read `state_hash` through the automation endpoint each tick and compare it with this build, once both share the mission start. | A Windows machine with the game data |
+
+## Splitting the main loop
+
+`Runtime::run()` in `src/app/runtime.cpp` owns the whole run. It starts the
+menu and then loops until the player quits. Each turn it either waits
+for an event or runs a frame and then paces the next one. The browser
+gives control back after every frame, so this loop must become three
+calls, with the loop's locals kept in the Runtime:
+
+1. `begin_run()` holds what `run()` does before its `while`: releasing the
+   launch window, taking pending content, the extension's start, the
+   headless checks and benchmarks, the version check and the menu music.
+   It returns whether the loop runs at all. The two guards declared at
+   the top of `run()`, one for the crash record and one for the photo on
+   the clipboard, become members cleared by `end_run()`.
+2. `run_one_turn()` is the loop body. `frames` and `running` become
+   members. It runs once a call and returns false when the loop would
+   end. It must never block. In the browser, `SDL_WaitEvent` and
+   `SDL_WaitEventTimeout` in `run()` and the idle wait in
+   `Runtime::pace_next_frame` (`src/app/runtime_frame_stats.cpp`) turn
+   into "no frame this turn", because the browser already waits for the
+   next animation frame. `SDL_DelayPrecise` in the same function goes
+   away, since the browser paces frames. The background handoff wait for
+   mod packages and the log maintenance stay as they are.
+3. `end_run()` holds what follows the loop: the inactive-loop check, the
+   video capture, the extension's shutdown, the preferences, releasing
+   the pointer and the exit status.
+
+Natively, `run()` becomes `begin_run()`, then `while (run_one_turn()) {}`,
+then `end_run()`, with the same calls in the same order. Under Emscripten,
+`main` returns after `begin_run()`, and `emscripten_set_main_loop_arg` or
+SDL3's main callbacks (`SDL_AppIterate`) call `run_one_turn()`.
+
+Other blocking work needs its own change:
+
+- `SDL_Delay` polling loops in `game_directory_dialog.cpp` and
+  `runtime_library.cpp` wait on native file dialogs. The browser has a
+  file input and the origin-private file system instead.
+- `long_work.cpp`, `photo_writer.cpp`, `setup_before_game.cpp` and
+  `runtime_engine_settings.cpp` start threads. The music in
+  `src/audio/src/sdl_music.cpp` and the folder checks in
+  `src/platform/src/dataless.cpp` do too. They need Emscripten's
+  pthreads with cross-origin isolation, or an inline path.
+- Every self-check that sleeps with `SDL_Delay` is native only. It need
+  not run in the browser.
+
+No engine source changed in this step. The engine cannot be built and
+tested whole on this machine, and the split touches the run that every
+native check drives.
