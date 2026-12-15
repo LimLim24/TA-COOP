@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
-importScripts("/reader.js");
+importScripts("/reader.js", "/engine_host.js");
 let inviteHeaders = {};
 async function get(path) {
   const response = await fetch(path, { headers: inviteHeaders });
@@ -22,6 +22,7 @@ async function sha(bytes) {
 // The local files of the last check, open for the reader, in the manifest's
 // order, and the reader mounted on them.
 let handles = [],
+  files = [],
   reader = null,
   wasm = null,
   catalog = null;
@@ -50,6 +51,7 @@ async function sync({ version, clear }) {
   if (version !== manifest.version)
     throw Error("The server updated. Reload this page.");
   const dir = await root.getDirectoryHandle("ta-cache", { create: true });
+  files = manifest.files;
   let downloaded = 0,
     progress = 0;
   for (const file of manifest.files) {
@@ -120,7 +122,19 @@ function picture(map) {
   }
   postMessage({ picture: { map, ...p } }, [p.rgba.buffer, p.indices.buffer]);
 }
+// The engine's simulation, over the same open files (engine_host.js).
+const engine = engineWorker(
+  () =>
+    handles.map((handle, i) => ({
+      name: files[i].name,
+      size: files[i].size,
+      read: (bytes, at) => handle.read(bytes, { at }),
+    })),
+  get,
+  (answer, transfer = []) => postMessage({ engine: answer }, transfer),
+);
 onmessage = async ({ data }) => {
+  if (data.engine) return engine(data.engine);
   try {
     if (data.invite) inviteHeaders = { "X-Room-Invite": data.invite };
     if (data.art) art(data.art);

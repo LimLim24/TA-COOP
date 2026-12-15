@@ -35,7 +35,7 @@ const TEAM_FRAMES = [0, 3, 1];
 const SYMBOL_SCALE = 0.3;
 
 function playBattle(p, c) {
-  const sim = battleSimulation(p, c),
+  const sim = makeSimulation(p, c),
     i = sim.owner(seat),
     team = sim.team(i);
   let ids = [],
@@ -228,7 +228,10 @@ function playBattle(p, c) {
       }
       return;
     }
-    if (armed === "patrol") order("patrol", at65535, { queue: e.shiftKey });
+    if (sim.orders.includes(armed))
+      order(armed, at65535, { queue: e.shiftKey, target: target?.id || 0 });
+    else if (armed === "patrol")
+      order("patrol", at65535, { queue: e.shiftKey });
     else if (armed === "attack")
       order("attack", at65535, {
         queue: e.shiftKey,
@@ -381,8 +384,12 @@ function playBattle(p, c) {
     if (key === "s") return el("stop").click(); // order.stop: at once
     if (key === "f") return stepStanding("firestate"); // order.fire-state
     if (key === "v") return stepStanding("movestate"); // order.move-state
-    if (key === "d") {
-      return say("D-gun is not in the browser alpha.");
+    // order.dgun, order.reclaim, order.repair, order.capture: the
+    // engine's simulation takes them.
+    const extra = { d: "dgun", e: "reclaim", r: "repair", c: "capture" }[key];
+    if (extra) {
+      if (sim.orders.includes(extra)) return arm(extra);
+      if (key === "d") return say("D-gun needs the engine's simulation.");
     }
     if (ORDER_KEYS[key]) arm(ORDER_KEYS[key]);
   }
@@ -520,7 +527,9 @@ function playBattle(p, c) {
     };
     el("footnote").textContent = sim.fallback
       ? "Browser alpha · No unit files in these archives: a made-up roster drawn as symbols. Simplified rules."
-      : "Browser alpha · Real units, menus, pictures and models from your archives. Simplified movement, combat and economy.";
+      : sim.kind === "engine"
+        ? "Browser alpha · Real units from your archives on the engine's own simulation: pathfinding, weapons, economy and computer player."
+        : "Browser alpha · Real units, menus, pictures and models from your archives. Simplified movement, combat and economy.";
     unitArt.changed = () => {
       lastMenu = null;
       atlas.repaint();

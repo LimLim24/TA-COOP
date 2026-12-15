@@ -34,7 +34,7 @@ mode=${1:-both}
 
 if [ "$mode" != "--wasm-only" ]; then
   cmake -S "$source_dir" -B build-web/engine-native -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build build-web/engine-native --target oa-web-match oa-web-mission --parallel "$jobs"
+  cmake --build build-web/engine-native --target oa-web-match oa-web-mission oa-web-bridge --parallel "$jobs"
 fi
 [ "$mode" = "--native-only" ] && exit 0
 
@@ -69,4 +69,4 @@ EOF
 fi
 
 "$emscripten/emcmake" cmake -S "$source_dir" -B build-web/engine-wasm -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build build-web/engine-wasm --target oa-web-match oa-web-mission --parallel "$jobs"
+cmake --build build-web/engine-wasm --target oa-web-match oa-web-mission oa-web-bridge --parallel "$jobs"

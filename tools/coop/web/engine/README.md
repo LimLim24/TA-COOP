@@ -11,6 +11,9 @@ unchanged and still plays the simplified JavaScript rules.
 | `CMakeLists.txt` | Adds the engine's simulation, data and format modules with their own build files, unchanged, and two programs over them. No SDL, window, sound, font or game data. |
 | `match.cpp` | `oa-web-match`: a builder, a tank and a factory type on a flat map, with no game data. The tank is sent to a point, stopped and sent on, and the builder builds a factory. It prints the match-state digest each tick. |
 | `mission.cpp` | `oa-web-mission`: a campaign mission from the player's game folder. It plays scripted move, stop and build orders and prints the digest each tick. |
+| `bridge.cpp` | `oa-web-bridge`: the simulation behind a C interface for the page. It starts a skirmish (map, seats, sides, start positions, resources, unit limit, difficulty, seed) or a campaign mission, by campaign and mission or by its map alone, or `match.cpp`'s scene; gives a unit an order; plays ticks; and writes a snapshot each frame: units (type, owner, position, heading, health, build progress, standing orders, route, factory queue and, on request, piece transforms), shots, features, each player's economy, the outcome and the digest. It seats the built-in computer player. |
+| `bridge_main.cpp` | Plays a scripted run through that interface and prints the digest each tick, so the same script can be compared natively and in WebAssembly. |
+| `check_bridge.cjs` | Under Node, through `public/engine_host.js`: the scene against `oa-web-match`, and with `--game-dir` AC02 against `oa-web-mission` and a skirmish with the computer player against the native `oa-web-bridge`. |
 | `build.sh` | Builds both programs with Emscripten into `build-web/engine-wasm` and with the host compiler into `build-web/engine-native`. |
 | `check.py` | Runs both builds, natively, under Node and in headless Chrome, and exits non-zero when any line differs. |
 
@@ -63,6 +66,28 @@ two-player network check did not run here. This machine cannot configure
 the whole engine because its font downloads are not reachable, and it has
 no Windows. Matching the game is a further step; see the tracker below.
 
+## The page's simulation
+
+The page loads `oa-web-bridge` as `/engine.js` and `/engine.wasm` into its
+reader worker (`public/engine_host.js`). The archives reach it without a
+path: Emscripten's WORKERFS is given, for each archive, contents whose
+slices the worker reads from its open origin-private file, so the engine
+mounts the folder `/game` with its own unchanged `AssetStore`. The page's
+orders are read against the match as it stands at their tick, in the
+worker, so two machines that apply the same orders before the same ticks
+play the same match; `public/engine_sim.js` documents the interface.
+
+A skirmish's computer player builds only once the sight grids are rebuilt
+after the commanders stand, as the game's start does (`start_as_game`):
+without that, a builder's second structure waits for a site its player has
+not mapped and never starts. A mission started without that flag is
+`mission.cpp`'s, and its digests are `oa-web-mission`'s.
+
+```sh
+node tools/coop/web/engine/check_bridge.cjs --game-dir "/path/to/Total Annihilation"
+python3 tools/coop/web/check_engine.py "/path/to/Total Annihilation" --chromium PATH --shots DIR
+```
+
 ## Build notes
 
 - The engine's modules build unchanged under Emscripten 4.0.0 with C++
@@ -104,7 +129,7 @@ tick. It says nothing about agreement with the game.
 | Economy | Mission start resources and storage, construction spending | AC02: metal and energy fall while the Solar Collector frame is built | Production from mines and solars over longer runs, factories | None |
 | Combat | Weapons (193 installed) and the combat code are compiled in and run each tick. | Compiled and ticked. No fight was scripted or measured. | Script an attack and compare damage and kills | None |
 | Unit scripts | The COB virtual machine runs every unit's scripts inside the tick. | Part of every digest | None beyond the above | None |
-| Computer player | No brain is seated. The computer's units run only their own scripts. | None | Seat `src/sim/ai` and `src/sim/brains` as the campaign start does | Needs the shared mission start |
+| Computer player | `bridge.cpp` seats the built-in computer player (`src/sim/ai`) with the session's AI profile and every type's build list. No brain (`src/sim/brains`) and no players' build menus, which the HUD's page reader gathers. | Metal Heck skirmish, 5400 ticks: the computer builds extractors, a wind generator, a KBot lab and Storms; the same digests natively and in Wasm | Brains, build menus | The menus need the HUD's GUI reader |
 | Saves | `src/data/persist` is compiled in. The digest is the save's. | Nothing was saved or loaded | Save at a tick and load it in the other build | Browser storage for save files |
 | Rendering, sound and input | None in this build. The engine's pinned SDL 3.4.16 builds as a static library with Emscripten 4.0.0 (tried once, not committed). Its release archive on GitHub has the pinned SHA-256. | SDL build only | Split the main loop (below), then build `src/present`, `src/audio` and `src/ui` against that SDL. Then canvas, pointer capture, keys, resizing and sound after a gesture. | Main loop split. The presentation needs a WebGL or WebGPU path through SDL; the engine links no graphics API itself. `tools/bootstrap_sdl.py` downloads from www.libsdl.org, which this machine cannot reach. |
 | Two players | None in this build; the alpha's room relays orders for the JavaScript rules | `tools/coop/check_native_pair.py` runs two native engines; not run here | An in-memory turn interface in `src/app/campaign_link.cpp` | Needs the main loop split |

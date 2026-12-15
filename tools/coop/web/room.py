@@ -117,8 +117,10 @@ MODES = ("solo", "online", "local")
 class Room:
     """One room's server and, for an invitation, its Tailscale link."""
 
-    def __init__(self, wasm=None):
+    def __init__(self, wasm=None, engine=None):
         self.wasm = wasm or server.ROOT.parents[2] / "build-web/reader.wasm"
+        # The engine's simulation for battles, when it is built.
+        self.engine = engine or server.ENGINE
         self.http = None
         self.proc = None
         self.lock = threading.Lock()
@@ -152,7 +154,12 @@ class Room:
                 self.proc = proc
         say("Reading the archives in " + folder)
         service = http.service = server.Service(
-            Path(folder), keys, origin, self.wasm, invites=invites if online else None
+            Path(folder),
+            keys,
+            origin,
+            self.wasm,
+            invites=invites if online else None,
+            engine=self.engine,
         )
         threading.Thread(target=http.serve_forever, daemon=True).start()
         say(f"{len(service.manifest['files'])} archive(s) ready to share.")
@@ -189,7 +196,7 @@ class Room:
         origin = f"http://127.0.0.1:{http.server_port}"
         say("Reading the archives in " + folder)
         service = http.service = server.Service(
-            Path(folder), None, origin, self.wasm, solo=True
+            Path(folder), None, origin, self.wasm, solo=True, engine=self.engine
         )
         threading.Thread(target=http.serve_forever, daemon=True).start()
         say(f"{len(service.manifest['files'])} archive(s) ready.")

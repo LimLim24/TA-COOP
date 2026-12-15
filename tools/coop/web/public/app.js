@@ -269,6 +269,7 @@ async function run(clear) {
     error(Error("Local reader failed. Try a current desktop browser."));
   };
   worker.onmessage = async ({ data: d }) => {
+    if (d.engine) return engineSim.receive(d.engine);
     if (d.progress) {
       el("progress").value = d.progress / total;
       el("report").textContent = d.name + " · " + size(d.progress) + " checked";
@@ -488,8 +489,19 @@ function battleState(s) {
   )
     return;
   try {
-    game = playBattle(mapData, { ...s.battle.settings, solo });
-    game.begin();
+    // The engine's simulation when it starts, else the script's.
+    const settings = { ...s.battle.settings, solo },
+      started = playBattle(mapData, settings);
+    game = started;
+    started.sim.ready.then((ok) => {
+      if (game !== started) return;
+      try {
+        if (!ok) game = playBattle(mapData, { ...settings, engine: false });
+        game.begin();
+      } catch (e) {
+        error(e);
+      }
+    });
   } catch (e) {
     error(e);
   }

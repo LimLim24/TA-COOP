@@ -95,3 +95,34 @@ if(EMSCRIPTEN)
   target_link_options(oa-web-mission PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=node
     -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sSTACK_SIZE=4MB -fexceptions)
 endif()
+
+# The simulation behind a small C interface for the browser page
+# (bridge.cpp): a skirmish or a campaign mission from the player's archives,
+# or match.cpp's scene, ordered, stepped and read back each frame, with the
+# built-in computer player. In the browser it runs in the page's reader
+# worker, whose files the page's own read function serves (engine_host.js);
+# under Node it mounts a folder in place.
+add_library(oa-web-bridge-objects OBJECT bridge.cpp)
+target_include_directories(oa-web-bridge-objects PRIVATE "${oa_root}/tests/support/include")
+target_link_libraries(oa-web-bridge-objects PUBLIC oa-sim-match-runtime-mission-units
+  oa-sim-state-hash oa-sim-map-runtime oa-sim-ai oa-data-defs-assets oa-data-campaign-assets
+  oa-data-mission-types oa-formats-hpi oa-formats-gaf oa-formats-ota oa-web-player-records
+  oa-core-types oa-options)
+if(EMSCRIPTEN)
+  add_executable(oa-web-bridge bridge_main.cpp)
+  target_link_libraries(oa-web-bridge PRIVATE oa-web-bridge-objects)
+  # One module for the page's worker and for Node. MODULARIZE gives a
+  # factory, so a worker can make a new module for every match; the
+  # file systems are the ones the archives reach it through. No eval, as
+  # the page's content security policy allows none.
+  target_link_options(oa-web-bridge PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=worker,node
+    -sMODULARIZE=1 -sEXPORT_NAME=OaWebEngine -sEXIT_RUNTIME=0 -sSTACK_SIZE=4MB -fexceptions
+    -sDYNAMIC_EXECUTION=0 -sINVOKE_RUN=0 -lworkerfs.js -lnodefs.js
+    "-sEXPORTED_RUNTIME_METHODS=['FS','WORKERFS','NODEFS','ccall','cwrap','UTF8ToString','HEAP32','HEAPU32','HEAPF32']"
+    -sEXPORTED_FUNCTIONS=['_main','_malloc','_free'])
+else()
+  # The same interface on this machine, driven by the same scripted runs
+  # (bridge_main.cpp), so the Wasm build can be held to it.
+  add_executable(oa-web-bridge bridge_main.cpp)
+  target_link_libraries(oa-web-bridge PRIVATE oa-web-bridge-objects)
+endif()

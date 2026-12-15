@@ -72,7 +72,18 @@ Not in the browser yet: D-gun, reclaim, repair, assist, capture, load and
 unload, cloak, on and off, area orders, the megamap and the unit info
 panel.
 
-**Compatibility.** The rules stay simplified and do not match the engine:
+**Engine simulation.** When the room serves the engine module
+(`engine/build.sh` builds it; `server.py --engine` and the launcher's room
+find it in `build-web/engine-wasm`), battles play on the engine's own
+simulation instead: `public/engine_sim.js` runs it in the reader worker
+over the archives already in the browser's storage, with its pathfinding,
+terrain, metal map, weapons, unit scripts, economy and the built-in
+computer player, and the page draws its state each frame. D (D-gun), E
+(reclaim), R (repair) and C (capture) then work too. Without the module, or
+when it cannot start, the battle plays the simplified rules below. Both
+have the interface documented at the top of `public/engine_sim.js`.
+
+**Compatibility.** The script rules stay simplified and do not match the engine:
 units move in straight lines with no pathfinding, collisions, terrain
 height or water; every shot hits, with an area of effect on enemies only;
 the economy uses the unit files' income and costs per second but no map
@@ -242,8 +253,11 @@ builds the same code for this machine, and `engine/check.py` compares the
 two each tick. A scripted match without game data gives the same
 digests natively, under Node and in headless Chrome. The first two ARM
 missions from a retail folder give the same digests natively and under
-Node. The page does not use this build yet. The tracker there lists what
-is missing against the Windows engine and how the main loop would split.
+Node. `engine/bridge.cpp` puts the same simulation behind a small C
+interface that the page's battles use (see Engine simulation above), and
+`engine/check_bridge.cjs` and `check_engine.py` hold it to the native build
+and play it in headless Chrome. The tracker there lists what is missing
+against the Windows engine and how the main loop would split.
 
 ## Fable's next PRs, in order
 
