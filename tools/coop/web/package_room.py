@@ -12,6 +12,20 @@ ROOT = WEB.parents[2]
 sys.path.insert(0, str(WEB.parent))
 from package_windows import PYTHON, obtain
 
+sys.path.insert(0, str(WEB))
+from server import STATIC
+
+# The room's programs beside the page files server.py serves: never tests,
+# checks or game data.
+RUNTIME = (
+    "room.py",
+    "room_window.py",
+    "battle.py",
+    "server.py",
+    "music.py",
+    "README.md",
+)
+
 # pythonw has no console, so the host sees the room's window and nothing
 # else; the command window this file opens closes at once. room_window.py
 # finds the Tcl and Tk scripts beside the portable Python.
@@ -32,25 +46,7 @@ def build():
     ) as out:
         for name in ("LICENSE", "COPYRIGHT", "build-web/reader.wasm"):
             out.write(ROOT / name, name)
-        for name in (
-            "room.py",
-            "room_window.py",
-            "battle.py",
-            "public/battle.js",
-            "public/units.js",
-            "public/play.js",
-            "server.py",
-            "README.md",
-            "public/index.html",
-            "public/app.js",
-            "public/atlas.js",
-            "public/worker.js",
-            "public/reader.js",
-            "public/style.css",
-            "public/menu.js",
-            "public/menu_worker.js",
-            "public/menu.css",
-        ):
+        for name in RUNTIME + tuple("public/" + file for file, _ in STATIC.values()):
             path = WEB / name
             out.write(path, path.relative_to(ROOT))
         with tarfile.open(runtime) as archive:
@@ -83,12 +79,20 @@ both secrets can take a free seat and download files. Sign out to switch
 devices. End room stops sharing. Restart for new links and a new password.
 Use Clear local files before signing out to remove cached downloads.
 
+The game's main menu opens first: Single, then Campaign or Skirmish,
+starts single player; Options, then Audio, sets the music. Press Escape to
+close the menu, and Menu in the header opens it again. The first time,
+select Prepare this computer and wait for the check.
+
 Online, the host chooses a map and mode once both players have prepared
 their files. In single player, prepare your files and choose a map.
 Use Campaign co-op on a mission with starting units, Allied skirmish for
 two bases against AI, or Deathmatch for a duel. Click Start battle.
-Click or drag to select. Right-click to move. A for attack move, S to stop.
-Middle drag or use arrow keys to pan. Select a commander to construct.
+Left-click selects, and left-click on the ground or an enemy orders the
+selection. Drag to select several. Right-click drops the selection.
+Arrow keys or the minimap move the view. Select a commander to build.
+Music plays from the music folder beside your archives, if there is one,
+or from files you pick under Music.
 This alpha uses simplified combat, movement, mission goals and AI.
 The full native simulation, scripts and save games are unavailable.
 Game files are not included. Source and licence information:
