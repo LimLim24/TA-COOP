@@ -12,6 +12,7 @@ SPDX-License-Identifier: GPL-3.0-only
     <script defer src="/atlas.js"></script>
     <script defer src="/battle.js"></script>
     <script defer src="/units.js"></script>
+    <script defer src="/lockstep.js"></script>
     <script defer src="/play.js"></script>
     <script defer src="/app.js"></script>
   </head>
@@ -132,6 +133,7 @@ SPDX-License-Identifier: GPL-3.0-only
             <p id="waiting">Waiting for the host to start.</p>
             <div id="live" hidden>
               <h2 id="result"></h2>
+              <p id="lockNote" role="status"></p>
               <button hidden id="nextMission" class="primary">
                 Next mission
               </button>
@@ -186,6 +188,7 @@ SPDX-License-Identifier: GPL-3.0-only
                 ><button id="pause">Pause</button
                 ><button id="surrender">Concede</button
                 ><button id="restart" hidden>Restart</button
+                ><button id="resync" hidden>Resync</button
                 ><button id="end">End battle</button>
               </div>
             </div>

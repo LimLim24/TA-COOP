@@ -85,12 +85,41 @@ units. This version also lacks naval simulation, scripted mission events,
 persistent saves and complete campaign progression. Unsupported missions
 can play differently or fail. Keep the Windows game for native play.
 
-**Synchronization.** The server advances a shared clock and logs authenticated
-orders in memory. Each client replays the same ordered input, checks unit
-ownership and runs the simulation locally. A returning browser can prepare
-its files again and replay the active battle while the room remains open.
-This is suitable for trusted friends. Fog is a display feature. There is no
-anti-cheat, drift detection or recovery after server restart.
+**Synchronization.** The browsers play in deterministic lockstep
+(`public/lockstep.js`, `battle.py`). Each browser runs the same simulation
+from the same starting state and applies the same orders at the same ticks.
+The server runs no simulation: it owns the seats, the order log and the
+clock.
+
+- Each order is stamped with the seat of the signed-in session, never one
+  the request names, and with the tick it takes effect: three ticks after
+  the highest tick any browser has been allowed to reach, so it is in every
+  browser's future. Every browser's simulation acts on an order only for
+  units that seat owns. The server knows no units, so it cannot refuse an
+  order that names another seat's units; both simulations ignore them alike.
+- Before tick zero each seat reports its starting state: hashes of the map,
+  the battle settings, the archive version, the unit catalog read from its
+  own archives and the simulation's code, and the server's random seed. The
+  clock stays at zero until both agree. If they differ the battle does not
+  start, and both players see a message that names what differs.
+- The clock runs at most 15 ticks ahead of the slower browser, so the faster
+  one waits and says for whom. A browser that falls behind, or reloads and
+  replays the battle from its start, steps up to 240 ticks a request until
+  it catches up.
+- Every 20 ticks each browser sends a checksum of its state. If two
+  checksums for one tick differ, both browsers stop and show "Out of sync at
+  tick N", and orders are refused. The host's **Resync** makes both browsers
+  rebuild the battle from the starting state and replay the server's order
+  log, which is deterministic and needs no snapshot from either browser.
+  Then they compare checksums again.
+- Pause and resume work from either seat. End battle is the host's.
+
+The simulation sits behind one interface (`step()`, `apply(order)`, `tick`,
+`winner`, optional `checksum()`), described at the top of
+`public/lockstep.js`, so another simulation with the same shape plays in
+lockstep unchanged. This is suitable for trusted friends: a modified browser
+can still lie about its own state. Fog is a display feature. Nothing
+survives a server restart.
 
 ### Single player
 
@@ -228,6 +257,7 @@ For the simulated proxy regression tests run
 | Mounts | `reader/mounts.hpp` | A folder's archives in the engine's order: the revision archive, `*.CCX`, `*.UFO`, then ten `*.HPI`, each group as Windows lists a folder, and last every `*.hpi` still unmounted, as the game scans an install without discs. A path resolves in the first mount holding it. Reads are ranges of a file, never a whole archive. No file system and no threads, so the same code runs in the worker and natively. |
 | Map picture | `reader/map_picture.hpp` | One map's description (at most 1 MiB), the minimap its map file stores and the palette. Of the map file only the header and the minimap are read. The overview clips unused margins with the same dimensions as the engine. |
 | C++ boundary | `reader/wasm.cpp`, `public/reader.js`, `build.sh` | The module's calls and the only JavaScript that makes them. An ArchiveSource reads synchronously from the worker's local handle. The build compiles the engine's sources unchanged. The module has no unwinder: a C++ throw stops it, reader.js lets that surface as a WebAssembly.RuntimeError, and the worker reports it and makes a new module on the next check. `single/` stands in for the engine's lock in this build only. |
+| Lockstep | `battle.py`, `public/lockstep.js` | The server stamps each order with its seat and a tick past every granted tick, holds the clock within 15 ticks of the slowest seat, compares the starting states and the checksums made every 20 ticks, and stops both seats on drift until the host resyncs. Browsers apply orders only at their tick, through the simulation interface lockstep.js describes. |
 | Units | `reader/units.hpp`, `public/units.js`, `public/battle.js`, `public/play.js` | The catalog, pictures, models and pointers are read in the worker with the engine's parsers and drawn on the page; the battle rules and the controls, each citing the engine source it follows. |
 | Terrain | `public/worker.js`, `public/atlas.js` | Read grid indices and 64 KiB pixel blocks through the Wasm reader. Average palette colours for reduced zoom levels and render only the camera viewport. Each browser keeps its own camera. |
 | Room | `server.py` | POST /select from the verified host changes map revision. POST /mark places or removes the caller's pin. Stale revisions are rejected. The browser polls every 1.5 seconds. These endpoints are for planning only. |
@@ -282,6 +312,26 @@ makensis -DPAYLOAD=/absolute/folder -DOUTPUT=/absolute/TA-COOP-Browser-Battles.e
 
 Run `node tools/coop/web/check_battle.cjs` for production, combat, fog,
 ownership, AI and replay, with the fallback roster and a made-up catalog.
+`python -m unittest discover -s tools/coop/web` includes `test_lockstep.py`:
+order validation, order ticks, the clock's lead over the slowest seat,
+starting-state agreement and its messages, checksums, drift and resync,
+through the room's HTTP service too. It runs `check_lockstep.cjs` under Node
+when Node is installed. That check feeds two simulations the same order log
+in different batches and compares their checksums at every checkpoint and
+after a replay. It also checks that a changed state changes the checksum,
+that an order for another seat's units changes nothing, that late orders
+stop a simulation, and when orders apply.
+
+`python tools/coop/web/check_lockstep.py [folder] --chromium /path/to/chrome`
+plays an allied skirmish and a deathmatch in two browsers with profiles on
+disk. Every request waits 40 to 160 milliseconds each way. Both seats give
+orders. The check compares the browsers' checksums over the first 300 ticks
+and stalls the guest so that the host waits. It pauses from the guest and
+resumes from the host. It changes the guest's simulation so that both stop
+at the tick named. The host resyncs, the guest reloads and replays the
+battle, a third browser is refused and the host ends the battle. With no
+folder it uses the made-up archives of `check_browser.py`. `--profiles` keeps
+the two profiles and `--shots` saves screenshots.
 `python tools/coop/web/check_units.py` builds `reader-units-fixture`'s
 made-up archive of units (sides, menus with a download entry, weapons,
 PCX pictures, 3DO models with a team texture, pointers) and holds the

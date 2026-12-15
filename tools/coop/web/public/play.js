@@ -5,8 +5,8 @@
 // own default controls work them, the build menu, the order buttons and the
 // drawing of the units. The engine reproduces 3.1c and is the reference;
 // each rule below names the engine source it follows. The page's globals
-// (el, send, error, atlas, worker, seat, solo, revision, version, game,
-// chooseMap) come from app.js.
+// (el, send, error, api, atlas, worker, seat, solo, revision, version, game,
+// lastState, chooseMap) come from app.js; lockstep.js steps the simulation.
 
 // The interface type the engine starts with: [Interface Type] 0, the
 // left-click interface (reset_speed_options in
@@ -38,6 +38,22 @@ function playBattle(p, c) {
   const sim = battleSimulation(p, c),
     i = sim.owner(seat),
     team = sim.team(i);
+  // Orders reach the simulation only through the server's log, at the tick
+  // it stamps; see lockstep.js.
+  const { solo: _, seed: __, ...settings } = c;
+  const link = lockstepLink(sim, {
+    post: api,
+    revision,
+    version,
+    start: startState({
+      map: p.map,
+      settings,
+      seed: c.seed,
+      version,
+      catalog: p.scenario.catalog,
+      engine: String(battleSimulation) + String(unitType),
+    }),
+  });
   let ids = [],
     primary = 0,
     armed = "",
@@ -48,6 +64,7 @@ function playBattle(p, c) {
     queue = [],
     lastMenu = null,
     lastShot = [],
+    lastTick = 0,
     lastClick = { time: 0, id: 0 },
     lastGroup = { key: 0, time: 0 },
     hovered = null,
@@ -67,6 +84,7 @@ function playBattle(p, c) {
     shortcut,
     hover,
     sim,
+    link,
     models: 0,
   };
   const own = () => sim.units.filter((u) => u.i === i);
@@ -670,26 +688,11 @@ function playBattle(p, c) {
   async function poll() {
     if (game !== match) return;
     try {
-      const r = await api("/turn", {
-        cursor,
-        revision: match.revision,
-        version,
-      });
+      const r = await link.sync();
       if (!r || game !== match) return;
-      queue.push(...r.orders);
-      cursor += r.orders.length;
-      if (!r.more) {
-        for (
-          let n = 0;
-          n < 80 && sim.tick < r.tick && sim.winner === null;
-          n++
-        ) {
-          while (queue.length && queue[0][0] <= sim.tick + 1)
-            sim.apply(queue.shift());
-          if (sim.winner !== null) break;
-          sim.step();
-          if (sim.shots.length) lastShot = [sim.tick, sim.shots.slice()];
-        }
+      if (sim.tick !== lastTick) {
+        lastTick = sim.tick;
+        if (sim.shots.length) lastShot = [sim.tick, sim.shots.slice()];
       }
       // Units that died leave the selection.
       if (ids.some((id) => !sim.live(id)))
@@ -697,21 +700,46 @@ function playBattle(p, c) {
       if (sim.winner === team && match.next) el("nextMission").hidden = false;
       paused = r.paused;
       el("pause").textContent = paused ? "Resume" : "Pause";
+      const drift = r.drift ?? link.lock.late;
+      el("resync").hidden = drift === null || seat !== "host";
+      el("lockNote").textContent =
+        r.refused ||
+        (drift !== null
+          ? "Out of sync at tick " +
+            drift +
+            ": the two simulations differ. " +
+            (seat === "host"
+              ? "Resync replays the battle from its start on both computers."
+              : "Waiting for the host to resync.")
+          : "");
       el("result").textContent =
         sim.winner !== null
           ? sim.winner === team
             ? "Victory"
             : "Defeat"
-          : r.waiting
-            ? "Waiting for player"
-            : paused
-              ? "Paused"
-              : Math.floor(sim.tick / 600) +
-                ":" +
-                String(Math.floor(sim.tick / 10) % 60).padStart(2, "0") +
-                " · " +
-                c.speed +
-                "×";
+          : r.refused
+            ? "Cannot start"
+            : drift !== null
+              ? "Out of sync at tick " + drift
+              : r.waiting
+                ? "Waiting for player"
+                : paused
+                  ? "Paused"
+                  : r.held && r.held !== seat
+                    ? "Waiting for " +
+                      (lastState?.names?.[r.held] || r.held) +
+                      "’s computer"
+                    : link.lock.limit - sim.tick > 50
+                      ? "Catching up…"
+                      : Math.floor(sim.tick / 600) +
+                        ":" +
+                        String(Math.floor(sim.tick / 10) % 60).padStart(
+                          2,
+                          "0",
+                        ) +
+                        " · " +
+                        c.speed +
+                        "×";
       refresh();
       atlas.repaint();
     } catch (e) {

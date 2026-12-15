@@ -1,8 +1,16 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Shared battle clock and bounded command history. Clients run the simulation."""
+"""Shared battle clock, bounded command history and lockstep bookkeeping.
+
+Clients run the simulation (public/lockstep.js describes their side). The
+server owns the seats, the order log and the clock: it stamps each order
+with the tick it takes effect, lets no browser step further ahead of the
+slowest one than a short lead, checks that every seat started from the
+same state and compares the state checksums the seats report.
+"""
 
 import re
+import secrets
 
 # The orders public/battle.js applies.
 OPS = (
@@ -22,10 +30,34 @@ OPS = (
 ORDER_UNITS = 200
 # A unit's name, as its unit file gives it, or a standing order's value.
 KIND = re.compile(r"[A-Za-z0-9_-]{0,32}")
+# Ticks between the last tick handed out and the tick an order takes
+# effect: the time an order has to reach every browser before it applies.
+INPUT_DELAY = 3
+# Most ticks the clock runs ahead of the slowest seat's simulation: a
+# faster browser waits there for the slower one.
+LEAD = 15
+# State checksums kept for comparison, by tick; a returning browser's
+# replay is checked against those still kept.
+KEPT_CHECKSUMS = 4096
+# Most checksums one report carries.
+REPORT_CHECKSUMS = 8
+# A checksum as public/lockstep.js writes it: hexadecimal digits.
+CHECKSUM = re.compile(r"[0-9a-f]{1,16}")
+# What a seat's starting state names, each as a short hash or value, and
+# how a refusal names it.
+START_FIELDS = {
+    "map": "map",
+    "settings": "battle settings",
+    "seed": "random seed",
+    "version": "archive version",
+    "catalog": "unit catalog",
+    "engine": "simulation code",
+}
+START_VALUE = re.compile(r"[0-9A-Za-z._-]{1,64}")
 
 
 class Battle:
-    def __init__(self, settings, now):
+    def __init__(self, settings, now, seats=("host", "guest")):
         allowed = dict(
             mode=("campaign", "skirmish", "duel"),
             difficulty=("Easy", "Medium", "Hard"),
@@ -53,15 +85,133 @@ class Battle:
         self.waiting = True
         self.orders = []
         self.recent = {}
+        self.seats = tuple(seats)
+        # The one random seed both simulations start from.
+        self.seed = secrets.randbelow(2**31)
+        # The highest tick any browser has been allowed to step to. It never
+        # goes back, so an order stamped after it is in every browser's future.
+        self.granted = 0
+        # The tick each seat last reported its simulation at.
+        self.reached = {seat: 0 for seat in self.seats}
+        # The seat whose simulation is holding the clock back, if any.
+        self.held = None
+        # Each seat's starting state, and why the seats cannot play together.
+        self.starts = {}
+        self.refused = None
+        # The first tick whose checksums differ, and the checksums by tick.
+        self.drift = None
+        self.sums = {}
+
+    @property
+    def agreed(self):
+        """Whether every seat has reported the same starting state."""
+        return self.refused is None and all(s in self.starts for s in self.seats)
 
     def update(self, now, online):
         elapsed = max(0, now - self.last)
         self.last = now
-        if not self.paused and not self.waiting and online and elapsed < 5:
+        running = (
+            not self.paused
+            and not self.waiting
+            and online
+            and self.agreed
+            and self.drift is None
+        )
+        if running and elapsed < 5:
             self.clock += elapsed * 10 * self.settings["speed"]
+        slowest = min(self.seats, key=lambda seat: self.reached[seat])
+        limit = self.reached[slowest] + LEAD
+        self.held = slowest if running and self.clock >= limit else None
+        self.clock = max(self.granted, min(self.clock, limit))
+        self.granted = max(self.granted, int(self.clock))
         self.waiting = not online
 
+    def agree(self, seat, start):
+        """Record a seat's starting state and compare it with the others'.
+
+        A seed other than the battle's, or any difference between the seats,
+        refuses the battle with a message naming what differs.
+        """
+        if (
+            not isinstance(start, dict)
+            or set(start) != set(START_FIELDS)
+            or any(
+                not isinstance(v, str) or not START_VALUE.fullmatch(v)
+                for v in start.values()
+            )
+        ):
+            raise ValueError("Invalid starting state.")
+        self.starts[seat] = dict(start)
+        if self.refused is not None:
+            return
+        differ = []
+        if start["seed"] != str(self.seed):
+            differ.append(START_FIELDS["seed"])
+        if all(s in self.starts for s in self.seats):
+            differ += [
+                name
+                for field, name in START_FIELDS.items()
+                if len({self.starts[s][field] for s in self.seats}) > 1
+                and name not in differ
+            ]
+        if differ:
+            listed = (
+                differ[0]
+                if len(differ) == 1
+                else ", ".join(differ[:-1]) + " and " + differ[-1]
+            )
+            self.refused = (
+                "Cannot start: the "
+                + listed
+                + (" differ" if len(differ) > 1 else " differs")
+                + " between the two computers. Prepare both again with the same game files, reload, and start a new battle."
+            )
+
+    def report(self, seat, tick, sums):
+        """Record where a seat's simulation is and the checksums it made.
+
+        Two seats' checksums for one tick that differ stop the clock at the
+        first such tick until the host resyncs.
+        """
+        if tick is not None:
+            if type(tick) is not int or not 0 <= tick <= 10**9:
+                raise ValueError("Invalid tick.")
+            self.reached[seat] = min(tick, self.granted)
+        if not isinstance(sums, list) or len(sums) > REPORT_CHECKSUMS:
+            raise ValueError("Invalid checksums.")
+        for entry in sums:
+            if (
+                not isinstance(entry, list)
+                or len(entry) != 2
+                or type(entry[0]) is not int
+                or not 0 < entry[0] <= self.granted
+                or not isinstance(entry[1], str)
+                or not CHECKSUM.fullmatch(entry[1])
+            ):
+                raise ValueError("Invalid checksums.")
+        for at, value in sums:
+            kept = self.sums.setdefault(at, {})
+            kept[seat] = value
+            if len(set(kept.values())) > 1 and (self.drift is None or at < self.drift):
+                self.drift = at
+        while len(self.sums) > KEPT_CHECKSUMS:
+            del self.sums[next(iter(self.sums))]
+
+    def resync(self):
+        """Let both seats rebuild their simulations from the start and the log.
+
+        The starting state and the order log are the server's snapshot: a
+        browser replaying them reaches the same state as any other.
+        """
+        self.drift = None
+        self.sums.clear()
+        self.reached = {seat: 0 for seat in self.seats}
+
     def command(self, seat, data, now):
+        if self.refused is not None:
+            raise ValueError(self.refused)
+        if self.drift is not None:
+            raise ValueError("Out of sync. Wait for the host to resync.")
         if self.paused or self.waiting:
             raise ValueError("Wait for both players to resume.")
         if len(self.orders) >= 30000 or now - self.recent.get(seat, -10) < 0.05:
@@ -90,7 +240,7 @@ class Battle:
         self.recent[seat] = now
         self.orders.append(
             [
-                int(self.clock) + 1,
+                self.granted + INPUT_DELAY,
                 seat,
                 op,
                 sorted(set(ids)),
@@ -104,9 +254,15 @@ class Battle:
     def snapshot(self, cursor=None):
         result = dict(
             settings=self.settings,
-            tick=int(self.clock),
+            tick=self.granted,
             paused=self.paused,
             waiting=self.waiting,
+            seed=self.seed,
+            agreed=self.agreed,
+            refused=self.refused,
+            drift=self.drift,
+            held=self.held,
+            reached=dict(self.reached),
         )
         if cursor is not None:
             if type(cursor) is not int or not 0 <= cursor <= len(self.orders):

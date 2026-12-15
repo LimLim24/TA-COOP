@@ -25,6 +25,7 @@ STATIC = {
     "/battle.js": ("battle.js", "text/javascript"),
     "/units.js": ("units.js", "text/javascript"),
     "/play.js": ("play.js", "text/javascript"),
+    "/lockstep.js": ("lockstep.js", "text/javascript"),
     "/atlas.js": ("atlas.js", "text/javascript"),
     "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
@@ -307,6 +308,8 @@ class Service:
                     "/order",
                     "/turn",
                     "/restart",
+                    "/agree",
+                    "/resync",
                 ):
                     if (
                         version != self.manifest["version"]
@@ -314,7 +317,12 @@ class Service:
                         or not current["ready"]
                     ):
                         raise ValueError("Refresh the room and prepare both computers.")
-                    if seat != "host" and action in ("/start", "/end", "/restart"):
+                    if seat != "host" and action in (
+                        "/start",
+                        "/end",
+                        "/restart",
+                        "/resync",
+                    ):
                         raise ValueError("Only the host can start or end battles.")
                     if action == "/restart" and not self.solo:
                         raise ValueError("Restart is only in single player.")
@@ -332,7 +340,7 @@ class Service:
                             and settings.get("mode") == "duel"
                         ):
                             raise ValueError("Deathmatch needs two players.")
-                        self.battle = Battle(settings, now)
+                        self.battle = Battle(settings, now, self.seats)
                         self.pins.clear()
                         self.revision += 1
                     elif not self.battle:
@@ -341,14 +349,20 @@ class Service:
                         self.battle = None
                         self.revision += 1
                     elif action == "/restart":
-                        self.battle = Battle(self.battle.settings, now)
+                        self.battle = Battle(self.battle.settings, now, self.seats)
                         self.pins.clear()
                         self.revision += 1
                     elif action == "/pause":
                         self.battle.paused = not self.battle.paused
                     elif action == "/order":
                         self.battle.command(seat, data, now)
+                    elif action == "/agree":
+                        self.battle.agree(seat, data.get("start"))
+                    elif action == "/resync":
+                        self.battle.resync()
+                        self.revision += 1
                     elif action == "/turn":
+                        self.battle.report(seat, data.get("tick"), data.get("sums", []))
                         return self.battle.snapshot(data.get("cursor", 0))
                 if action in ("/select", "/mark"):
                     if not current["ready"] or version != self.manifest["version"]:
@@ -562,6 +576,8 @@ class Handler(BaseHTTPRequestHandler):
             "/end",
             "/pause",
             "/restart",
+            "/agree",
+            "/resync",
         ):
             return self.reply(404, {})
         try:

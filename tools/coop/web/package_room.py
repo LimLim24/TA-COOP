@@ -39,6 +39,7 @@ def build():
             "public/battle.js",
             "public/units.js",
             "public/play.js",
+            "public/lockstep.js",
             "server.py",
             "README.md",
             "public/index.html",
