@@ -22,10 +22,7 @@ def client(stack, engine, data, folder):
         'open-annihilation-preferences 1\n"open-annihilation.update-check" "never"\n'
         '"open-annihilation.content-updates" "never"\n'
     )
-    args = [
-        str(engine),
-        "--game-dir",
-        str(data),
+    args = host.command(engine, None, data, folder, guest=False) + [
         "--data-dir",
         str(folder / "data"),
         "--skip-intro",

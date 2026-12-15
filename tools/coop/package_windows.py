@@ -46,7 +46,7 @@ def build():
             for entry in archive:
                 if entry.isfile():
                     out.writestr(root + entry.name, archive.extractfile(entry).read())
-        for name in ("native.py", "relay.py", "tailnet.py", "game_data.py", "portable.py", "guest.html", "host.py", "launch.py", "README.md"):
+        for name in ("editions.py", "native.py", "relay.py", "tailnet.py", "game_data.py", "portable.py", "guest.html", "host.py", "launch.py", "README.md"):
             out.write(HERE / name, root + "coop/" + name)
         out.write(HERE.parents[1] / "LICENSE", root + "coop/LICENSE")
         for name, option in (("Host native co-op", "--native-host"), ("Join native co-op", "--native-join"), ("Tailscale relay", "--relay"), ("Make game data", "--pack"), ("Play", ""), ("Host co-op", "--host"), ("Change game folder", "--choose")):
@@ -74,7 +74,7 @@ def build():
                      "Runtime: " + PYTHON + "\r\n")
     with zipfile.ZipFile(OUTPUT) as package:
         names = set(package.namelist())
-        for path in ("Host native co-op.cmd", "Join native co-op.cmd", "coop/native.py", "Tailscale relay.cmd", "coop/relay.py", "coop/tailnet.py", "Make game data.cmd", "coop/game_data.py", "Play.cmd", "Host co-op.cmd", "engine/open-annihilation.exe", "python/pythonw.exe",
+        for path in ("coop/editions.py", "Host native co-op.cmd", "Join native co-op.cmd", "coop/native.py", "Tailscale relay.cmd", "coop/relay.py", "coop/tailnet.py", "Make game data.cmd", "coop/game_data.py", "Play.cmd", "Host co-op.cmd", "engine/open-annihilation.exe", "python/pythonw.exe",
                      "python/python.exe", "python/DLLs/_tkinter.pyd", "python/tcl/tcl8.6/init.tcl",
                      "python/tcl/tk8.6/tk.tcl", "coop/portable.py", "coop/guest.html"):
             if root + path not in names:

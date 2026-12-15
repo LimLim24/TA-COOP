@@ -11,8 +11,9 @@ import threading
 from tkinter import Tk, StringVar, filedialog, messagebox, ttk
 
 from game_data import unpack
-from portable import ROOT, ENGINE, SETTING, candidates, usable
+from portable import ROOT, ENGINE, SETTING, candidates, installed
 import updates
+import editions
 
 VERSION = (ROOT / "version.txt").read_text().strip()
 HOME = SETTING.parent
@@ -21,7 +22,7 @@ for name, folder in (("TK_LIBRARY", "tk8.6"), ("TCL_LIBRARY", "tcl8.6")):
 
 
 def remember(path):
-    if not usable(path):
+    if not installed(path):
         raise ValueError("Choose the original game folder containing totala1.hpi.")
     HOME.mkdir(parents=True, exist_ok=True)
     SETTING.write_text(str(path), encoding="utf-8")
@@ -73,7 +74,7 @@ def main():
         box, text="TA-COOP", font=("Segoe UI", 25, "bold"), foreground="white"
     ).grid(row=0, column=0, sticky="w")
     ttk.Label(box, text=VERSION, foreground="#ffb54a").grid(row=0, column=1, sticky="e")
-    folder = next((p for p in candidates() if usable(p)), None)
+    folder = next((p for p in candidates() if installed(p)), None)
     location = StringVar()
     status = StringVar()
     pending = None
@@ -83,9 +84,9 @@ def main():
 
     def refresh():
         location.set(
-            str(folder)
+            editions.description(folder) + "\n" + str(folder)
             if folder
-            else "Choose your original Total Annihilation folder once to start."
+            else "Choose a Steam, GOG, disc install or 1997 demo folder."
         )
         for button in actions:
             button.configure(state="disabled" if busy else "normal")
@@ -98,13 +99,18 @@ def main():
         nonlocal folder
         path = filedialog.askdirectory(
             parent=root,
-            title="Choose the folder containing totala1.hpi",
+            title="Select a Total Annihilation installation or demo folder",
             mustexist=True,
         )
         if path:
             try:
-                remember(Path(path))
-                folder = Path(path)
+                found = editions.resolve(Path(path))
+                if not found:
+                    raise ValueError(
+                        "Choose a folder with totala1.hpi or the original 1997 demo installer."
+                    )
+                remember(found)
+                folder = found
                 refresh()
             except (OSError, ValueError) as error:
                 messagebox.showerror("Game data", str(error), parent=root)
@@ -146,9 +152,9 @@ def main():
 
     def launch(mode):
         nonlocal busy
-        if mode != "--relay" and (not folder or not usable(folder)):
+        if mode != "--relay" and (not folder or not installed(folder)):
             choose()
-            if not folder or not usable(folder):
+            if not folder or not installed(folder):
                 return
         args = [
             str(ROOT / "python" / "pythonw.exe"),

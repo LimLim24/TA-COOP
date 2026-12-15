@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 
+import editions
 import host
 import relay
 import tailnet
@@ -25,6 +26,11 @@ def fingerprint(args):
         digest.update(path.name.lower().encode() + b"\0")
         with path.open("rb") as data:
             digest.update(hashlib.file_digest(data, "sha256").digest())
+    if "--archive" not in args and "--game-dir" in args:
+        demo = editions.demo_file(Path(args[args.index("--game-dir") + 1]))
+        if not demo:
+            raise ValueError("Could not verify the demo.")
+        digest.update(bytes.fromhex(editions.DEMO_DIGEST))
     return digest.hexdigest()
 
 
@@ -100,7 +106,9 @@ class Turns:
         ):
             raise ValueError("Use Join native co-op.")
         if data.get("digest") != self.digest:
-            raise ValueError("Use the same download and TA-Data.zip on both PCs.")
+            raise ValueError(
+                "Use matching builds and game archives. Try Base game only on both PCs."
+            )
         with self.lock:
             if self.player is None:
                 self.player = data["player"]
@@ -195,6 +203,15 @@ def desktop(engine, folder, join):
     )
     field.grid(sticky="ew")
     ttk.Label(panel, textvariable=status, wraplength=460).grid(pady=10, sticky="w")
+    from tkinter import BooleanVar
+
+    base_only = BooleanVar(value=False)
+    if "totala1.hpi" in editions.archives(folder):
+        ttk.Checkbutton(
+            panel,
+            text="Base game only • both players must select this to skip expansions and mods",
+            variable=base_only,
+        ).grid(sticky="w")
     busy = False
 
     def copy():
@@ -213,7 +230,7 @@ def desktop(engine, folder, join):
             share.configure(state="disabled")
             invite.set("")
 
-    def worker(link):
+    def worker(link, base):
         server = process = None
         message = "Game closed. Start a new session to play again."
         try:
@@ -222,7 +239,9 @@ def desktop(engine, folder, join):
                 work = Path(tmp)
                 empty = work / "empty"
                 empty.mkdir()
-                args = host.command(engine, None, folder, empty, guest=False) + [
+                args = host.command(
+                    engine, None, folder, empty, guest=False, base_only=base
+                ) + [
                     "--skip-intro",
                     "--seed",
                     "73517",
@@ -276,7 +295,9 @@ def desktop(engine, folder, join):
         busy = True
         start.configure(state="disabled")
         status.set("Checking Tailscale and game files…")
-        threading.Thread(target=worker, args=(invite.get(),), daemon=True).start()
+        threading.Thread(
+            target=worker, args=(invite.get(), base_only.get()), daemon=True
+        ).start()
 
     def close():
         if busy:

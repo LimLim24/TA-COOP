@@ -8,6 +8,22 @@ the launcher cannot find it. It needs totala1.hpi plus your campaign archives.
 **Import old ZIP** copies game archives once if you have an existing data ZIP.
 Original game files remain local. The relay runs without game data.
 
+The Windows launcher checks Steam library manifests, Windows installation
+records and common GOG, Galaxy and Cavedog folders. For a custom or CD
+installation, select the installed folder. The engine targets original Total
+Annihilation with the 3.1 update. The launcher identifies expansion files
+and warns when it cannot find rev31.gp3. Archive names alone cannot verify
+that a copy is complete. Kingdoms is a separate game and is unsupported.
+
+For co-op across editions, try **Base game only** on both clients. This
+uses totala1–4.hpi, worlds.hpi and rev31.gp3 where present. The files in
+use and the engine must still match. Leave the box clear to use matching
+expansions and extra archives. This setting does not modify installed files.
+
+For the [1997 demo](../../README.md#playing-the-demo), select the directory
+holding its original installer on both PCs. Only the first three ARM
+missions are available. Demo and retail clients cannot play together.
+
 For native co-op, use **Host co-op** and **Join co-op**. On an optional third
 PC use **Tailscale relay**. Follow the same invite and mission steps below.
 

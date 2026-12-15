@@ -14,6 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import editions
 import tailnet
 
 
@@ -261,7 +262,7 @@ def serve(mission, address):
     return server, f"http://{server.server_address[0]}:{server.server_port}/#{token}"
 
 
-def command(game, game_dir, archives, empty, *, guest=True):
+def command(game, game_dir, archives, empty, *, guest=True, base_only=False):
     """Use the installed game or mount a directory of original archives in name order."""
     cmd = [str(game.resolve())]
     if guest:
@@ -275,6 +276,10 @@ def command(game, game_dir, archives, empty, *, guest=True):
             ),
             key=lambda p: p.name.lower(),
         )
+        if not any(p.name.lower() == "totala1.hpi" for p in files) and editions.demo_file(archives):
+            return cmd + ["--game-dir", str(archives.resolve())]
+        if base_only:
+            files = [p for p in files if p.name.lower() in editions.BASE]
         if not files:
             raise ValueError("No game archives in that folder")
         cmd.extend(["--game-dir", str(empty)])
