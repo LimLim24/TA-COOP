@@ -473,6 +473,13 @@ function single(kind) {
     el("map").value = map;
     chooseMap();
   }
+  startReady();
+}
+// Start battle shows once the chosen map is read: focus it then.
+let focusStart = false;
+function startReady() {
+  focusStart = el("battlePanel").hidden;
+  if (focusStart) return;
   el("start").scrollIntoView({ block: "nearest" });
   el("start").focus();
 }
@@ -516,6 +523,7 @@ function battleState(s) {
   const on = !!s.battle,
     host = seat === "host";
   el("battlePanel").hidden = !mapData?.world || mapData.map !== s.selection;
+  if (focusStart && !el("battlePanel").hidden) startReady();
   el("setup").hidden = on || !host;
   el("start").disabled = !Object.values(s.seats).every((v) => v === "verified");
   el("start").textContent = el("start").disabled
