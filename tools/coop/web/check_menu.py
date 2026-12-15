@@ -80,15 +80,25 @@ def check_keys(page):
     page.keyboard.press("Escape")
     expect(menu).to_have_attribute("data-page", "main")
     assert focused(page) == "MULTI"
-    # Single player is another part's; until it plugs in it says so.
+    # A two-seat room says where single player starts.
     page.keyboard.press("s")
     expect(menu).to_have_attribute("data-page", "single")
     page.keyboard.press("c")
-    expect(menu.locator("[role=status]")).to_contain_text("not available")
+    expect(menu.locator("[role=status]")).to_contain_text("TA-COOP window")
     page.click("#taMenu [data-action=back]")
     expect(menu).to_have_attribute("data-page", "main")
+    # Options > Audio opens the music options over the room.
     page.keyboard.press("o")
     expect(menu).to_have_attribute("data-page", "options")
+    page.keyboard.press("a")
+    expect(menu).to_be_hidden()
+    expect(page.locator("#musicPanel")).to_be_visible()
+    page.click("#musicButton")
+    expect(page.locator("#musicPanel")).to_be_hidden()
+    page.click("#menuOpen")
+    # An entry whose part is absent says so.
+    page.evaluate("TaMenu.provide('audio', null)")
+    page.keyboard.press("o")
     page.keyboard.press("a")
     expect(menu.locator("[role=status]")).to_contain_text("not available")
     page.evaluate("TaMenu.provide('audio', () => { window.audioOpened = true; })")

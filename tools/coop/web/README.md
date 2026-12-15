@@ -89,6 +89,11 @@ can play differently or fail. Keep the Windows game for native play.
 orders in memory. Each client replays the same ordered input, checks unit
 ownership and runs the simulation locally. A returning browser can prepare
 its files again and replay the active battle while the room remains open.
+The room takes a run of up to 20 orders from a seat at once, refilled
+at 20 a second (`battle.py`). The page sends its orders one at a time
+and sends one refused for coming too quickly again after a moment, so
+quick play never shows the limit.
+
 This is suitable for trusted friends. Fog is a display feature. There is no
 anti-cheat, drift detection or recovery after server restart.
 
@@ -113,15 +118,18 @@ can turn it on. A single-player room has no password sign-in and refuses
 any request with the wrong Host or Origin, or with Tailscale identity,
 invitation or forwarding headers.
 
-**Music.** The page plays the player's own soundtrack as the engine's CD
+### Music
+
+The page plays the player's own soundtrack as the engine's CD
 music does (`src/audio/README.md`): `music/2.mp3` up to the first missing
 number are the tracks (0 and 1 never play), files 2-8 are battle and 9 on
 calm, menus are silent, a battle starts calm and heavy fighting switches to
 battle. Open **♪ Music** to pick a music folder or files (MP3, OGG, FLAC,
-WAV) in each browser; they stay in that browser. A loopback room started
-with `server.py` also plays the `--data` folder's `music` folder (or
-`--music`) to its own signed-in browsers; Serve and invite rooms never
-serve music. Nothing plays before a click. Volume and mute are kept per
+WAV) in each browser; they stay in that browser. The host window's
+single-player room and local two-player preview also play the `music`
+folder beside the chosen archives, and a loopback room started with
+`server.py` the `--data` folder's (or `--music`), to their own signed-in
+browsers; Serve and invite rooms never serve music. Nothing plays before a click. Volume and mute are kept per
 browser. A missing or undecodable track is skipped with a note.
 `window.TaMusic` is the page's music interface, documented in
 `public/music.js`. Run `python tools/coop/web/check_music.py --chromium
@@ -138,9 +146,15 @@ straight to the room and can open it with **Menu** in the header. Its
 four buttons sit where MAINMENU.GUI places them. **Single** leads to
 Campaign and Skirmish, **Multi** to Campaign co-op, Allied skirmish and
 Deathmatch, **Options** to Audio, and **Quit** signs out. A multiplayer
-entry sets the room's game mode and closes the menu. Single player and
-Audio say they are not available yet until their parts plug in with
-`TaMenu.provide("single", kind => …)` and `TaMenu.provide("audio", …)`.
+entry sets the room's game mode and closes the menu. In a single-player
+room, Campaign and Skirmish choose that mode and a map for it (the first
+mission, or the first map that is not a mission) and leave the menu at
+Start battle; before the files are prepared they wait for the check.
+There, Multi says it needs Host online, and Quit says to close the tab.
+A two-seat room's Single entries say that single player starts from the
+TA-COOP window. Audio opens the music options. Other parts plug in with
+`TaMenu.provide("single", kind => …)` and `TaMenu.provide("audio", …)`;
+an entry whose part is absent says it is not available yet.
 The arrow keys move between buttons, a button's first letter presses it,
 and Escape goes back or closes the menu. The 640x480 screen keeps its
 shape at the window's largest size, with the background blurred at the

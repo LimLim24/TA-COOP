@@ -318,6 +318,7 @@ async function run(clear) {
       if (!result) return;
       show(result);
       if (loaded && seat === "host" && !selection) await chooseMap();
+      if (loaded && singleKind) single(singleKind);
     } catch (err) {
       error(err);
     }
@@ -435,6 +436,53 @@ function modeInfo() {
 }
 el("mode").onchange = modeInfo;
 modeInfo();
+// The main menu's Single entries set up a single-player battle: the mode,
+// a map that suits it, and Start battle. Before the files are prepared they
+// wait for the check. A two-seat room plays single player only when the
+// TA-COOP window starts it with Single player.
+let singleKind = null;
+const MISSION = /^[a-z]+[0-9]{2}$/i;
+function single(kind) {
+  if (!solo)
+    return error(
+      Error(
+        "Single player starts from the TA-COOP window: choose Single player there.",
+      ),
+    );
+  el("mode").value = kind;
+  modeInfo();
+  if (!loaded) {
+    singleKind = kind;
+    el("instruction").textContent =
+      "Prepare your files, then start your " + kind + " battle.";
+    if (!el("sync").disabled) el("sync").focus();
+    return;
+  }
+  singleKind = null;
+  const names = Array.from(el("map").options, (o) => o.value),
+    current = el("map").value,
+    fits = (name) => MISSION.test(name) === (kind === "campaign");
+  const map = fits(current)
+    ? current
+    : kind === "campaign"
+      ? names.find((name) => /^ac0?1$/i.test(name)) ||
+        names.find((name) => fits(name) && /01$/.test(name)) ||
+        names.find(fits)
+      : names.find(fits);
+  if (map && map !== current && !game && seat === "host") {
+    el("map").value = map;
+    chooseMap();
+  }
+  el("start").scrollIntoView({ block: "nearest" });
+  el("start").focus();
+}
+TaMenu.provide("single", single);
+// Options > Audio: the music options (public/music.js) over the room.
+TaMenu.provide("audio", () => {
+  if (!window.TaMusic) return;
+  TaMenu.close();
+  window.TaMusic.openOptions();
+});
 el("start").onclick = () => {
   const value = (k) => el(k).value;
   const settings = {

@@ -611,8 +611,32 @@ def check_solo(folder, wasm, chromium):
             assert other.locator("#login").is_hidden()
             assert other.request.get(origin + "/manifest").status == 401
             stranger.close()
+            # The main menu comes first. Multi needs Host online, Options >
+            # Audio opens the music options, and Single > Skirmish sets up
+            # a skirmish once the files are prepared.
+            entry = lambda caption: page.locator(
+                f'#taMenu .ta-menu-entry[data-caption="{caption}"]'
+            )
+            expect(page.locator("#taMenu")).to_be_visible()
+            entry("MULTI").click()
+            expect(page.locator("#taMenu [role=status]")).to_contain_text("Host online")
+            entry("OPTIONS").click()
+            entry("AUDIO").click()
+            expect(page.locator("#taMenu")).to_be_hidden()
+            expect(page.locator("#musicPanel")).to_be_visible()
+            page.click("#musicButton")
+            expect(page.locator("#musicPanel")).to_be_hidden()
+            page.click("#menuOpen")
+            entry("SINGLE").click()
+            entry("SKIRMISH").click()
+            expect(page.locator("#taMenu")).to_be_hidden()
+            expect(page.locator("#mode")).to_have_value("skirmish")
+            expect(page.locator("#sync")).to_be_focused()
             page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=600000)
+            expect(page.locator("#start")).to_be_focused(timeout=10000)
+            picked = page.locator("#map").input_value()
+            assert not re.fullmatch(r"[A-Za-z]+[0-9]{2}", picked), picked
             print("Single player:", page.inner_text("#report"), flush=True)
             assert "entries read locally" in page.inner_text("#report")
             assert not page.inner_text("#error")
@@ -692,7 +716,15 @@ def check_solo(folder, wasm, chromium):
                 print("Single player campaign: not run, the folder has no AC01 or FX01")
                 browser.close()
                 return
-            choose(mission)
+            # Single > Campaign chooses the first mission.
+            page.click("#menuOpen")
+            entry("SINGLE").click()
+            entry("CAMPAIGN").click()
+            expect(page.locator("#mode")).to_have_value("campaign")
+            expect(page.locator("#field")).to_have_attribute(
+                "data-map", mission, timeout=30000
+            )
+            expect(page.locator("#battlePanel")).to_be_visible(timeout=10000)
             counts = {}
             for level in ("Easy", "Hard"):
                 counts[level] = sum(1 for i, _ in start("campaign", level) if i == 0)

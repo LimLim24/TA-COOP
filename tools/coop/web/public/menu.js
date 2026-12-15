@@ -10,6 +10,9 @@
 //
 // Other parts of the page plug in with TaMenu.provide(name, fn):
 //   "single" fn(kind)  kind "campaign" or "skirmish": start single player
+//                      (single-player rooms only; a two-seat room says where
+//                      single player starts, and a single-player room says
+//                      multiplayer needs Host online)
 //   "audio"  fn()      open the audio options
 // An entry whose part is absent says it is not available yet.
 const TaMenu = (() => {
@@ -110,6 +113,7 @@ const TaMenu = (() => {
   let root, screen, backdrop, bands, title, status, note, decorations;
   let page = "main",
     seat = null,
+    solo = false,
     opened = false,
     art = null,
     peek = null,
@@ -413,8 +417,13 @@ const TaMenu = (() => {
   function act(action) {
     play(action === "back" ? "back" : "click");
     switch (action) {
-      case "single":
       case "multi":
+        // A single-player room has one seat.
+        if (solo)
+          return (status.textContent =
+            "Multiplayer needs Host online: choose it in the TA-COOP window.");
+        return show(action);
+      case "single":
       case "options":
         return show(action);
       case "join":
@@ -422,10 +431,17 @@ const TaMenu = (() => {
       case "back":
         return show(seat === "guest" ? "guest" : "main", page);
       case "quit":
+        // Single player has no sign-in to leave: the window ends the room.
+        if (solo)
+          return (status.textContent =
+            "Close this tab to leave. End room in the TA-COOP window stops the game.");
         if (confirm("Sign out of the battle room?")) el("exit")?.click();
         return;
       case "campaign":
       case "skirmish":
+        if (!solo)
+          return (status.textContent =
+            "Single player starts from the TA-COOP window: choose Single player there.");
         return hooks.single
           ? (close(), hooks.single(action))
           : unavailable("Single player");
@@ -562,6 +578,7 @@ const TaMenu = (() => {
       if (!root) build();
       const first = seat === null;
       seat = s.seat;
+      solo = s.solo === true;
       if (first && !opened && seat === "host" && !s.battle) {
         opened = true;
         open("main");

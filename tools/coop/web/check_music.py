@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 import threading
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 import music
 import server
@@ -83,6 +83,14 @@ def wait(page, expression, arg=None, timeout=15000):
     page.wait_for_function(expression, arg=arg, timeout=timeout)
 
 
+def leave_menu(page):
+    """The host meets the main menu on entering; Escape leaves it for the room."""
+    page.wait_for_selector("#taMenu", state="attached")
+    if page.locator("#taMenu").is_visible():
+        page.keyboard.press("Escape")
+        expect(page.locator("#taMenu")).to_be_hidden()
+
+
 def check_room(page, origin, code, made):
     page.goto(origin)
     page.wait_for_function("() => window.TaMusic")
@@ -95,6 +103,7 @@ def check_room(page, origin, code, made):
     page.fill("#code", code)
     page.click("#login button")
     page.wait_for_selector("#room:not([hidden])")
+    leave_menu(page)
     s = page.evaluate(STATUS)
     assert s["unlocked"] and not s["playing"], s
     print("Before a click: silent. After it, the menu stays silent as in the game.")
@@ -229,6 +238,7 @@ def check_install(page, origin, code, disc):
     page.fill("#code", code)
     page.click("#login button")
     page.wait_for_selector("#room:not([hidden])")
+    leave_menu(page)
     page.evaluate("() => { Math.random = () => 0; }")
     page.click("#musicButton")
     page.click("#musicPlay")
