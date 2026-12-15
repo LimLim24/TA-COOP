@@ -30,6 +30,9 @@ STATIC = {
     "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
     "/music.js": ("music.js", "text/javascript"),
+    "/menu.js": ("menu.js", "text/javascript"),
+    "/menu_worker.js": ("menu_worker.js", "text/javascript"),
+    "/menu.css": ("menu.css", "text/css"),
 }
 SEATS = ("host", "guest")
 # A single-player launch link works once, within this many seconds of the

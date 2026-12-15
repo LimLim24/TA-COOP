@@ -4,16 +4,22 @@
 // Writes a folder of small made-up archives with the engine's own archive
 // writer, for tools/coop/web/check_reader.py: every group of the mount
 // order, files one archive holds over another's, the three ways an archive
-// stores a file, and maps with and without each part of a picture. It holds
-// no game data.
+// stores a file, maps with and without each part of a picture, and a main
+// menu's art drawn here. It holds no game data.
 //
-//   reader-fixture <folder>
+//   reader-fixture <folder> [--browser] [--no-menu-art]
+//
+// --browser leaves out the file that is not an archive; --no-menu-art
+// leaves out every menu file, for the page's own art.
 
 #include "oa/base/bytes.hpp"
+#include "oa/formats/gaf.hpp"
 #include "oa/formats/hpi.hpp"
 #include "oa/formats/tnt.hpp"
+#include "oa/present/pcx.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -95,6 +101,188 @@ std::vector<uint8_t> noise(std::size_t count, uint32_t state) {
     return out;
 }
 
+/// One frame of a made-up GAF: raw palette indices, `transparent` clear.
+struct GafFrame {
+    uint16_t width{};
+    uint16_t height{};
+    int16_t origin_x{};
+    int16_t origin_y{};
+    uint8_t transparent{};
+    std::vector<uint8_t> pixels;
+};
+
+struct GafSequence {
+    std::string name;
+    std::vector<GafFrame> frames;
+};
+
+/// A GAF of raw frames laid out as the engine's parser reads one: the
+/// header, the sequence pointers, then each sequence's header, frame list,
+/// frame records and pixels.
+std::vector<uint8_t> gaf_file(const std::vector<GafSequence>& sequences) {
+    namespace layout = oa::formats::gaf::layout;
+    std::vector<uint8_t> out(layout::header_bytes + sequences.size() * 4U);
+    const auto word = [&](std::size_t at, uint32_t value) {
+        oa::base::bytes::store_le32(out.data() + at, value);
+    };
+    const auto half = [&](std::size_t at, uint16_t value) {
+        oa::base::bytes::store_le16(out.data() + at, value);
+    };
+    word(0, oa::formats::gaf::version_ta);
+    word(4, static_cast<uint32_t>(sequences.size()));
+    for (std::size_t index = 0; index < sequences.size(); ++index) {
+        const auto& sequence = sequences[index];
+        const std::size_t head = out.size();
+        word(layout::header_bytes + index * 4U, static_cast<uint32_t>(head));
+        out.resize(
+            head + layout::sequence_header_bytes +
+            sequence.frames.size() * layout::frame_list_item_bytes
+        );
+        half(head, static_cast<uint16_t>(sequence.frames.size()));
+        std::memcpy(
+            out.data() + head + 8,
+            sequence.name.data(),
+            std::min<std::size_t>(31, sequence.name.size())
+        );
+        for (std::size_t frame = 0; frame < sequence.frames.size(); ++frame) {
+            const auto& f = sequence.frames[frame];
+            const std::size_t record = out.size();
+            word(
+                head + layout::sequence_header_bytes + frame * layout::frame_list_item_bytes,
+                static_cast<uint32_t>(record)
+            );
+            out.resize(record + layout::frame_record_bytes);
+            half(record, f.width);
+            half(record + 2, f.height);
+            half(record + 4, static_cast<uint16_t>(f.origin_x));
+            half(record + 6, static_cast<uint16_t>(f.origin_y));
+            out[record + 8] = f.transparent;
+            word(record + 16, static_cast<uint32_t>(out.size()));
+            out.insert(out.end(), f.pixels.begin(), f.pixels.end());
+        }
+    }
+    return out;
+}
+
+/// A frame filled with one index, ringed with another, `transparent` 0
+/// covering its corners.
+GafFrame plate(uint16_t width, uint16_t height, uint8_t fill, uint8_t ring) {
+    GafFrame frame{width, height, 0, 0, 0, std::vector<uint8_t>(std::size_t{width} * height, fill)};
+    for (uint16_t y = 0; y < height; ++y)
+        for (uint16_t x = 0; x < width; ++x)
+            if (x < 2 || y < 2 || x + 2 >= width || y + 2 >= height)
+                frame.pixels[std::size_t{y} * width + x] = ring;
+    frame.pixels[0] = frame.pixels[width - 1U] = 0;
+    frame.pixels[frame.pixels.size() - 1U] = frame.pixels[frame.pixels.size() - width] = 0;
+    return frame;
+}
+
+/// A caption font of 256 glyphs, each seven pixels wide and nine high: a
+/// border with the character's low bits as a column of dots, so that each
+/// differs, and the space blank. Each stands on its baseline, as the
+/// game's glyphs do: its origin is its bottom row.
+GafSequence caption_font() {
+    GafSequence font{"hattfont12", {}};
+    for (uint32_t code = 0; code < 256; ++code) {
+        GafFrame glyph{7, 9, 0, 9, 0, std::vector<uint8_t>(63, 0)};
+        if (code != ' ')
+            for (uint32_t y = 0; y < 9; ++y)
+                for (uint32_t x = 0; x < 6; ++x)
+                    if (x == 0 || y == 0 || x == 5 || y == 8 ||
+                        (x == 3 && ((code >> (y % 8)) & 1U)))
+                        glyph.pixels[y * 7 + x] = 250;
+        font.frames.push_back(std::move(glyph));
+    }
+    return font;
+}
+
+/// A 640x480 background: palette index 16 + 4 a row band, with a lattice.
+std::vector<uint8_t> background() {
+    constexpr int32_t wide = 640;
+    constexpr int32_t high = 480;
+    std::vector<uint8_t> pixels(wide * high);
+    for (int32_t y = 0; y < high; ++y)
+        for (int32_t x = 0; x < wide; ++x)
+            pixels[y * wide + x] = static_cast<uint8_t>(
+                (x % 64 == 0 || y % 64 == 0) ? 200 : 16 + (y / 16) % 32 + (x / 160)
+            );
+    uint8_t colours[oa::present::pcx_color_map_size];
+    for (uint32_t i = 0; i < 256; ++i) {
+        colours[i * 3] = static_cast<uint8_t>(i / 4);
+        colours[i * 3 + 1] = static_cast<uint8_t>(i / 2);
+        colours[i * 3 + 2] = static_cast<uint8_t>(i);
+    }
+    colours[250 * 3] = 255; // the caption ink, a yellow
+    colours[250 * 3 + 1] = 230;
+    colours[250 * 3 + 2] = 90;
+    oa::present::MemoryWriter writer;
+    auto stream = oa::present::memory_writer_stream(writer);
+    if (oa::present::write_pcx_image(stream, pixels.data(), wide, high, colours) !=
+        oa::present::PcxStatus::ok)
+        std::abort();
+    return writer.bytes;
+}
+
+std::string
+gui_button(int index, const std::string& name, int x, int y, int width, int height, int key) {
+    return "[GADGET" + std::to_string(index) + "]\n{\n[COMMON]\n{\nid=1;\nname=" + name +
+           ";\nxpos=" + std::to_string(x) + ";\nypos=" + std::to_string(y) +
+           ";\nwidth=" + std::to_string(width) + ";\nheight=" + std::to_string(height) +
+           ";\nattribs=2;\n}\ntext=" + name + ";\nquickkey=" + std::to_string(key) + ";\n}\n";
+}
+
+/// A tenth of a second of an 8-bit square wave as a WAV file.
+std::vector<uint8_t> click_sound() {
+    const uint32_t samples = 1102;
+    std::vector<uint8_t> out(44);
+    std::memcpy(out.data(), "RIFF", 4);
+    oa::base::bytes::store_le32(out.data() + 4, 36 + samples);
+    std::memcpy(out.data() + 8, "WAVEfmt ", 8);
+    oa::base::bytes::store_le32(out.data() + 16, 16);
+    oa::base::bytes::store_le16(out.data() + 20, 1);
+    oa::base::bytes::store_le16(out.data() + 22, 1);
+    oa::base::bytes::store_le32(out.data() + 24, 11025);
+    oa::base::bytes::store_le32(out.data() + 28, 11025);
+    oa::base::bytes::store_le16(out.data() + 32, 1);
+    oa::base::bytes::store_le16(out.data() + 34, 8);
+    std::memcpy(out.data() + 36, "data", 4);
+    oa::base::bytes::store_le32(out.data() + 40, samples);
+    for (uint32_t i = 0; i < samples; ++i)
+        out.push_back((i / 20) % 2 ? 160 : 96);
+    return out;
+}
+
+/// The main menu's files, drawn here: buttons at their own places, one
+/// with its own sequence, the others on the shared BUTTONS0 group nearest
+/// their size, a decoration, a caption font, and a sound table whose back
+/// sound is absent.
+std::vector<HpiWriteFile> menu_files() {
+    const std::string layout =
+        "[GADGET0]\n{\n[COMMON]\n{\nid=0;\nname=Mainmenu.GUI;\nwidth=640;\nheight=480;\n}\n}\n" +
+        gui_button(1, "SINGLE", 96, 372, 100, 30, 83) +
+        gui_button(2, "MULTI", 96, 420, 100, 30, 77) +
+        gui_button(3, "INTRO", 444, 372, 100, 30, 73) +
+        gui_button(4, "EXIT", 444, 420, 100, 30, 69) +
+        gui_button(5, "Credits", 280, 430, 80, 40, 0);
+    GafSequence shared{"BUTTONS0", {}};
+    for (uint8_t fill : {60, 70, 80, 90})
+        shared.frames.push_back(plate(60, 16, fill, 200));
+    for (uint8_t fill : {120, 40, 110, 100})
+        shared.frames.push_back(plate(110, 28, fill, 200));
+    GafSequence exit{"EXIT", {plate(110, 28, 180, 250), plate(110, 28, 30, 250)}};
+    GafSequence credits{"Credits", {plate(80, 40, 140, 250)}};
+    return {
+        {"bitmaps/FRONTENDX.PCX", background()},
+        {"guis/MAINMENU.GUI", bytes_of(layout)},
+        {"anims/MAINMENU.GAF", gaf_file({exit, credits})},
+        {"anims/COMMONGUI.GAF", gaf_file({shared})},
+        {"anims/hattfont12.GAF", gaf_file({caption_font()})},
+        {"gamedata/ALLSOUND.TDF",
+         bytes_of("[BIGBUTTON]\n{\nsound=fixclick;\n}\n[SMLBUTTON]\n{\nsound=fixback.wav;\n}\n")},
+        {"sounds/FIXCLICK.WAV", click_sound()},
+    };
+}
+
 void save(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
     std::ofstream out(path, std::ios::binary);
     out.write(
@@ -109,8 +297,19 @@ void archive(const std::filesystem::path& path, const std::vector<HpiWriteFile>&
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2 && !(argc == 3 && std::string(argv[2]) == "--browser")) {
-        std::fprintf(stderr, "usage: reader-fixture <folder>\n");
+    bool browser = false;
+    bool menu_art = true;
+    for (int i = 2; i < argc; ++i) {
+        const std::string option = argv[i];
+        if (option == "--browser")
+            browser = true;
+        else if (option == "--no-menu-art")
+            menu_art = false;
+        else
+            argc = 0;
+    }
+    if (argc < 2) {
+        std::fprintf(stderr, "usage: reader-fixture <folder> [--browser] [--no-menu-art]\n");
         return 2;
     }
     const std::filesystem::path folder = argv[1];
@@ -122,34 +321,43 @@ int main(int argc, char** argv) {
         {{"maps/Shared.ota", description("Shared, from the revision archive")},
          {"maps/Shared.tnt", map_file(64, 48, true, 1)}}
     );
-    archive(
-        folder / "alpha.ccx",
-        {{"maps/Shared.ota", description("Shared, from alpha.ccx")},
-         {"maps/Shared.tnt", map_file(8, 8, true, 2)},
-         {"maps/Second.ota", description("Second, from alpha.ccx")},
-         {"maps/Second.tnt", map_file(32, 32, true, 3)}}
-    );
+    std::vector<HpiWriteFile> expansion{
+        {"maps/Shared.ota", description("Shared, from alpha.ccx")},
+        {"maps/Shared.tnt", map_file(8, 8, true, 2)},
+        {"maps/Second.ota", description("Second, from alpha.ccx")},
+        {"maps/Second.tnt", map_file(32, 32, true, 3)}
+    };
+    // A layout for an overlay over the menu, in an archive without
+    // FrontendX: the menu with no overlay passes over it.
+    if (menu_art)
+        expansion.push_back(
+            {"guis/mainmenu.gui", bytes_of(gui_button(0, "OVERLAY", 0, 0, 640, 480, 0))}
+        );
+    archive(folder / "alpha.ccx", expansion);
     archive(
         folder / "Beta.UFO",
         {{"maps/SECOND.OTA", description("Second, from Beta.UFO")},
          {"maps/Third.ota", description("Third, from Beta.UFO")},
          {"maps/Third.tnt", map_file(16, 96, true, 4)}}
     );
-    archive(
-        folder / "totala1.hpi",
-        {{"palettes/PALETTE.PAL", palette()},
-         {"maps/Third.ota", description("Third, from totala1.hpi")},
-         {"maps/Base.ota", description("Base, from totala1.hpi")},
-         {"maps/Base.tnt", map_file(128, 128, true, 5), hpi::CompressionZLib},
-         {"maps/NoMinimap.ota", description("No minimap")},
-         {"maps/NoMinimap.tnt", map_file(8, 8, false, 0)},
-         {"maps/NoMapFile.ota", description("No map file")},
-         {"maps/Broken.ota", bytes_of("[GlobalHeader]{missionname=unclosed;")},
-         {"maps/Broken.tnt", map_file(8, 8, true, 6)},
-         {"data/stored.bin", noise(70000, 7), hpi::CompressionNone},
-         {"data/lz77.bin", noise(200000, 8), hpi::CompressionLZ77},
-         {"data/zlib.bin", noise(300000, 9), hpi::CompressionZLib}}
-    );
+    std::vector<HpiWriteFile> game{
+        {"palettes/PALETTE.PAL", palette()},
+        {"maps/Third.ota", description("Third, from totala1.hpi")},
+        {"maps/Base.ota", description("Base, from totala1.hpi")},
+        {"maps/Base.tnt", map_file(128, 128, true, 5), hpi::CompressionZLib},
+        {"maps/NoMinimap.ota", description("No minimap")},
+        {"maps/NoMinimap.tnt", map_file(8, 8, false, 0)},
+        {"maps/NoMapFile.ota", description("No map file")},
+        {"maps/Broken.ota", bytes_of("[GlobalHeader]{missionname=unclosed;")},
+        {"maps/Broken.tnt", map_file(8, 8, true, 6)},
+        {"data/stored.bin", noise(70000, 7), hpi::CompressionNone},
+        {"data/lz77.bin", noise(200000, 8), hpi::CompressionLZ77},
+        {"data/zlib.bin", noise(300000, 9), hpi::CompressionZLib}
+    };
+    if (menu_art)
+        for (auto& file : menu_files())
+            game.push_back(std::move(file));
+    archive(folder / "totala1.hpi", game);
     // Eleven more plain archives: the plan mounts ten plain archives, so
     // with totala1.hpi the last two stay out.
     for (int i = 1; i <= 11; ++i) {
@@ -161,7 +369,7 @@ int main(int argc, char** argv) {
     }
     // Named by the plain group and not an archive: it is passed over and
     // does not count toward the limit.
-    if (argc == 2)
+    if (!browser)
         save(folder / "aaa-broken.hpi", bytes_of("not an archive"));
     save(folder / "notes.txt", bytes_of("named by no group"));
     return 0;

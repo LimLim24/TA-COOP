@@ -32,6 +32,10 @@ reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
   $web/reader/units.cpp src/formats/tdf/src/tdf.cpp src/formats/tdf/src/number.cpp
   src/formats/gaf/src/gaf.cpp src/formats/objects3d/src/three_do.cpp src/present/src/pcx.cpp
   src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp"
+# The main menu's art: its layout, sprites, background and caption font,
+# with the parsers the units reader already brings.
+includes="$includes -Isrc/formats/fnt/include"
+reader="$reader $web/reader/menu_art.cpp src/formats/fnt/src/font.cpp"
 inflate="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c
   $zlib/zutil.c $zlib/uncompr.c"
 
@@ -59,14 +63,17 @@ compile_c "$out/zlib-wasm" -target wasm32-wasi -Oz -- $inflate
 
 if [ "${1:-}" = "--native" ]; then
   compile_c "$out/zlib-native" -O2 -- $inflate $zlib/deflate.c $zlib/trees.c $zlib/compress.c
-  # The native programs take the engine's own lock.
-  native="-std=c++20 -O2 -pthread -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
+  # The native programs take the engine's own lock. Sections no call reaches
+  # are dropped, such as the font and picture loaders that need the engine's
+  # whole asset store and screen.
+  native="-std=c++20 -O2 -pthread -ffunction-sections -Wl,--gc-sections -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
   threads="src/base/threads/src/threads.cpp src/base/float-precision/src/float_precision.cpp"
   "$python" -m ziglang c++ $native "$web/reader/native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-native"
   "$python" -m ziglang c++ $native "$web/reader/fixture.cpp" src/formats/hpi/archive.cpp \
     src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
-    src/base/bytes/src/bytes.cpp $threads "$out"/zlib-native/*.o -o "$out/reader-fixture"
+    src/base/bytes/src/bytes.cpp src/present/src/pcx.cpp $threads "$out"/zlib-native/*.o \
+    -o "$out/reader-fixture"
   # The units reader for this machine, for tools/coop/web/check_units.py.
   "$python" -m ziglang c++ $native "$web/reader/units_native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-units"

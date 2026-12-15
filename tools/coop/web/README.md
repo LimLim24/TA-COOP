@@ -131,6 +131,29 @@ place. Unverified: Firefox and Safari, Windows, a Funnel room and the
 saved folder permission of the File System Access API (the folder is
 picked again on each visit).
 
+### Main menu
+
+The host meets the game's main menu on entering the room; a guest goes
+straight to the room and can open it with **Menu** in the header. Its
+four buttons sit where MAINMENU.GUI places them. **Single** leads to
+Campaign and Skirmish, **Multi** to Campaign co-op, Allied skirmish and
+Deathmatch, **Options** to Audio, and **Quit** signs out. A multiplayer
+entry sets the room's game mode and closes the menu. Single player and
+Audio say they are not available yet until their parts plug in with
+`TaMenu.provide("single", kind => …)` and `TaMenu.provide("audio", …)`.
+The arrow keys move between buttons, a button's first letter presses it,
+and Escape goes back or closes the menu. The 640x480 screen keeps its
+shape at the window's largest size, with the background blurred at the
+sides.
+
+Each browser reads the art from its own archives: FrontendX, MAINMENU.GUI,
+the buttons' GAF frames, the caption font and the button sounds. Nothing is
+extracted or served. On a first visit, before any files are prepared, the
+menu draws its own art. Later visits read the cached archives before the
+check, without verifying or downloading them. Captions show this page's
+labels, not the game's. Credits is drawn and does nothing. The game's
+focus rings, quick-key underlines and grayed buttons are not drawn.
+
 ### Windows server shortcut
 
 Run **TA-COOP-Browser-Battles.exe** on the Windows server. The portable
@@ -244,6 +267,7 @@ For the simulated proxy regression tests run
 | Distribution | `server.py` | Exact static allowlist. Login, logout and ready are same-origin JSON POSTs. State, manifest, reader and chunk GETs require a session. A chunk request carries only a SHA-256 digest. |
 | Local storage | `public/worker.js` | Origin-private file system (OPFS), keyed by normalised filename hash. Recheck each 4 MiB block with Web Crypto. Fetch and verify changed blocks only. The worker keeps every verified file open for the reader until the page ends it. |
 | Mounts | `reader/mounts.hpp` | A folder's archives in the engine's order: the revision archive, `*.CCX`, `*.UFO`, then ten `*.HPI`, each group as Windows lists a folder, and last every `*.hpi` still unmounted, as the game scans an install without discs. A path resolves in the first mount holding it. Reads are ranges of a file, never a whole archive. No file system and no threads, so the same code runs in the worker and natively. |
+| Main menu | `reader/menu_art.hpp`, `public/menu.js` | MAINMENU.GUI from the first archive that also holds FrontendX. Buttons are bound and fitted to their GAF frames as the engine does it. Every picture is coloured through FrontendX's palette. Missing or unreadable files are listed and the page uses its own art. |
 | Map picture | `reader/map_picture.hpp` | One map's description (at most 1 MiB), the minimap its map file stores and the palette. Of the map file only the header and the minimap are read. The overview clips unused margins with the same dimensions as the engine. |
 | C++ boundary | `reader/wasm.cpp`, `public/reader.js`, `build.sh` | The module's calls and the only JavaScript that makes them. An ArchiveSource reads synchronously from the worker's local handle. The build compiles the engine's sources unchanged. The module has no unwinder: a C++ throw stops it, reader.js lets that surface as a WebAssembly.RuntimeError, and the worker reports it and makes a new module on the next check. `single/` stands in for the engine's lock in this build only. |
 | Units | `reader/units.hpp`, `public/units.js`, `public/battle.js`, `public/play.js` | The catalog, pictures, models and pointers are read in the worker with the engine's parsers and drawn on the page; the battle rules and the controls, each citing the engine source it follows. |
@@ -329,7 +353,8 @@ mounted archives must be the same list in all three, and every file read the
 same bytes. The made-up folder covers each group of the mount order, the
 limit on plain archives, a file that is not an archive, paths one archive
 holds over another's, stored, LZ77 and zlib files across block boundaries,
-and maps that lack a description that parses, a map file or a minimap. Pass
+maps that lack a description that parses, a map file or a minimap, and a
+main menu's art, read again from a folder without it. Pass
 a folder of real archives, and `--path` for each file to compare, to run the
 same comparison on them.
 
@@ -361,6 +386,20 @@ read, each context read 837 entries from 76.3 MiB, a reload transferred zero
 archive bytes, and corrupting one byte caused a 4 MiB repair and reused
 72.3 MiB. These results cover made-up archives and one real archive on one
 host, not the retail campaign, two physical PCs or playable browser co-op.
+
+```sh
+python tools/coop/web/check_menu.py
+python tools/coop/web/check_menu.py /path/to/private-archives --shots /tmp/shots
+```
+
+The menu check runs headless Chromium over two made-up folders. One has menu
+art drawn by reader-fixture and the other has none. It checks host and guest
+entry, both kinds of art, and the background against the native reader pixel
+for pixel. It also checks button places, keys, mode choices, placeholders,
+sign-out, and the 4:3 screen in wide and tall windows. It ran on a retail
+3.1c install with Core Contingency and Battle Tactics on Linux in
+headless Chrome. Windows browsers and two machines over a network were
+not tested. Keep screenshots of real art out of the repository.
 
 With no folder argument, the browser check builds a temporary test folder
 using reader-fixture --browser. The separate reader test retains its

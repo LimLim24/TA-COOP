@@ -147,6 +147,21 @@ const TaReader = (() => {
             text((at, room) => x.list(f, fn, p, pn, at, room)),
           ),
         ),
+      // The main menu's art: the lines menu_art.hpp describes, the pixels
+      // they point into, and the bytes of each sound they name.
+      menuArt() {
+        if (x.menu_art()) return null;
+        const lines = text((at, room) => x.menu_art_text(at, room));
+        const pixels = new Uint8Array(
+          x.memory.buffer,
+          x.menu_art_pixels(),
+          x.menu_art_pixel_bytes(),
+        ).slice();
+        const sounds = {};
+        for (const [, kind, path] of lines.matchAll(/^sound\t(\w+)\t(.*)$/gm))
+          sounds[kind] = this.read(path);
+        return { text: lines, pixels, sounds };
+      },
       // A map's description and stored minimap; throws with the reason.
       picture(map) {
         const code = withText([map], (at, n) => x.picture(at, n));

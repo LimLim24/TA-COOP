@@ -40,7 +40,7 @@ FIXTURE_PATHS = [
 FIXTURE_MOUNTS = (
     ["rev31.gp3", "alpha.ccx", "Beta.UFO", "totala1.hpi"]
     + [f"zz-plain-{n:02}.hpi" for n in range(1, 12)]
-    + ["records 43"]
+    + ["records 51"]
 )
 FIXTURE_MAPS = {
     "Base": "Base, from totala1.hpi",
@@ -108,6 +108,48 @@ def check_fixture(native):
     assert read(8) == b"zz-plain-10" and (native / "file-9.missing").exists()
 
 
+MENU_PROBLEMS = [
+    "problem\tguis/mainmenu.gui\tabsent",
+    "problem\tgamedata/allsound.tdf\tabsent",
+    "problem\tbitmaps/frontendx.pcx\tabsent",
+]
+
+
+def pixel(art, line, x, y):
+    """The RGBA bytes of one pixel of a described picture."""
+    left, top, width, height, offset = map(int, line.split("\t")[-5:])
+    at = offset + (y * width + x) * 4
+    return tuple(art[at : at + 4])
+
+
+def check_menu(native, with_art):
+    """Fail unless the made-up menu art read as the fixture drew it."""
+    lines = (native / "menu.txt").read_text(encoding="utf8").splitlines()
+    art = (native / "menu.rgba").read_bytes()
+    if not with_art:
+        assert lines == MENU_PROBLEMS and not art, lines
+        return
+    find = lambda start: next(line for line in lines if line.startswith(start))
+    # The layout is the one beside FrontendX, not alpha.ccx's overlay.
+    buttons = [line.split("\t")[1:7] for line in lines if line.startswith("button\t")]
+    assert [b[0] for b in buttons] == ["SINGLE", "MULTI", "INTRO", "EXIT", "Credits"]
+    # Fitted to the shared group nearest their 100x30, or to their own frames.
+    assert buttons[0] == ["SINGLE", "96", "372", "110", "28", "83"], buttons[0]
+    assert buttons[3][3:5] == ["110", "28"], buttons[3]
+    # The fixture's FrontendX palette: index i is (i/4, i/2, i).
+    assert pixel(art, find("background"), 0, 0) == (50, 100, 200, 255)
+    assert pixel(art, find("background"), 1, 1) == (4, 8, 16, 255)
+    assert pixel(art, find("resting\tSINGLE"), 50, 14) == (30, 60, 120, 255)
+    assert pixel(art, find("pressed\tSINGLE"), 50, 14) == (10, 20, 40, 255)
+    assert pixel(art, find("resting\tSINGLE"), 0, 0) == (0, 0, 0, 0)
+    assert pixel(art, find("resting\tEXIT"), 50, 14) == (45, 90, 180, 255)
+    assert find("font") == "font\t11"
+    assert pixel(art, find("glyph\t65\t"), 0, 0) == (255, 230, 90, 255)
+    assert find("sound") == "sound\tclick\tsounds/fixclick.wav"
+    assert "problem\tsounds/fixback.wav\tabsent" in lines
+    assert not any(line.startswith("sound\tback") for line in lines)
+
+
 def check(folder, paths, build):
     if build:
         subprocess.run(
@@ -139,13 +181,30 @@ def check(folder, paths, build):
         same_files(outs["engine"], outs["native"], whole=False)
         if made_up:
             check_fixture(outs["native"])
+            check_menu(outs["native"], True)
+            # The same comparison over archives that hold no menu art.
+            bare = scratch / "bare"
+            run(BUILD / "reader-fixture", bare, "--no-menu-art")
+            for name in ("bare-wasm", "bare-native"):
+                program = (
+                    ["node", WEB / "check_reader.cjs", BUILD / "reader.wasm"]
+                    if name == "bare-wasm"
+                    else [BUILD / "reader-native"]
+                )
+                run(*program, bare, scratch / name)
+            same_files(scratch / "bare-native", scratch / "bare-wasm")
+            check_menu(scratch / "bare-native", False)
         mounts = (outs["native"] / "mounts.txt").read_text(encoding="utf8").splitlines()
         maps = (outs["native"] / "maps.txt").read_text(encoding="utf8").splitlines()
         drawn = len(list(outs["native"].glob("map-*.rgba")))
+        menu = (outs["native"] / "menu.txt").read_text(encoding="utf8").splitlines()
+        menu_buttons = sum(line.startswith("button\t") for line in menu)
+        menu_problems = sum(line.startswith("problem\t") for line in menu)
         print(
             f"{len(mounts) - 1} archives mounted in the engine's order, {mounts[-1]}, "
-            f"{len(maps)} maps listed, {drawn} minimaps and {len(paths)} paths "
-            "identical in WebAssembly and natively"
+            f"{len(maps)} maps listed, {drawn} minimaps, the main menu's art "
+            f"({menu_buttons} buttons, {menu_problems} files absent or undecodable) "
+            f"and {len(paths)} paths identical in WebAssembly and natively"
         )
 
 

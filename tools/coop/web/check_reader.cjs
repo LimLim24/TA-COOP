@@ -59,6 +59,9 @@ maps.forEach((file, i) => {
   save("map-" + i + ".rgba", p.rgba);
   save("map-" + i + ".idx", p.indices);
 });
+const menu = reader.menuArt();
+save("menu.txt", menu.text);
+save("menu.rgba", menu.pixels);
 paths.forEach((wanted, i) => {
   const bytes = reader.read(wanted);
   if (bytes) save("file-" + i + ".bin", bytes);

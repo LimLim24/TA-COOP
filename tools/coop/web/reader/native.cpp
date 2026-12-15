@@ -8,6 +8,7 @@
 //   reader-native <archive folder> <output folder> [path in the archives ...]
 
 #include "map_picture.hpp"
+#include "menu_art.hpp"
 #include "mounts.hpp"
 
 #include <algorithm>
@@ -129,6 +130,13 @@ int main(int argc, char** argv) {
         write(out / (stem + ".rgba"), p.rgba);
         write(out / (stem + ".idx"), p.indices);
     }
+
+    std::vector<uint8_t> menu_pixels;
+    write(
+        out / "menu.txt",
+        oa::coop::web::describe_menu_art(oa::coop::web::load_menu_art(mounts), menu_pixels)
+    );
+    write(out / "menu.rgba", menu_pixels);
 
     for (int i = 3; i < argc; ++i) {
         const std::string stem = "file-" + std::to_string(i - 3);
