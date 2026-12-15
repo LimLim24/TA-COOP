@@ -24,12 +24,14 @@ async function sha(bytes) {
 let handles = [],
   reader = null,
   wasm = null,
-  catalog = null;
+  catalog = null,
+  effects = null;
 function close() {
   for (const handle of handles) handle.close();
   handles = [];
   reader = null;
   catalog = null;
+  effects = null;
 }
 async function sync({ version, clear }) {
   if (!navigator.storage?.getDirectory)
@@ -114,6 +116,7 @@ function picture(map) {
     terrain = openTerrain(map);
     p.world = { width: terrain.width, height: terrain.height };
     p.scenario = scenario(map);
+    p.battlefield = battlefield(map);
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) throw error;
     p.warning = error.message;
@@ -289,6 +292,7 @@ function scenario(map) {
     .split(/\[schema\s*\d+\]/i);
   const schemas = parts.slice(0, 10).map((t) => ({
     type: fields(t.split("[")[0]).type,
+    surfacemetal: fields(t.split("[")[0]).surfacemetal,
     units: Array.from(t.matchAll(/\[unit\d+\]\s*\{([^{}]*)\}/gi), (m) =>
       fields(m[1]),
     ).slice(0, 800),
@@ -317,6 +321,15 @@ function art(want) {
         MODEL_SAMPLES,
       );
     else if (want.pointer) image = reader.pointer(want.pointer);
+    else if (want.sheet) image = reader.sheet(want.sheet, want.sequence);
+    else if (want.sound) {
+      const samples = reader.sound(want.sound);
+      postMessage(
+        { art: { ...want, samples } },
+        samples ? [samples.bytes.buffer] : [],
+      );
+      return;
+    }
   } catch {
     // The battle draws the tactical symbol in its place.
     image = null;
@@ -325,3 +338,17 @@ function art(want) {
 }
 const MODEL_HEADINGS = 16,
   MODEL_SAMPLES = 2;
+
+// A map's features and metal and the battle's effects catalog
+// (reader/battlefield.hpp), with the metal a plot by plot: -1 where the
+// schema's SurfaceMetal stands.
+function battlefield(map) {
+  effects ??= reader.effects();
+  const field = reader.battlefield(map);
+  const metal = new Int16Array(field.width * field.height);
+  for (let i = 0; i < metal.length; i++) {
+    const pair = field.metal.substr(i * 2, 2);
+    metal[i] = pair === "--" ? -1 : parseInt(pair, 16);
+  }
+  return { ...field, metal, effects };
+}

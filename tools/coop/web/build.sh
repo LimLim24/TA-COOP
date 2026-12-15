@@ -7,7 +7,8 @@
 # With --native it also builds, for this machine, build-web/reader-native
 # (the same reader), build-web/reader-engine (the engine's asset store) and
 # build-web/reader-fixture (a fixture writer), which
-# tools/coop/web/check_reader.py compares the module against.
+# tools/coop/web/check_reader.py compares the module against, and the
+# units and battlefield readers and fixture writers their checks use.
 set -eu
 cd "$(dirname "$0")/../../.."
 web=tools/coop/web
@@ -24,6 +25,10 @@ includes="-I$web/reader -Isrc/base/bytes/include -Isrc/formats/hpi/include -Isrc
 # and PCX pictures.
 includes="$includes -Isrc/formats/tdf/include -Isrc/formats/gaf/include -Isrc/formats/objects3d/include
   -Isrc/present/include -Isrc/core/include -Isrc/base/game-math/include -Isrc/base/text/include"
+# The battlefield reader's: the engine's map preparation and wave loader.
+includes="$includes -Isrc/sim/map-runtime/include -Isrc/data/unit-definitions/include
+  -Isrc/sim/visibility-state/include -Isrc/audio/include -Isrc/data/defs/include
+  -Isrc/data/limits/include -Isrc/data/match-rules/include"
 # The reader and the engine sources it is made of: the archive reader, its
 # two decoders, and the map and description parsers.
 reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
@@ -31,7 +36,9 @@ reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
   src/formats/tnt/src/tnt.cpp src/formats/ota/src/ota.cpp
   $web/reader/units.cpp src/formats/tdf/src/tdf.cpp src/formats/tdf/src/number.cpp
   src/formats/gaf/src/gaf.cpp src/formats/objects3d/src/three_do.cpp src/present/src/pcx.cpp
-  src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp"
+  src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp
+  $web/reader/battlefield.cpp src/sim/map-runtime/src/map_runtime.cpp
+  src/sim/map-runtime/src/feature_defs.cpp src/audio/src/wave_chunks.cpp"
 inflate="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c
   $zlib/zutil.c $zlib/uncompr.c"
 
@@ -74,6 +81,13 @@ if [ "${1:-}" = "--native" ]; then
     src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
     src/base/bytes/src/bytes.cpp src/present/src/pcx.cpp src/present/src/surface.cpp $threads \
     "$out"/zlib-native/*.o -o "$out/reader-units-fixture"
+  # The battlefield reader for this machine and its made-up archive, for
+  # tools/coop/web/check_battlefield.py.
+  "$python" -m ziglang c++ $native "$web/reader/battlefield_native.cpp" $reader $threads \
+    "$out"/zlib-native/*.o -o "$out/reader-battlefield"
+  "$python" -m ziglang c++ $native "$web/reader/battlefield_fixture.cpp" src/formats/hpi/archive.cpp \
+    src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
+    src/base/bytes/src/bytes.cpp $threads "$out"/zlib-native/*.o -o "$out/reader-battlefield-fixture"
   # The engine's whole asset store, for the order and the bytes it gives.
   "$python" -m ziglang c++ $native -Isrc/formats/zip/include "$web/reader/engine.cpp" \
     src/formats/hpi/archive.cpp src/formats/hpi/asset_store.cpp src/formats/hpi/assets.cpp \

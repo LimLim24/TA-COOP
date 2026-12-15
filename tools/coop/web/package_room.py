@@ -38,6 +38,8 @@ def build():
             "battle.py",
             "public/battle.js",
             "public/units.js",
+            "public/sounds.js",
+            "public/fx.js",
             "public/play.js",
             "server.py",
             "README.md",

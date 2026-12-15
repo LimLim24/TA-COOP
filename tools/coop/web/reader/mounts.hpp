@@ -116,6 +116,17 @@ class Mounts {
     [[nodiscard]] std::vector<std::string>
     list(std::string_view folder, std::string_view pattern) const;
 
+    /// Lists every file under a folder and its subfolders across the
+    /// mounts, as AssetStore::list_effective_recursive does
+    /// (src/formats/hpi/asset_store.cpp): mount by mount, each archive's
+    /// folders in the order it stores them, each path once.
+    ///
+    /// @param folder '/'-separated folder path
+    /// @param extension the ending kept, such as ".tdf", compared in lower case
+    /// @return paths in lower case with '/' between folders
+    [[nodiscard]] std::vector<std::string>
+    list_recursive(std::string_view folder, std::string_view extension) const;
+
   private:
 
     std::vector<std::string> names_;

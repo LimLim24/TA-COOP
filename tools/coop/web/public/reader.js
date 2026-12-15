@@ -187,7 +187,42 @@ const TaReader = (() => {
           ),
         ),
       pointer: (name) => image(withText([name], (at, n) => x.pointer(at, n))),
+      // A map's features and metal, and the effects catalog
+      // (reader/battlefield.hpp battlefield_map and effects_catalog),
+      // parsed; null when there are no mounts.
+      battlefield(map) {
+        const json = withText([map], (m, mn) =>
+          text((at, room) => x.field_text(0, m, mn, at, room)),
+        );
+        return json ? JSON.parse(json) : null;
+      },
+      effects() {
+        const json = withText([""], (m, mn) =>
+          text((at, room) => x.field_text(1, m, mn, at, room)),
+        );
+        return json ? JSON.parse(json) : null;
+      },
+      // A GAF sequence of anims/<archive>.gaf, its frames stacked in cells:
+      // {width, height, originX, originY, frames, duration, rgba}; or a
+      // sound's samples: {rate, bits, channels, bytes}. Null when absent.
+      sheet(archive, sequence) {
+        const head = blob(0, archive + "\n" + sequence);
+        return (
+          head && { ...head, rgba: new Uint8ClampedArray(head.bytes.buffer) }
+        );
+      },
+      sound: (name) => blob(1, name),
     };
+    function blob(kind, name) {
+      if (withText([name], (at, n) => x.field_blob(kind, at, n))) return null;
+      const head = JSON.parse(text((at, room) => x.field_head(at, room)));
+      head.bytes = new Uint8Array(
+        x.memory.buffer,
+        x.field_bytes(),
+        x.field_size(),
+      ).slice();
+      return head;
+    }
     function image(code) {
       if (code) return null;
       const width = x.image_width(),
