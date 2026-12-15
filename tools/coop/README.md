@@ -1,5 +1,22 @@
 # Two-player campaign co-op
 
+## Install the Windows app
+
+Download **TA-COOP-Setup.exe** on each gaming PC and run it. Start **TA-COOP**
+from the desktop or Start menu. Choose your existing game folder once if
+the launcher cannot find it. It needs totala1.hpi plus your campaign archives.
+**Import old ZIP** copies game archives once if you have an existing data ZIP.
+Original game files remain local. The relay runs without game data.
+
+For native co-op, use **Host co-op** and **Join co-op**. On an optional third
+PC use **Tailscale relay**. Follow the same invite and mission steps below.
+
+On startup the app checks the latest public stable GitHub release. You can
+keep playing offline. Approve an update to download and verify its installer.
+Installed builds have separate directories. Remove an older version from
+Windows Installed apps after testing its replacement. Your folder choice and
+imported archives live separately under %LOCALAPPDATA%\TA-COOP.
+
 ## Two full game clients over Tailscale (beta)
 
 Each PC runs its own game window, camera, selection and build menus. You share
@@ -82,12 +99,14 @@ can use the original host invite and skip the server.
 
 ## Building a release
 
-Publish a GitHub release from a new tag on the updated main branch.
+Publish a stable release with a new increasing vMAJOR.MINOR.PATCH tag on the updated main branch.
 The Windows campaign download workflow adds the ZIP after checking the
 bundled runtime and engine on Windows. The automatic source archives
 contain source only. For a local build on Linux, install the MinGW x64
 POSIX compiler and run `OA_HOST_OA_TOOL="" bash tools/build_windows.sh --no-tests --target oa-game`
 then `python tools/coop/package_windows.py` with Python 3.12.
+Install NSIS and run `RELEASE_TAG=v1.0.0 python tools/coop/installer.py`
+with the target version. Untagged test builds identify as v0.0.0.
 The packager includes the locally built engine and uses the pinned upstream
 archive for supporting files. No original game archives go into the release.
 

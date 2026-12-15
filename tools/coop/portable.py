@@ -80,6 +80,12 @@ def start():
         root.destroy()
         subprocess.run([str(ENGINE), "--version"], check=True, cwd=ENGINE.parent)
         return
+    if "--installed-folder" in sys.argv:
+        folder = Path(sys.argv[sys.argv.index("--installed-folder") + 1])
+        if not usable(folder):
+            raise ValueError("The selected game folder is unavailable.")
+        play(folder)
+        return
     pack = find_pack(ROOT)
     if "--pack" in sys.argv:
         folder = next((p for p in candidates() if usable(p)), None) or pick()

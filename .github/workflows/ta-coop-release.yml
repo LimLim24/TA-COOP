@@ -30,14 +30,20 @@ jobs:
       - name: Build campaign engine
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-mingw-w64-x86-64-posix
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix nsis
           OA_HOST_OA_TOOL="" CMAKE_GENERATOR="Unix Makefiles" bash tools/build_windows.sh --no-tests --jobs 4 --target oa-game
       - name: Bundle portable engine and campaign launcher
-        run: python tools/coop/package_windows.py
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          python tools/coop/package_windows.py
+          python tools/coop/installer.py
       - uses: actions/upload-artifact@v4
         with:
           name: portable-windows
-          path: TA-COOP-Windows-x64.zip
+          path: |
+            TA-COOP-Windows-x64.zip
+            TA-COOP-Setup.exe
           if-no-files-found: error
           retention-days: 3
   package:
@@ -47,6 +53,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: portable-windows
+      - name: Install and check the desktop launcher
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "TA-COOP test"
+          $process = Start-Process -FilePath ".\TA-COOP-Setup.exe" -ArgumentList "/S /D=$dir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Setup failed" }
+          & "$dir\python\python.exe" -E -s -B "$dir\coop\desktop.py" --check
+          if ($LASTEXITCODE -ne 0) { throw "Desktop check failed" }
       - name: Smoke test the extracted Windows package
         shell: pwsh
         run: |
@@ -66,9 +80,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: portable-windows
-      - name: Attach the playable ZIP to the release
+      - name: Attach the Windows installer and portable ZIP to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" TA-COOP-Windows-x64.zip --clobber
+        run: gh release upload "$TAG" TA-COOP-Setup.exe TA-COOP-Windows-x64.zip --clobber
