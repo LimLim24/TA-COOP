@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const { battleSimulation, unitType, FALLBACK } = require("./public/battle.js");
 const {
   CHECKSUM_INTERVAL,
+  UNSETTLED_STEPS,
   stableHash,
   stableJSON,
   stateChecksum,
@@ -261,6 +262,7 @@ for (const [mode, seed] of [
     version: "e".repeat(64),
     catalog: { ...FALLBACK, units: { ...FALLBACK.units, armcom: {} } },
     engine: "another simulation",
+    kind: "engine",
   };
   for (const [field, value] of Object.entries(changed))
     assert.deepEqual(
@@ -325,8 +327,83 @@ for (const [mode, seed] of [
   assert.deepEqual(sent[2][1].sums, [[20, link.lock.checksums.get(20)]]);
   assert.deepEqual(sent[3][1].sums, [[40, link.lock.checksums.get(40)]]);
   assert.equal(sent[3][1].tick, 50);
+  // makeSimulation's script rules: its state is always at its tick, and its
+  // checksum is lockstep's digest of the whole state.
+  {
+    globalThis.battleSimulation = battleSimulation;
+    globalThis.stateChecksum = stateChecksum;
+    const { scriptSimulation } = require("./public/engine_sim.js");
+    const script = scriptSimulation(map("duel"), rules("duel"));
+    script.step();
+    script.step();
+    assert.equal(script.settled, 2);
+    assert.equal(script.checksum(2), stateChecksum(script));
+    const lock = lockstep(script);
+    lock.grant(100);
+    assert.equal(lock.advance(), 98);
+    assert.equal(lock.report().length, 5);
+  }
+  // A simulation whose state and digests arrive later (the engine's in its
+  // worker): lockstep steps at most UNSETTLED_STEPS past its state, sends
+  // each digest once it has arrived, in tick order, and reports the tick
+  // its state has reached.
+  {
+    const inner = battleSimulation(map("duel"), rules("duel"));
+    const digests = new Map();
+    let settled = 0;
+    const later = {
+      get tick() {
+        return inner.tick;
+      },
+      get winner() {
+        return inner.winner;
+      },
+      get settled() {
+        return settled;
+      },
+      step: () => inner.step(),
+      apply: (order) => inner.apply(order),
+      checksum: (tick) => digests.get(tick),
+    };
+    const settle = (to) => {
+      for (let t = settled + 1; t <= to; t++)
+        digests.set(t, t.toString(16).padStart(4, "0"));
+      settled = to;
+    };
+    const lock = lockstep(later);
+    lock.grant(200);
+    assert.equal(lock.advance(), UNSETTLED_STEPS);
+    assert.deepEqual(lock.report(), []);
+    settle(25);
+    assert.equal(lock.advance(), 25);
+    assert.deepEqual(lock.report(), [[20, "0014"]]);
+    lock.sent(1);
+    settle(55);
+    assert.deepEqual(lock.report(), [[40, "0028"]]);
+    const sent = [];
+    const link = lockstepLink(later, {
+      post: async (path, data) => {
+        sent.push([path, data]);
+        return path === "/agree"
+          ? {}
+          : {
+              orders: [],
+              more: false,
+              tick: 0,
+              drift: null,
+              refused: null,
+              agreed: true,
+            };
+      },
+      start: {},
+      revision: 1,
+      version: "v",
+    });
+    await link.sync();
+    assert.equal(sent[1][1].tick, 55);
+  }
   console.log(
-    "Lockstep: checksums, ownership, late orders, order ticks, starting state and link passed",
+    "Lockstep: checksums, ownership, late orders, order ticks, starting state, digests that arrive later and link passed",
   );
 })().catch((e) => {
   console.error(e);

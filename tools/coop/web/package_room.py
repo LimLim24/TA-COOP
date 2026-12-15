@@ -13,7 +13,7 @@ sys.path.insert(0, str(WEB.parent))
 from package_windows import PYTHON, obtain
 
 sys.path.insert(0, str(WEB))
-from server import STATIC
+from server import ENGINE, ENGINE_FILES, STATIC
 
 # The room's programs beside the page files server.py serves: never tests,
 # checks or game data.
@@ -36,6 +36,15 @@ start "" "python\pythonw.exe" -E -s -B "tools\coop\web\room.py"
 
 
 def build():
+    # The engine's simulation (engine/build.sh), so packaged rooms play on
+    # it: the room finds it in build-web/engine-wasm beside the reader.
+    engine = [ENGINE / file for file, _ in ENGINE_FILES.values()]
+    missing = [str(path) for path in engine if not path.is_file()]
+    if missing:
+        raise SystemExit(
+            "Build the engine first (bash tools/coop/web/engine/build.sh --wasm-only): "
+            + ", ".join(missing)
+        )
     runtime = obtain(
         "runtime.tar.gz",
         PYTHON,
@@ -46,6 +55,8 @@ def build():
     ) as out:
         for name in ("LICENSE", "COPYRIGHT", "build-web/reader.wasm"):
             out.write(ROOT / name, name)
+        for path in engine:
+            out.write(path, path.relative_to(ROOT))
         for name in RUNTIME + tuple("public/" + file for file, _ in STATIC.values()):
             path = WEB / name
             out.write(path, path.relative_to(ROOT))
@@ -93,8 +104,10 @@ selection. Drag to select several. Right-click drops the selection.
 Arrow keys or the minimap move the view. Select a commander to build.
 Music plays from the music folder beside your archives, if there is one,
 or from files you pick under Music.
-This alpha uses simplified combat, movement, mission goals and AI.
-The full native simulation, scripts and save games are unavailable.
+Battles play on the engine's own simulation: its pathfinding, weapons,
+economy, features and wrecks, and its computer player in skirmish. The
+mission scripts beyond the engine's own conditions and save games are
+not in this alpha yet.
 Game files are not included. Source and licence information:
 https://github.com/LimLim24/TA-COOP/tree/browser-battles
 """ + PYTHON,

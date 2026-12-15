@@ -58,6 +58,7 @@ CHECKSUM = re.compile(r"[0-9a-f]{1,16}")
 # What a seat's starting state names, each as a short hash or value, and
 # how a refusal names it.
 START_FIELDS = {
+    "kind": "simulation",
     "map": "map",
     "settings": "battle settings",
     "seed": "random seed",
@@ -167,6 +168,15 @@ class Battle:
                 if len({self.starts[s][field] for s in self.seats}) > 1
                 and name not in differ
             ]
+        kinds = {self.starts[s]["kind"] for s in self.starts}
+        if len(kinds) > 1:
+            self.refused = (
+                "Cannot start: one computer plays on the engine's simulation"
+                " and the other on the script rules, and the two cannot play"
+                " one battle. Reload both pages and start a new battle; if it"
+                " happens again, the engine did not start on one of them."
+            )
+            return
         if differ:
             listed = (
                 differ[0]

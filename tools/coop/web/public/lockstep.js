@@ -29,9 +29,17 @@
 //                     so a seat can never order another's units: the server
 //                     writes the seat from the signed-in session, and every
 //                     browser makes the same decision from it.
-//   sim.checksum()    optional: a hexadecimal digest of the whole state.
+//   sim.checksum(t)   optional: a hexadecimal digest of the whole state
+//                     after tick t, or undefined while it is not known yet
+//                     (the engine's simulation steps in a worker and its
+//                     digests arrive later; they are sent when they do).
 //                     Without it, stateChecksum below digests the units,
 //                     banks, tick and winner that battle.js exposes.
+//   sim.settled       optional: the tick the simulation's state has
+//                     reached when it steps behind sim.tick (the engine's).
+//                     The browser reports it as where it is, so the
+//                     server's clock waits for a slow engine, and steps no
+//                     more than UNSETTLED_STEPS past it.
 //   sim.snapshot()    optional, and not used yet: a resync rebuilds the
 //                     simulation from the starting state and replays the
 //                     server's order log, which is deterministic and needs
@@ -39,7 +47,8 @@
 //
 // The starting state a seat reports (startState) is short hashes of the
 // map, the battle settings, the archive version and the unit catalog, the
-// seed as a number and a hash of the simulation's code. The server refuses
+// seed as a number, the kind of simulation ("engine" or "script") and a
+// hash of the simulation's code. The server refuses
 // the battle, naming what differs, unless both seats report the same.
 
 // Ticks between two state checksums.
@@ -50,6 +59,9 @@ const CATCH_UP_STEPS = 240;
 const REPORT_CHECKSUMS = 8;
 // Checksums a browser keeps of its own, for the page's checks.
 const KEPT_CHECKSUMS = 2000;
+// Most ticks a simulation that settles later (sim.settled) is stepped
+// ahead of its state.
+const UNSETTLED_STEPS = 30;
 
 // A 53-bit hash of a string (cyrb53), as hexadecimal. It tells states and
 // files apart; it is not a cryptographic hash.
@@ -122,9 +134,11 @@ function stateChecksum(sim) {
 //   seed      the server's random seed;
 //   version   the archive manifest's version;
 //   catalog   the unit catalog read from this browser's archives;
+//   kind      the simulation's kind: "engine" or "script";
 //   engine    the simulation's code (for battle.js, its source text).
-function startState({ map, settings, seed, version, catalog, engine }) {
+function startState({ map, settings, seed, version, catalog, kind, engine }) {
   return {
+    kind: String(kind || "script"),
     map: stableHash(String(map)),
     settings: stableHash(stableJSON(settings)),
     seed: String(seed),
@@ -145,11 +159,31 @@ function startDifferences(a, b) {
 function lockstep(sim, { interval = CHECKSUM_INTERVAL, onStep = null } = {}) {
   const pending = [],
     unsent = [],
+    // Checksum ticks whose digest the simulation has not given yet.
+    owed = [],
     made = new Map();
   let limit = 0,
     late = null;
-  const sum = () =>
-    typeof sim.checksum === "function" ? sim.checksum() : stateChecksum(sim);
+  const sum = (tick) =>
+    typeof sim.checksum === "function"
+      ? sim.checksum(tick)
+      : stateChecksum(sim);
+  const keep = (tick, value) => {
+    unsent.push([tick, value]);
+    made.set(tick, value);
+    if (made.size > KEPT_CHECKSUMS) made.delete(made.keys().next().value);
+  };
+  // Moves the digests that have arrived since, in tick order.
+  const collect = () => {
+    while (owed.length) {
+      const value = sum(owed[0]);
+      if (value === undefined) break;
+      keep(owed.shift(), value);
+    }
+  };
+  const behind = () =>
+    typeof sim.settled === "number" &&
+    sim.tick - sim.settled >= UNSETTLED_STEPS;
   return {
     sim,
     // Orders of the log, in its order. An order whose tick has passed
@@ -169,7 +203,7 @@ function lockstep(sim, { interval = CHECKSUM_INTERVAL, onStep = null } = {}) {
     // each order before the step that reaches its tick. Returns the steps.
     advance(steps = CATCH_UP_STEPS) {
       let n = 0;
-      while (late === null && n < steps && sim.tick < limit) {
+      while (late === null && n < steps && sim.tick < limit && !behind()) {
         while (pending.length && pending[0][0] <= sim.tick + 1)
           sim.apply(pending.shift());
         if (sim.winner !== null) break;
@@ -177,16 +211,17 @@ function lockstep(sim, { interval = CHECKSUM_INTERVAL, onStep = null } = {}) {
         n++;
         if (onStep) onStep(sim);
         if (sim.tick % interval === 0) {
-          const value = sum();
-          unsent.push([sim.tick, value]);
-          made.set(sim.tick, value);
-          if (made.size > KEPT_CHECKSUMS) made.delete(made.keys().next().value);
+          owed.push(sim.tick);
+          collect();
         }
       }
       return n;
     },
     // The checksums not yet sent, oldest first; sent() drops them.
-    report: (max = REPORT_CHECKSUMS) => unsent.slice(0, max),
+    report(max = REPORT_CHECKSUMS) {
+      collect();
+      return unsent.slice(0, max);
+    },
     sent(count) {
       unsent.splice(0, count);
     },
@@ -221,7 +256,8 @@ function lockstepLink(sim, { post, start, revision, version, onStep }) {
       const sums = lock.report();
       const r = await post("/turn", {
         cursor,
-        tick: sim.tick,
+        // Where this browser's state is: the server's clock waits for it.
+        tick: Math.min(sim.tick, sim.settled ?? sim.tick),
         sums,
         revision,
         version,
@@ -241,6 +277,7 @@ function lockstepLink(sim, { post, start, revision, version, onStep }) {
 if (typeof module !== "undefined")
   module.exports = {
     CHECKSUM_INTERVAL,
+    UNSETTLED_STEPS,
     stableHash,
     stableJSON,
     stateChecksum,

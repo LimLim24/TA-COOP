@@ -5,10 +5,14 @@
 // the player's own archives: the map's features and its metal, the shots,
 // beams and explosions of the weapons' own effects, the wrecks the dead
 // leave, the builders' nano-lathe spray, the units' sounds and the unit
-// information panel. It only draws and plays: the battle's rules
-// (battle.js) never read it. Shots there strike at once; here a shot flies
-// to its target at its weapon's speed and bursts there, so the picture
-// trails the rules by the flight.
+// information panel. It only draws and plays: the simulation never reads
+// it. With the script rules (battle.js) shots strike at once; here a shot
+// flies to its target at its weapon's speed and bursts there, so the
+// picture trails the rules by the flight. With the engine's simulation
+// (engine_sim.js) the engine's own shots are drawn where the engine has
+// them and burst where they end, the dead are the units it removed, and
+// the features, wrecks among them, are the ones it reports: engineEvents
+// below maps its events onto the same shots, bursts and builders.
 
 // Game ticks a second, the unit GAF frame durations and particle steps
 // are counted in.
@@ -48,6 +52,11 @@ const SHOT_LIMIT = 800,
 // no duration.
 const FLIGHT_LIMIT = 1.5,
   BEAM_SECONDS = 0.12;
+// An engine shot is drawn ahead of its last reported place by its velocity
+// for at most these game ticks (the state arrives a battle tick, three game
+// ticks, at a time), and is let go after this many seconds unreported.
+const ENGINE_SHOT_LEAD = 3,
+  ENGINE_SHOT_SECONDS = 10;
 
 function battlefieldView(p, sim, me, catalog, difficulty) {
   const field = p.battlefield?.width ? p.battlefield : null;
@@ -59,6 +68,7 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
     const n = parseFloat(v);
     return Number.isFinite(n) ? n : fallback;
   };
+  const engine = sim.kind === "engine";
   const shots = [],
     bursts = [],
     particles = [],
@@ -225,75 +235,75 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
     if (weapon.soundhit) taSounds.play(weapon.soundhit, inView(at));
   }
 
-  // One battle tick's events: the shots fired, the dead, the builders at
-  // work and what they finished.
-  function step() {
+  // A shot leaving `from` for `to`; `track`, an engine shot, gives where
+  // it is as it flies.
+  function fire(weapon, from, to, track = null) {
     const t = now();
-    for (const [u, target, , k] of sim.shots) {
-      const id = u.t.weapons[k ?? 0]?.id;
-      const weapon = effects?.weapons?.[id] || null;
-      if (!sim.visible(u, me) && !sim.visible(target, me)) continue;
-      const from = { x: u.x, y: u.y },
-        to = { x: target.x, y: target.y };
-      const distance = Math.hypot(to.x - from.x, to.y - from.y);
-      const type = weapon ? num(weapon.rendertype) : RENDER.laser;
-      const beam = weapon ? num(weapon.beamweapon) !== 0 : true;
-      const speed = Math.max(60, num(weapon?.weaponvelocity, 400));
-      const flight = beam
-        ? Math.max(0.05, num(weapon?.duration, BEAM_SECONDS))
-        : Math.min(FLIGHT_LIMIT, Math.max(0.05, distance / speed));
-      shots.push({
-        from,
-        to,
-        weapon,
-        type,
-        beam,
-        start: t,
-        flight,
-        speed,
-        ballistic: num(weapon?.ballistic) !== 0,
-        heading: headingOf(to.x - from.x, to.y - from.y),
-        colour: weapon ? effects.colours?.[num(weapon.color)] : null,
-        colour2:
-          weapon && num(weapon.color2)
-            ? effects.colours?.[num(weapon.color2)]
-            : null,
+    const distance = Math.hypot(to.x - from.x, to.y - from.y);
+    const type = weapon ? num(weapon.rendertype) : RENDER.laser;
+    const beam = weapon ? num(weapon.beamweapon) !== 0 : true;
+    const speed = Math.max(60, num(weapon?.weaponvelocity, 400));
+    const flight = beam
+      ? Math.max(0.05, num(weapon?.duration, BEAM_SECONDS))
+      : Math.min(FLIGHT_LIMIT, Math.max(0.05, distance / speed));
+    shots.push({
+      from,
+      to,
+      weapon,
+      type,
+      beam,
+      track,
+      start: t,
+      flight,
+      speed,
+      ballistic: num(weapon?.ballistic) !== 0,
+      heading: headingOf(to.x - from.x, to.y - from.y),
+      colour: weapon ? effects.colours?.[num(weapon.color)] : null,
+      colour2:
+        weapon && num(weapon.color2)
+          ? effects.colours?.[num(weapon.color2)]
+          : null,
+    });
+    if (shots.length > SHOT_LIMIT) shots.shift();
+    if (weapon?.soundstart) taSounds.play(weapon.soundstart, inView(from));
+  }
+  // A unit that died: its ExplodeAs burst and, with the script rules, its
+  // wreck (the engine reports its wrecks among its features).
+  function died(u) {
+    const info = effects?.units?.[u.name];
+    // The rules keep no cause of death, so every unit bursts as its
+    // ExplodeAs weapon, a self-destruct too.
+    const weapon =
+      effects?.weapons?.[String(info?.explodeas || "").toLowerCase()];
+    if (weapon) explode(weapon, u);
+    else bursts.push({ x: u.x, y: u.y, start: now() });
+    // A finished unit leaves its wreck (Corpse); a frame leaves none.
+    const corpse = info?.corpse?.toLowerCase();
+    const def = corpse && effects.features?.[corpse];
+    if (!engine && u.done && def) {
+      wrecks.push({
+        x: u.x,
+        y: u.y,
+        def,
+        heading: u.speed ? headingOf(u.dx, u.dy) : 0,
+        name: corpse,
       });
-      if (shots.length > SHOT_LIMIT) shots.shift();
-      if (weapon?.soundstart) taSounds.play(weapon.soundstart, inView(from));
+      if (wrecks.length > WRECK_LIMIT) wrecks.shift();
     }
-    for (const u of sim.dead) {
-      const info = effects?.units?.[u.name];
-      // The rules keep no cause of death, so every unit bursts as its
-      // ExplodeAs weapon, a self-destruct too.
-      const weapon =
-        effects?.weapons?.[String(info?.explodeas || "").toLowerCase()];
-      if (weapon) explode(weapon, u);
-      else bursts.push({ x: u.x, y: u.y, start: now() });
-      // A finished unit leaves its wreck (Corpse); a frame leaves none.
-      const corpse = info?.corpse?.toLowerCase();
-      const def = corpse && effects.features?.[corpse];
-      if (u.done && def) {
-        wrecks.push({
-          x: u.x,
-          y: u.y,
-          def,
-          heading: u.speed ? headingOf(u.dx, u.dy) : 0,
-          name: corpse,
-        });
-        if (wrecks.length > WRECK_LIMIT) wrecks.shift();
-      }
-    }
-    // Builders at work: a mobile builder at its frame, a factory at its
-    // build; and the builds they finish.
+  }
+  // Builders at work: a mobile builder at its frame, a factory at its
+  // build; and the builds they finish.
+  function work() {
     builders.clear();
     for (const u of sim.units) {
       if (!u.t.builder || !u.done) continue;
       let target = null,
         work = null;
       const order = u.queue[0];
-      if (u.speed && order?.op === "build" && order.frame) {
-        const frame = sim.live(order.frame);
+      // The engine names a mobile builder's frame (engine_sim.js).
+      const building = u.building ?? (order?.op === "build" ? order.frame : 0);
+      if (u.speed && building) {
+        const frame = sim.live(building);
         if (frame && !frame.done) {
           const s = sim.site(frame.t, frame);
           target = s;
@@ -321,6 +331,84 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
       if (target && sim.visible(u, me)) builders.set(u.id, { u, target });
     }
   }
+  // One battle tick's events with the script rules: the shots fired, the
+  // dead, the builders at work and what they finished.
+  function step() {
+    if (engine) return;
+    for (const [u, target, , k] of sim.shots) {
+      const id = u.t.weapons[k ?? 0]?.id;
+      if (!sim.visible(u, me) && !sim.visible(target, me)) continue;
+      fire(
+        effects?.weapons?.[id] || null,
+        { x: u.x, y: u.y },
+        { x: target.x, y: target.y },
+      );
+    }
+    for (const u of sim.dead) died(u);
+    work();
+  }
+  // The engine's events since its last state (engine_sim.js observe): its
+  // shots fired and gone, the units it removed, then the builders.
+  function engineEvents(events) {
+    for (const shot of events.fired) {
+      const seen =
+        sim.visible({ ...shot.from, i: shot.i }, me) ||
+        sim.visible({ x: shot.x, y: shot.y }, me);
+      if (!seen) continue;
+      fire(effects?.weapons?.[shot.weapon] || null, shot.from, shot.to, shot);
+    }
+    for (const shot of events.gone) {
+      const at = shots.findIndex((s) => s.track === shot);
+      if (at < 0) continue;
+      const [s] = shots.splice(at, 1);
+      explode(s.weapon, { x: shot.x, y: shot.y });
+    }
+    for (const u of events.died) if (sim.visible(u, me)) died(u);
+    work();
+  }
+  if (engine) sim.observe(engineEvents);
+
+  // The features to draw: the map's, or the engine's as they stand now,
+  // each once at its first plot, as [kind def, plot x, plot z, lift].
+  const kindByName = new Map();
+  for (const def of kinds)
+    if (def?.name) kindByName.set(def.name.toLowerCase(), def);
+  const liftAt = new Map();
+  for (const [, cx, cz, lift] of field?.features || [])
+    liftAt.set(cx + "," + cz, lift);
+  let engineFeatures = [],
+    engineFeaturesFrom = null;
+  function placedFeatures() {
+    if (!engine)
+      return (field?.features || []).map(([kind, cx, cz, lift]) => [
+        kinds[kind],
+        cx,
+        cz,
+        lift,
+      ]);
+    if (engineFeaturesFrom === sim.featureRevision) return engineFeatures;
+    // A feature covers its footprint's plots, each reported; a plot's
+    // feature starts there unless an earlier one of the same name covers it.
+    const covered = new Set(),
+      out = [];
+    for (const f of sim.features) {
+      const cx = (f.x - 8) / 16,
+        cz = (f.y - 8) / 16;
+      const key = cx + "," + cz;
+      if (covered.has(key)) continue;
+      const name = String(f.name || "").toLowerCase();
+      const def = kindByName.get(name) || effects?.features?.[name];
+      if (!def) continue;
+      const fx = Math.max(1, num(def.footprintx, 1)),
+        fz = Math.max(1, num(def.footprintz, 1));
+      for (let z = 0; z < fz; z++)
+        for (let x = 0; x < fx; x++) covered.add(cx + x + "," + (cz + z));
+      out.push([def, cx, cz, liftAt.get(key) || 0]);
+    }
+    engineFeatures = out;
+    engineFeaturesFrom = sim.featureRevision;
+    return out;
+  }
 
   // Features, wrecks and the metal map, under the units.
   // Screen points of map points or numbers, for the view.
@@ -344,9 +432,8 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
       top = v.y - h / scale / 2 - 64,
       bottom = v.y + h / scale / 2 + 96;
     let drawn = 0;
-    if (field)
-      for (const [kind, cx, cz, lift] of field.features) {
-        const def = kinds[kind];
+    if (field || engine)
+      for (const [def, cx, cz, lift] of placedFeatures()) {
         if (!def) continue;
         const mx = cx * 16 + num(def.footprintx) * 8,
           my = cz * 16 + num(def.footprintz) * 8 - lift;
@@ -417,27 +504,53 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
     for (let j = shots.length - 1; j >= 0; j--) {
       const s = shots[j];
       const age = t - s.start;
-      if (age >= s.flight) {
-        shots.splice(j, 1);
-        explode(s.weapon, s.to);
-        continue;
-      }
-      const f = age / s.flight;
-      const dx = s.to.x - s.from.x,
+      let f, dx, dy, head, arc;
+      if (s.track) {
+        // An engine shot: where the engine last had it, carried on by its
+        // velocity; it bursts when the engine ends it (engineEvents).
+        if (age > ENGINE_SHOT_SECONDS) {
+          shots.splice(j, 1);
+          continue;
+        }
+        const k = Math.min(
+          ENGINE_SHOT_LEAD,
+          ((performance.now() - s.track.seen) / 1000) * FX_TICKS_PER_SECOND,
+        );
+        head = { x: s.track.x + s.track.vx * k, y: s.track.y + s.track.vy * k };
+        const total = Math.hypot(s.to.x - s.from.x, s.to.y - s.from.y) || 1;
+        f = Math.min(
+          0.999,
+          Math.hypot(head.x - s.from.x, head.y - s.from.y) / total,
+        );
+        // A beam runs from its origin; anything else trails its velocity.
+        dx = s.beam ? head.x - s.from.x : s.track.vx * ENGINE_SHOT_LEAD * 4;
+        dy = s.beam ? head.y - s.from.y : s.track.vy * ENGINE_SHOT_LEAD * 4;
+        arc = 0;
+      } else {
+        if (age >= s.flight) {
+          shots.splice(j, 1);
+          explode(s.weapon, s.to);
+          continue;
+        }
+        f = age / s.flight;
+        dx = s.to.x - s.from.x;
         dy = s.to.y - s.from.y;
-      const head = {
-        x: s.from.x + dx * (s.beam ? 1 : f),
-        y: s.from.y + dy * (s.beam ? 1 : f),
-      };
-      const arc = s.ballistic
-        ? Math.sin(Math.PI * f) * Math.hypot(dx, dy) * 0.2
-        : 0;
+        head = {
+          x: s.from.x + dx * (s.beam ? 1 : f),
+          y: s.from.y + dy * (s.beam ? 1 : f),
+        };
+        arc = s.ballistic
+          ? Math.sin(Math.PI * f) * Math.hypot(dx, dy) * 0.2
+          : 0;
+      }
       if (s.type === RENDER.laser || !s.weapon) {
         // A laser runs from where it is back toward its origin, the
         // secondary colour beside it (ProjectileRender::laser).
-        const length = s.beam
+        const length = s.track
           ? 1
-          : Math.min(1, (s.speed * 0.04) / Math.hypot(dx, dy));
+          : s.beam
+            ? 1
+            : Math.min(1, (s.speed * 0.04) / Math.hypot(dx, dy));
         const tail = {
           x: head.x - dx * (s.beam ? 1 : length),
           y: head.y - dy * (s.beam ? 1 : length),
@@ -738,7 +851,10 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
     },
     status: () => ({
       ...counts,
-      featuresPlaced: field?.features.length || 0,
+      featuresPlaced: engine
+        ? placedFeatures().length
+        : field?.features.length || 0,
+      engine,
       shotsLive: shots.length,
       wrecks: wrecks.length,
       wreckAt: wrecks.length ? [wrecks[0].x, wrecks[0].y] : null,
@@ -746,3 +862,5 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
     }),
   };
 }
+
+if (typeof module !== "undefined") module.exports = { battlefieldView };

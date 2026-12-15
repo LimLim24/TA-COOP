@@ -611,8 +611,9 @@
     { id: "musicPanel", hidden: true },
     make("h2", { textContent: "Music" }),
     ui.status,
-    make("label", {}, "Volume ", ui.volume),
-    make("label", {}, ui.mute, " Mute"),
+    // The units' sounds (sounds.js) follow the same volume and mute.
+    make("label", {}, "Volume, music and sounds ", ui.volume),
+    make("label", {}, ui.mute, " Mute music and sounds"),
     make("div", { className: "musicRow" }, ui.folder, ui.files),
     make("div", { className: "musicRow" }, ui.play, ui.nextButton, ui.stop),
     make("details", {}, make("summary", { textContent: "Tracks" }), ui.list),

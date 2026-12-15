@@ -29,6 +29,7 @@ ORDER = dict(op="move", ids=[1, 2], point=[300, 900], kind="")
 def start(battle, **changes):
     return dict(
         dict(
+            kind="engine",
             map="1a2b",
             settings="3c4d",
             seed=str(battle.seed),
@@ -159,6 +160,14 @@ class BattleTests(unittest.TestCase):
         for name in ("map", "archive version", "simulation code"):
             self.assertIn(name, battle.refused)
         self.assertIn("map, archive version and simulation code differ", battle.refused)
+        # One computer on the engine's simulation and the other on the
+        # script rules: refused with its own message.
+        battle = Battle(dict(SETTINGS), self.now)
+        battle.agree("host", start(battle))
+        battle.agree("guest", start(battle, kind="script"))
+        self.assertIn("engine's simulation", battle.refused)
+        self.assertIn("script rules", battle.refused)
+        self.assertFalse(battle.agreed)
         # A seed not the battle's is refused at once, alone too.
         battle = Battle(dict(SETTINGS), self.now, ("host",))
         battle.agree("host", start(battle, seed=str(battle.seed + 1)))

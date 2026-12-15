@@ -57,7 +57,13 @@ function playBattle(p, c) {
       seed: c.seed,
       version,
       catalog: p.scenario.catalog,
-      engine: String(battleSimulation) + String(unitType),
+      kind: sim.kind,
+      engine:
+        String(battleSimulation) +
+        String(unitType) +
+        (sim.kind === "engine"
+          ? String(engineSimulation) + String(engineOrdersFor)
+          : ""),
     }),
     // Music: the combat mood and the end of the match (public/music.js).
     onStep: (s) => {

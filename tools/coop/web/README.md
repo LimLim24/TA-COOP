@@ -85,8 +85,18 @@ when the page has music, otherwise **Sound** under the commands. The panel
 under the selection shows a single unit's picture, name, description,
 health, economy, weapons and what it builds.
 
-Not in the browser yet: D-gun, reclaim, repair, assist, capture, load and
-unload, cloak, on and off, area orders and the megamap.
+On the engine's simulation (below) the battlefield shows the engine's own
+state through the same drawing (`public/fx.js`; `engine_sim.js` hands it
+what changed with each state): its shots where the engine has them, each
+burst where the engine ends it; the units it removed bursting; and its
+features as it reports them, so a wreck is the engine's own, blocks
+movement and can be reclaimed, and a reclaimed tree disappears. With the
+script rules shots fly from the shooter to the target and wrecks are
+drawn only.
+
+Not in the browser yet: assist, load and unload, cloak, on and off, area
+orders and the megamap; with the script rules also D-gun, reclaim, repair
+and capture.
 
 **Engine simulation.** When the room serves the engine module
 (`engine/build.sh` builds it; `server.py --engine` and the launcher's room
@@ -97,7 +107,14 @@ terrain, metal map, weapons, unit scripts, economy and the built-in
 computer player, and the page draws its state each frame. D (D-gun), E
 (reclaim), R (repair) and C (capture) then work too. Without the module, or
 when it cannot start, the battle plays the simplified rules below. Both
-have the interface documented at the top of `public/engine_sim.js`.
+have the interface documented at the top of `public/engine_sim.js`. Both
+human seats of a two-player battle are seated in the engine as players on
+this machine: in lockstep every browser plays every player's units, and
+the engine runs some rules (retaliation, paralysis, the computer's
+reports) only for players on this machine or the computer. A player of
+another machine would skip them in every browser alike, so the seating
+changes no result between the browsers; it keeps the guest's units under
+the same rules as the host's.
 
 **Compatibility.** The script rules stay simplified and do not match the engine:
 units move in straight lines with no pathfinding, collisions, terrain
@@ -127,11 +144,19 @@ clock.
   browser's future. Every browser's simulation acts on an order only for
   units that seat owns. The server knows no units, so it cannot refuse an
   order that names another seat's units; both simulations ignore them alike.
-- Before tick zero each seat reports its starting state: hashes of the map,
-  the battle settings, the archive version, the unit catalog read from its
-  own archives and the simulation's code, and the server's random seed. The
+- Before tick zero each seat reports its starting state: the kind of
+  simulation (the engine's or the script rules), hashes of the map, the
+  battle settings, the archive version, the unit catalog read from its own
+  archives and the simulation's code, and the server's random seed. The
   clock stays at zero until both agree. If they differ the battle does not
-  start, and both players see a message that names what differs.
+  start, and both players see a message that names what differs; one
+  browser on the engine and the other on the script rules gets its own
+  message.
+- On the engine's simulation the checksum is the state digest a saved game
+  carries, made in the worker after each tick. It arrives a moment after
+  the step, and the browser sends it when it has. The browser reports the
+  tick its engine has reached, so the clock waits for a slow engine, and
+  steps at most 30 ticks ahead of it.
 - The clock runs at most 15 ticks ahead of the slower browser, so the faster
   one waits and says for whom. A browser that falls behind, or reloads and
   replays the battle from its start, steps up to 240 ticks a request until
@@ -237,7 +262,15 @@ window and no console: choose the archive folder and **Host online**, then
 first use the window shows Tailscale's Funnel approval address and a button
 that opens it. The launcher checks existing routes, chooses free HTTPS port
 10000 or 8443 and runs a foreground [Funnel](https://tailscale.com/docs/features/tailscale-funnel)
-to a temporary loopback port. The login page is publicly reachable.
+to a loopback port. The login page is publicly reachable.
+
+Every room the launcher opens listens on loopback port 47816 while it is
+free (`room.py`), and on another free port only when something else holds
+it. A browser keeps the archives it prepared for each address and checks
+them against the manifest's version, which comes from the reader and the
+archives' names, sizes and block hashes alone. So a second room on the
+same folder, single player or local preview, finds its 850 MB already
+prepared instead of copying them again.
 If both ports are occupied the launcher stops. It never resets Serve.
 
 Copy **Guest link** in full, including everything after the hash. Send the

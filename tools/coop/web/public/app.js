@@ -542,6 +542,8 @@ function battleState(s) {
   el("field").classList.toggle("battling", on);
   if (!on) {
     window.TaMusic?.setScene("menu");
+    // The engine's match ends with the battle.
+    game?.sim?.close?.();
     game = null;
     el("hint").textContent = "";
     return;
@@ -553,7 +555,10 @@ function battleState(s) {
   )
     return;
   try {
-    // The engine's simulation when it starts, else the script's.
+    // The engine's simulation when it starts, else the script's. A battle
+    // made again (a resync or a restart) ends the last one's engine match
+    // first, so none of its steps reach the new one.
+    game?.sim?.close?.();
     const settings = { ...s.battle.settings, seed: s.battle.seed, solo },
       started = playBattle(mapData, settings);
     game = started;

@@ -47,7 +47,13 @@
 //                   faces) }; the engine's also carry `engine`, the
 //                   snapshot record (engine_host.js: heading, pieces...).
 //   shots           [from {x, y, i}, to {x, y}] pairs drawn this tick.
-//   features        The engine's map features { x, y, type, name }, or [].
+//   features        The engine's map features { x, y, type, name }, one
+//                   a plot they cover (x, y the plot's centre), or [].
+//   observe(fn)     The engine's only: fn(events) runs each time new state
+//                   arrives, with what happened since the last: shots
+//                   fired, shots gone (they burst where they were last),
+//                   units gone (died) and the names of the shots' weapons.
+//                   public/fx.js draws and sounds the battle from it.
 //   banks           Per army { m, e, mCap, eCap }; the engine's also mIncome,
 //                   eIncome per second.
 //   winner          null, or the winning team (0 the host's).
@@ -117,22 +123,29 @@ function scriptSimulation(p, c) {
   const sim = battleSimulation(p, c);
   const sums = new Map();
   const step = sim.step;
-  return Object.assign(sim, {
+  Object.assign(sim, {
     kind: "script",
     ready: Promise.resolve(true),
     orders: [],
     features: [],
     step() {
       step();
-      sums.set(sim.tick, scriptChecksum(sim));
+      // lockstep.js's digest of the whole state when the page has it.
+      sums.set(
+        sim.tick,
+        typeof stateChecksum === "function"
+          ? stateChecksum(sim)
+          : scriptChecksum(sim),
+      );
     },
     checksum: (tick) => sums.get(tick),
-    get settled() {
-      return sim.tick;
-    },
     whenSettled: () => Promise.resolve(),
     close() {},
   });
+  // A getter (Object.assign would copy its value once): the script's
+  // state is always at its tick.
+  Object.defineProperty(sim, "settled", { get: () => sim.tick });
+  return sim;
 }
 
 function makeSimulation(p, c) {
@@ -207,6 +220,10 @@ function engineSimulation(p, c, post) {
 
   let names = [],
     featureTypes = {},
+    // The section name of each weapon reference a shot carried.
+    weaponKeys = {},
+    // Counts the features' changes.
+    featureRevision = 0,
     tick = 0,
     settled = 0,
     winner = null,
@@ -220,7 +237,13 @@ function engineSimulation(p, c, post) {
     byId = new Map(),
     sums = new Map(),
     settledWaits = [],
-    batches = [];
+    batches = [],
+    // Shots in flight by their identity (shotKey), and who watches.
+    flying = new Map(),
+    observers = [];
+  // A shot's identity across snapshots: its weapon, where and when it was
+  // fired.
+  const shotKey = (s) => s.weapon + ":" + s.ox + ":" + s.oy + ":" + s.fired;
   let pending = [];
   const banks = [0, 1, 2].map(() => ({
     m: 0,
@@ -235,10 +258,13 @@ function engineSimulation(p, c, post) {
   function take(words) {
     const state = decodeEngineSnapshot(words);
     const seen = new Set();
+    const events = { fired: [], gone: [], died: [], weapons: weaponKeys };
     units.length = 0;
     for (const e of state.units) {
       const name = String(names[e.type] || "").toLowerCase();
       let u = byId.get(e.id);
+      // A slot that holds another unit now: the one before died.
+      if (u && u.name !== name) events.died.push(u);
       if (!u || u.name !== name) {
         const t = typeOf(name);
         u = { id: e.id, name, t, title: t.title, queue: [], builds: [] };
@@ -275,19 +301,60 @@ function engineSimulation(p, c, post) {
       });
       units.push(u);
     }
-    for (const id of byId.keys()) if (!seen.has(id)) byId.delete(id);
-    for (const u of units)
+    for (const [id, u] of byId)
+      if (!seen.has(id)) {
+        byId.delete(id);
+        events.died.push(u);
+      }
+    for (const u of units) {
       if (u.engine.builtBy) {
         const factory = byId.get(u.engine.builtBy);
         if (factory) factory.making = { kind: u.name, progress: u.progress };
       }
+      // A mobile builder's frame: the unfinished unit its order names.
+      const aim =
+        u.speed && u.t.builder ? byId.get(u.engine.orderTarget) : null;
+      u.building = aim && aim !== u && !aim.done ? aim.id : 0;
+      // An extractor's metal, as the panel shows it.
+      u.metalMake =
+        u.t.metalMake + (u.done ? rules.extraction(u.t, u.x, u.y) : 0);
+    }
     shots.length = 0;
-    for (const s of state.shots)
+    const flown = new Set();
+    for (const s of state.shots) {
       shots.push([
         { x: s.x - s.vx * 3, y: s.y - s.vy * 3, i: armyOf(s.owner) },
         { x: s.x, y: s.y },
       ]);
+      const key = shotKey(s);
+      flown.add(key);
+      const known = flying.get(key);
+      // The same object while it flies, so what draws it follows it.
+      const shot = known || {
+        key,
+        weapon: weaponKeys[s.weapon] || "",
+        i: armyOf(s.owner),
+        from: { x: s.ox, y: s.oy },
+        to: { x: s.tx, y: s.ty },
+      };
+      Object.assign(shot, {
+        x: s.x,
+        y: s.y,
+        height: s.height,
+        vx: s.vx,
+        vy: s.vy,
+        seen: performance.now(),
+      });
+      flying.set(key, shot);
+      if (!known) events.fired.push(shot);
+    }
+    for (const [key, shot] of flying)
+      if (!flown.has(key)) {
+        flying.delete(key);
+        events.gone.push(shot);
+      }
     if (state.features) {
+      featureRevision++;
       features.length = 0;
       for (const f of state.features)
         features.push({ ...f, name: featureTypes[f.type] || "" });
@@ -321,6 +388,7 @@ function engineSimulation(p, c, post) {
           )
             winner = 1 - t;
     }
+    for (const fn of observers) fn(events);
   }
   function settle(to) {
     settled = to;
@@ -346,6 +414,7 @@ function engineSimulation(p, c, post) {
         if (closed) return;
         if (reply.error) return failed(reply.error);
         for (const [t, digest] of reply.digests) sums.set(t, digest);
+        Object.assign(weaponKeys, reply.weapons);
         take(reply.words);
         settle(sent.at(-1).tick);
         if (winner === null) flush();
@@ -389,6 +458,8 @@ function engineSimulation(p, c, post) {
     typeOf,
     site,
     side: rules.side,
+    extraction: rules.extraction,
+    observe: (fn) => observers.push(fn),
     objective: rules.objective,
     goal: rules.goal,
     fallback: false,
@@ -448,6 +519,9 @@ function engineSimulation(p, c, post) {
     },
     get settled() {
       return settled;
+    },
+    get featureRevision() {
+      return featureRevision;
     },
     get winner() {
       return winner;

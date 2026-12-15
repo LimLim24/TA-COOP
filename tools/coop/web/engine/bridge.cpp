@@ -104,13 +104,13 @@ constexpr int32_t start_as_game = 2;
 constexpr int32_t header_words = 12;
 constexpr int32_t player_words = 10;
 constexpr int32_t unit_words = 40;
-constexpr int32_t projectile_words = 8;
+constexpr int32_t projectile_words = 12;
 constexpr int32_t feature_words = 3;
 constexpr int32_t piece_words = 8;
 constexpr int32_t route_points = 4;
 constexpr int32_t queue_entries = 4;
 constexpr int32_t pieces_per_unit = 64;
-constexpr int32_t snapshot_version = 1;
+constexpr int32_t snapshot_version = 2;
 // Bits of a unit record's state word.
 constexpr int32_t unit_frame = 1;          // a frame not yet finished
 constexpr int32_t unit_has_movement = 2;   // it has a movement object
@@ -1496,6 +1496,21 @@ OA_WEB_EXPORT const char* oa_web_type_name(int32_t type) {
     return (*session.type_names)[static_cast<std::size_t>(type)].c_str();
 }
 
+/// A weapon's section name in its weapon file, as a shot names it.
+///
+/// @param weapon the shot's weapon reference (World's weapon tables)
+/// @return the name, or "" for none
+OA_WEB_EXPORT const char* oa_web_weapon_key(int32_t weapon) {
+    if (session.match == nullptr || weapon <= 0)
+        return "";
+    const World& world = session.match->state();
+    const WeaponDef* def = world_weapon_def(&world, static_cast<oa_ref32>(weapon));
+    if (def == nullptr)
+        return "";
+    session.text.assign(def->key, strnlen(def->key, sizeof def->key));
+    return session.text.c_str();
+}
+
 /// A feature type's name, as its feature file gives it.
 OA_WEB_EXPORT const char* oa_web_feature_name(int32_t feature) {
     if (session.match == nullptr)
@@ -1571,7 +1586,8 @@ OA_WEB_EXPORT int32_t oa_web_map_height() {
 /// count), pieces, the first piece's index and their count, and the head
 /// order's first parameter (the type a builder builds) and phase.
 /// Then per shot (projectile_words): x, y, z, velocity x and z (16.16 a
-/// tick), owner, target x and z.
+/// tick), owner, target x and z, its weapon (oa_web_weapon_key), where it
+/// was fired (x and z) and the game tick it was fired at.
 /// Then per feature (feature_words): cell x, cell z, feature type.
 /// Then per piece (piece_words): translation x, y, z (16.16), rotations
 /// xy, xz and yz (65536 a turn), flags, the model object's index.
@@ -1748,7 +1764,11 @@ OA_WEB_EXPORT const int32_t* oa_web_snapshot(int32_t flags) {
              static_cast<int32_t>(shot.velocity.z),
              shot.owner_index,
              static_cast<int32_t>(shot.target.x) >> 16,
-             static_cast<int32_t>(shot.target.z) >> 16}
+             static_cast<int32_t>(shot.target.z) >> 16,
+             static_cast<int32_t>(shot.def),
+             static_cast<int32_t>(shot.origin.x) >> 16,
+             static_cast<int32_t>(shot.origin.z) >> 16,
+             static_cast<int32_t>(shot.created_tick)}
         );
         ++shot_count;
     }

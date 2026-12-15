@@ -7,6 +7,7 @@ from http.client import HTTPConnection
 import json
 from pathlib import Path
 import secrets
+import socket
 from tempfile import TemporaryDirectory
 import threading
 import unittest
@@ -348,6 +349,54 @@ class LocalRoomTests(unittest.TestCase):
             local.start(str(self.folder), "solo", lambda line: None)
         local.stop()
         self.assertIsNone(local.http)
+
+
+class RoomAddressTests(unittest.TestCase):
+    """A room started again keeps its address and its archive version.
+
+    A browser keeps the archives it prepared per address and checks them
+    against the manifest's version, so a second start reuses them.
+    """
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        (self.folder / "data.hpi").write_bytes(b"HAPI\x00\x00\x01\x00fixture")
+        self.wasm = self.folder / "reader.wasm"
+        self.wasm.write_bytes(b"fixture")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+
+    def start(self, mode):
+        launched = room.Room(self.wasm)
+        self.addCleanup(launched.stop)
+        launched.start(str(self.folder), mode, lambda line: None)
+        started = launched.http.server_port, launched.http.service.manifest["version"]
+        launched.stop()
+        return started
+
+    def test_second_start_reuses_the_address_and_version(self):
+        with patch.object(room, "ROOM_PORT", self.port):
+            starts = [self.start(mode) for mode in ("solo", "solo", "local")]
+        self.assertEqual(starts, [(self.port, starts[0][1])] * 3)
+
+    def test_busy_port(self):
+        with socket.socket() as busy, patch.object(room, "ROOM_PORT", self.port):
+            busy.bind(("127.0.0.1", self.port))
+            busy.listen()
+            port, _ = self.start("solo")
+        self.assertNotEqual(port, self.port)
+
+    def test_version_follows_the_files(self):
+        version = lambda: server.Service(
+            self.folder, None, "http://127.0.0.1:8085", self.wasm, solo=True
+        ).manifest["version"]
+        first = version()
+        self.assertEqual(version(), first)
+        (self.folder / "data.hpi").write_bytes(b"HAPI\x00\x00\x01\x00changed")
+        self.assertNotEqual(version(), first)
 
 
 class RoomMusicTests(unittest.TestCase):

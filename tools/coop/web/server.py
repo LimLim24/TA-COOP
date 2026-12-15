@@ -9,6 +9,7 @@ from hashlib import sha256
 from http.cookies import SimpleCookie, CookieError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import music as soundtrack
 from pathlib import Path
 import re
@@ -458,6 +459,10 @@ class Service:
 
 class RoomServer(ThreadingHTTPServer):
     """Bound resource use on the internet-facing launcher."""
+
+    # On Windows the address-reuse option lets a second server take a port
+    # another one is listening on; a busy port must fail there instead.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, *args, **kwargs):
         self.slots = threading.BoundedSemaphore(32)

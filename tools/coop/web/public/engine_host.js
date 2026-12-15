@@ -49,7 +49,7 @@ function decodeEngineSnapshot(words) {
   const floats = new Float32Array(words.buffer, words.byteOffset, words.length);
   const HEADER = 12,
     PLAYER = 10,
-    SHOT = 8,
+    SHOT = 12,
     FEATURE = 3;
   const UNIT = words[10],
     PIECE = words[11];
@@ -147,6 +147,13 @@ function decodeEngineSnapshot(words) {
       owner: words[at + 5],
       tx: words[at + 6],
       ty: words[at + 7],
+      // The shot's weapon (a reference the worker names, see weaponKey),
+      // where it was fired and when: together they tell one shot from
+      // another across snapshots.
+      weapon: words[at + 8],
+      ox: words[at + 9],
+      oy: words[at + 10],
+      fired: words[at + 11],
     });
   if (words[5]) {
     state.features = [];
@@ -207,6 +214,7 @@ function engineInterface(module) {
     typeCount: call("oa_web_type_count", "number", []),
     typeName: call("oa_web_type_name", "string", ["number"]),
     featureName: call("oa_web_feature_name", "string", ["number"]),
+    weaponKey: call("oa_web_weapon_key", "string", ["number"]),
     siteClear: call("oa_web_site_clear", "number", [
       "number",
       "number",
@@ -293,6 +301,8 @@ function engineInterface(module) {
       return names;
     },
     featureName: (feature) => api.featureName(feature),
+    // A shot's weapon, as its weapon file's section names it.
+    weaponKey: (weapon) => api.weaponKey(weapon),
     siteClear: (player, type, x, z) => !!api.siteClear(player, type, x, z),
     mapSize: () => ({ width: api.mapWidth(), height: api.mapHeight() }),
     // The snapshot's words, copied out of the module's memory.
@@ -465,7 +475,8 @@ function engineWorker(archives, get, reply) {
   let compiled = null,
     host = null,
     plan = null,
-    lastFeatures = "";
+    lastFeatures = "",
+    named = new Set();
   async function load() {
     if (typeof OaWebEngine === "undefined") importScripts("/engine.js");
     compiled ??= await WebAssembly.compileStreaming(get("/engine.wasm"));
@@ -507,6 +518,7 @@ function engineWorker(archives, get, reply) {
         for (const f of features)
           featureTypes[f.type] ??= engine.featureName(f.type);
         lastFeatures = "";
+        named = new Set();
         reply(
           {
             id,
@@ -540,7 +552,14 @@ function engineWorker(archives, get, reply) {
         lastFeatures = key;
         if (!changed || pieces)
           words = state((changed ? ENGINE_WANT_FEATURES : 0) | pieces);
-        reply({ id, words, digests }, [words.buffer]);
+        // The names of weapons whose shots appear for the first time.
+        const weapons = {};
+        for (const s of decodeEngineSnapshot(words).shots)
+          if (!named.has(s.weapon)) {
+            named.add(s.weapon);
+            weapons[s.weapon] = host.weaponKey(s.weapon).toLowerCase();
+          }
+        reply({ id, words, digests, weapons }, [words.buffer]);
       } else if (request.op === "close") {
         host?.close();
         host = null;

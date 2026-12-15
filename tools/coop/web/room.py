@@ -21,6 +21,20 @@ import time
 import music
 import server
 
+# The loopback port a room on this computer listens on while it is free.
+# A browser keeps the archives it prepared for each address (its
+# origin-private storage), so a room started again at the same address
+# finds the 850 MB already there instead of copying them again.
+ROOM_PORT = 47816
+
+
+def room_server():
+    """The room's HTTP server on ROOM_PORT, or on any free port when that one is busy."""
+    try:
+        return server.RoomServer(("127.0.0.1", ROOM_PORT), server.Handler)
+    except OSError:
+        return server.RoomServer(("127.0.0.1", 0), server.Handler)
+
 
 def choose_port(config):
     # Check nested foreground sessions too. Never replace an existing route.
@@ -144,7 +158,7 @@ class Room:
             for seat in server.SEATS
         }
         keys = {s: sha256(c.encode()).hexdigest() for s, c in codes.items()}
-        http = server.RoomServer(("127.0.0.1", 0), server.Handler)
+        http = room_server()
         with self.lock:
             self.http = http
         origin = f"http://127.0.0.1:{http.server_port}"
@@ -194,7 +208,7 @@ class Room:
         return dict(rows=rows, note=note, open=links["host"], seats=seats)
 
     def _start_solo(self, folder, say):
-        http = server.RoomServer(("127.0.0.1", 0), server.Handler)
+        http = room_server()
         with self.lock:
             self.http = http
         origin = f"http://127.0.0.1:{http.server_port}"
