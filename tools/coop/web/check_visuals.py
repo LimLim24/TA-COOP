@@ -63,7 +63,19 @@ def open_room(pw, chromium, link, profile):
     return browser, page, errors
 
 
+def close_menu(page):
+    """Leaves the main menu (public/menu.js) the room opens with."""
+    menu = page.locator("#taMenu")
+    try:
+        menu.wait_for(state="visible", timeout=5000)
+    except Exception:
+        return
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+
+
 def prepare(page, timeout=900000):
+    close_menu(page)
     page.click("#sync")
     expect(page.locator("#sync")).to_be_enabled(timeout=timeout)
     assert not page.inner_text("#error"), page.inner_text("#error")
@@ -225,6 +237,14 @@ def check_synthetic(chromium):
                 assert {"fxselect", "fxok", "fxboom"} <= played, played
                 assert played & {"fxzap", "fxshot"}, played
                 assert page.evaluate("() => taSounds.status().state") == "running"
+                # One volume for music and sounds: the music's (music.js).
+                levels = page.evaluate(
+                    """() => { const m = window.TaMusic, was = [m.volume, m.muted];
+                       m.volume = 0.25; const a = taSounds.status().level;
+                       m.muted = true; const b = taSounds.status().level;
+                       [m.volume, m.muted] = was; return [a, b, !!taSounds.control()]; }"""
+                )
+                assert levels == [0.25, 0, False], levels
                 status = page.evaluate(STATUS)
                 print(
                     "Field as ARM:",

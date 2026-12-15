@@ -73,7 +73,19 @@ def running(page):
     expect(page.locator("#result")).to_contain_text("×", timeout=30000)
 
 
+def close_menu(page):
+    """Leaves the main menu (public/menu.js) the room opens with."""
+    menu = page.locator("#taMenu")
+    try:
+        menu.wait_for(state="visible", timeout=5000)
+    except Exception:
+        return
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+
+
 def prepare(page):
+    close_menu(page)
     page.click("#sync")
     expect(page.locator("#sync")).to_be_enabled(timeout=1200000)
     assert "entries read locally" in page.inner_text("#report"), page.inner_text(

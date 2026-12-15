@@ -38,6 +38,17 @@ OWN = "game.sim.units.filter((u) => u.i === game.sim.owner(seat))"
 ENEMY = "game.sim.units.filter((u) => game.sim.team(u.i) !== game.sim.team(game.sim.owner(seat)))"
 
 
+def close_menu(page):
+    """Leaves the main menu (public/menu.js) the room opens with."""
+    menu = page.locator("#taMenu")
+    try:
+        menu.wait_for(state="visible", timeout=5000)
+    except Exception:
+        return
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+
+
 def shot(page, shots, name):
     path = shots / f"{name}.png"
     page.screenshot(path=str(path))
@@ -236,6 +247,7 @@ def main():
             page.goto(shown["open"]())
             page.wait_for_selector("#room", timeout=8000)
             started = time.monotonic()
+            close_menu(page)
             page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=1800000)
             print(

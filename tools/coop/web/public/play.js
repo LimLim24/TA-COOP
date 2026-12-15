@@ -46,7 +46,9 @@ function playBattle(p, c) {
     field = battlefieldView(p, sim, i, p.scenario.catalog, c.difficulty);
   // Orders reach the simulation only through the server's log, at the tick
   // it stamps; see lockstep.js.
-  const { solo: _, seed: __, ...settings } = c;
+  // The kind field says which simulation plays; `engine: false` only asks
+  // for the script rules.
+  const { solo: _, seed: __, engine: ___, ...settings } = c;
   const link = lockstepLink(sim, {
     post: api,
     revision,
