@@ -9,6 +9,7 @@ from hashlib import sha256
 from http.cookies import SimpleCookie, CookieError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import music as soundtrack
 from pathlib import Path
 import re
 import secrets
@@ -28,6 +29,7 @@ STATIC = {
     "/atlas.js": ("atlas.js", "text/javascript"),
     "/reader.js": ("reader.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
+    "/music.js": ("music.js", "text/javascript"),
 }
 SEATS = ("host", "guest")
 # A single-player launch link works once, within this many seconds of the
@@ -126,6 +128,7 @@ class Service:
         *,
         invites=None,
         solo=False,
+        music=None,
     ):
         self.invites = invites
         self.solo = solo is True
@@ -153,6 +156,11 @@ class Service:
             self.accounts = {}
         else:
             self.accounts = player_logins(origin, host, guest)
+        # The player's soundtrack stays on this computer: only a loopback room
+        # may serve it, to its own signed-in browsers.
+        if music is not None and (self.invites or self.accounts):
+            raise ValueError("Music is served only in a loopback room.")
+        self.music = soundtrack.scan_disc(music) if music is not None else {}
         self.cookie = (
             "__Host-ta_room"
             if self.accounts or self.invites
@@ -454,8 +462,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            # Pointers drawn from the game's cursors are data: images.
-            "default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            # Pointers drawn from the game's cursors are data: images. The
+            # player's own music plays from this room or from picked files.
+            "default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         )
         if cookie is not None:
             flags = (
@@ -581,10 +590,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in STATIC:
             file, mime = STATIC[self.path]
             return self.reply(200, (ROOT / "public" / file).read_bytes(), mime)
+        local_music = self.path == "/music" or self.path.startswith("/music/")
+        if local_music and (
+            service.invites or service.accounts or self.identity != "local"
+        ):
+            return self.reply(403, {})
         action = "/transfer" if self.path.startswith("/chunk/") else ""
         state = service.state(self.token(), self.identity, action)
         if not state:
             return self.reply(401, self.unsigned())
+        if local_music:
+            return self.music()
         if self.path == "/state":
             return self.reply(200, state)
         if self.path == "/manifest":
@@ -611,6 +627,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, block, "application/octet-stream")
         return self.reply(404, {})
 
+    def music(self):
+        """One track of the loopback room's music folder, by disc track number only."""
+        disc = self.server.service.music
+        if self.path == "/music":
+            return self.reply(200, soundtrack.listing(disc))
+        number = self.path[7:]
+        valid = number.isascii() and number.isdigit() and len(number) <= 2
+        path = disc.get(int(number)) if valid else None
+        try:
+            if not path or path.is_symlink():
+                raise OSError
+            with path.open("rb") as source:
+                body = source.read(soundtrack.MAX_TRACK_BYTES + 1)
+        except OSError:
+            return self.reply(404, {})
+        if len(body) > soundtrack.MAX_TRACK_BYTES:
+            return self.reply(404, {})
+        return self.reply(200, body, soundtrack.MIME[path.suffix.lower()])
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -621,6 +656,11 @@ def main():
     parser.add_argument("--origin")
     parser.add_argument("--host-login")
     parser.add_argument("--guest-login")
+    parser.add_argument(
+        "--music",
+        type=Path,
+        help="music folder for a loopback room (default: the --data folder's music folder)",
+    )
     parser.add_argument(
         "--wasm", type=Path, default=ROOT.parents[2] / "build-web/reader.wasm"
     )
@@ -639,6 +679,9 @@ def main():
         player_logins(origin, args.host_login, args.guest_login)
     except ValueError as error:
         parser.error(str(error))
+    if args.music and args.origin:
+        parser.error("Music is served only in a loopback room")
+    music = None if args.origin else args.music or soundtrack.music_folder(args.data)
     keys = json.loads(args.keys.read_text())
     if (
         set(keys) != set(SEATS)
@@ -648,7 +691,13 @@ def main():
         parser.error("Expected two distinct generated key hashes")
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as http:
         http.service = Service(
-            args.data, keys, origin, args.wasm, args.host_login, args.guest_login
+            args.data,
+            keys,
+            origin,
+            args.wasm,
+            args.host_login,
+            args.guest_login,
+            music=music,
         )
         print("TA-COOP archive prototype ready at", origin, flush=True)
         http.serve_forever()

@@ -688,6 +688,8 @@ function playBattle(p, c) {
             sim.apply(queue.shift());
           if (sim.winner !== null) break;
           sim.step();
+          // Music: the combat mood and the end of the match (public/music.js).
+          window.TaMusic?.battleStep(sim, i);
           if (sim.shots.length) lastShot = [sim.tick, sim.shots.slice()];
         }
       }

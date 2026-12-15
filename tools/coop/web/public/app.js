@@ -405,6 +405,7 @@ for (const type of ["pointerdown", "wheel", "keydown"])
 
 let mapData, lastState, game;
 function resetBattle() {
+  window.TaMusic?.setScene("menu");
   game = null;
   lastState = null;
   mapData = null;
@@ -477,6 +478,7 @@ function battleState(s) {
   if (!on) el("nextMission").hidden = true;
   el("field").classList.toggle("battling", on);
   if (!on) {
+    window.TaMusic?.setScene("menu");
     game = null;
     el("hint").textContent = "";
     return;
