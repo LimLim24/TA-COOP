@@ -41,7 +41,9 @@ const ORDER_RETRY_MS = 120;
 function playBattle(p, c) {
   const sim = makeSimulation(p, c),
     i = sim.owner(seat),
-    team = sim.team(i);
+    team = sim.team(i),
+    // Features, metal, effects, sounds and the unit panel (fx.js).
+    field = battlefieldView(p, sim, i, p.scenario.catalog, c.difficulty);
   // Orders reach the simulation only through the server's log, at the tick
   // it stamps; see lockstep.js.
   const { solo: _, seed: __, ...settings } = c;
@@ -58,7 +60,10 @@ function playBattle(p, c) {
       engine: String(battleSimulation) + String(unitType),
     }),
     // Music: the combat mood and the end of the match (public/music.js).
-    onStep: (s) => window.TaMusic?.battleStep(s, i),
+    onStep: (s) => {
+      field.step();
+      window.TaMusic?.battleStep(s, i);
+    },
   });
   let ids = [],
     primary = 0,
@@ -91,6 +96,7 @@ function playBattle(p, c) {
     hover,
     sim,
     link,
+    field,
     models: 0,
   };
   const own = () => sim.units.filter((u) => u.i === i);
@@ -119,6 +125,7 @@ function playBattle(p, c) {
   function select(list, keepPrimary = false) {
     ids = list.map((u) => u.id);
     if (!keepPrimary || !ids.includes(primary)) primary = ids[0] || 0;
+    if (ids.length) field.selected(lead());
     armed = placing = "";
     page = 0;
     refresh();
@@ -126,6 +133,7 @@ function playBattle(p, c) {
   }
   function order(op, at = [0, 0], extra = {}) {
     if (sim.winner !== null || !ids.length) return;
+    field.ordered(lead());
     post({
       ids: ids.slice(),
       op,
@@ -593,6 +601,7 @@ function playBattle(p, c) {
       atlas.repaint();
     };
     unitArt.preload();
+    field.mount(() => atlas.repaint());
     home();
     const first =
       selectable().find((u) => u.t.commander) ||
@@ -665,6 +674,7 @@ function playBattle(p, c) {
       btn.classList.toggle("placing", placing === t.name);
       btn.disabled = own().length >= c.limit;
     }
+    field.panel(el("unitInfo"), u, a.length);
   }
   // The builder's menu page: the build pictures of the units it builds,
   // with their names, costs and build times. Left click: a factory queues
@@ -811,6 +821,34 @@ function playBattle(p, c) {
       unitArt.HEADINGS;
     return { art, heading };
   }
+  // Whether the player's team sees each unit, as sim.visible decides, with
+  // the team's units sorted into squares of the map so each unit is held
+  // only to the viewers near it: the renderer's test for every unit every
+  // frame.
+  function seen() {
+    if (!c.fog) return () => true;
+    const SQUARE = 256;
+    const grid = new Map();
+    let reach = 0;
+    for (const u of sim.units)
+      if (sim.team(u.i) === team) {
+        const key = Math.floor(u.x / SQUARE) + ":" + Math.floor(u.y / SQUARE);
+        if (!grid.has(key)) grid.set(key, []);
+        grid.get(key).push(u);
+        reach = Math.max(reach, u.sight);
+      }
+    const span = Math.ceil(reach / SQUARE);
+    return (u) => {
+      if (sim.team(u.i) === team) return true;
+      const gx = Math.floor(u.x / SQUARE),
+        gy = Math.floor(u.y / SQUARE);
+      for (let a = gx - span; a <= gx + span; a++)
+        for (let b = gy - span; b <= gy + span; b++)
+          for (const w of grid.get(a + ":" + b) || [])
+            if (sim.dist(u, w) <= w.sight ** 2) return true;
+      return false;
+    };
+  }
   function paint(ctx, mini, v) {
     const x = (u) => (u.x - v.x) * v.scale + ctx.canvas.width / 2,
       y = (u) => (u.y - v.y) * v.scale + ctx.canvas.height / 2;
@@ -841,10 +879,18 @@ function playBattle(p, c) {
       mini.fillStyle = "#ffcd59";
       mini.fillRect(beacon.x * v.u - 4, beacon.y * v.v - 4, 8, 8);
     }
+    const extractor = placing && hovered && sim.typeOf(placing).extracts;
+    field.under(ctx, v, !!extractor);
     match.models = 0;
     // Buildings first, then units on the ground, then aircraft.
+    const shown = seen(),
+      chosenIds = new Set(ids);
+    // Units off the view are only dotted on the minimap.
+    const margin = 96 / v.scale,
+      halfW = ctx.canvas.width / v.scale / 2 + margin,
+      halfH = ctx.canvas.height / v.scale / 2 + margin;
     const order = sim.units
-      .filter((u) => sim.visible(u, i))
+      .filter(shown)
       .sort(
         (a, b) =>
           (a.speed ? 1 : 0) +
@@ -856,7 +902,8 @@ function playBattle(p, c) {
         u.i === i ? "#75ffd6" : sim.team(u.i) === team ? "#80bfff" : "#ff786b";
       mini.fillStyle = color;
       mini.fillRect(u.x * v.u - 2, u.y * v.v - 2, 4, 4);
-      const chosen = ids.includes(u.id);
+      if (Math.abs(u.x - v.x) > halfW || Math.abs(u.y - v.y) > halfH) continue;
+      const chosen = chosenIds.has(u.id);
       const drawn = sprite(u, v.scale);
       const half = Math.max(
         5,
@@ -867,7 +914,6 @@ function playBattle(p, c) {
         const fw = art.canvas.width,
           fh = art.canvas.height / unitArt.HEADINGS,
           k = v.scale / unitArt.SAMPLES;
-        ctx.save();
         if (!u.done) ctx.globalAlpha = 0.35 + 0.5 * u.progress;
         ctx.drawImage(
           art.canvas,
@@ -880,14 +926,13 @@ function playBattle(p, c) {
           fw * k,
           fh * k,
         );
-        ctx.restore();
         match.models++;
         // A faint ring of the army's colour under the model.
-        ctx.save();
         ctx.globalAlpha = 0.4;
         ctx.lineWidth = 1;
         ring(u, half * 0.9, color);
-        ctx.restore();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2;
       } else
         symbol(
           ctx,
@@ -940,7 +985,7 @@ function playBattle(p, c) {
         );
       }
     }
-    if (sim.tick - lastShot[0] < 3)
+    if (!field.effects && sim.tick - lastShot[0] < 3)
       for (const [a, b] of lastShot[1])
         if (sim.visible(a, i) && (b.id === undefined || sim.visible(b, i))) {
           ctx.beginPath();
@@ -949,6 +994,13 @@ function playBattle(p, c) {
           ctx.strokeStyle = "#ffdb74";
           ctx.stroke();
         }
+    field.over(
+      ctx,
+      v,
+      extractor
+        ? { t: sim.typeOf(placing), extracts: true, at: hovered.at }
+        : null,
+    );
     // The structure being placed, on its 16-pixel squares: green where it
     // fits, red where it does not, as the game's cursorgrn and cursorred.
     if (placing && hovered) {

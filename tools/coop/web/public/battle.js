@@ -12,8 +12,8 @@
 const FRAMES_PER_TICK = 3;
 // Battle ticks a second.
 const TICKS_PER_SECOND = 10;
-// Metal a metal extractor's extractsmetal of 1 gives a second: the map's
-// metal is not read, so every site is an average one.
+// Metal a metal extractor's extractsmetal of 1 gives a second where the
+// map's metal is not read: every site is then an average one.
 const METAL_PER_EXTRACTION = 2000;
 // Energy a wind or tidal generator gives a second, the map's wind and tide
 // not being read.
@@ -155,6 +155,7 @@ function unitType(catalog, name) {
     // A weapon fired only on command (a D-gun) waits for that command.
     if (num("commandfire")) continue;
     weapons.push({
+      id: String(d[slot]).toLowerCase(),
       range: Math.max(16, Math.min(4000, num("range", 100))),
       damage: Math.max(0, num("damage", 10)) * Math.max(1, num("burst", 1)),
       reload: Math.max(1, Math.round(num("reloadtime", 1) * TICKS_PER_SECOND)),
@@ -186,8 +187,9 @@ function unitType(catalog, name) {
     weapons,
     canAttack: weapons.length > 0,
     canGuard: mobile,
-    // Per second.
-    metalMake: n("metalmake") + n("extractsmetal") * METAL_PER_EXTRACTION,
+    // Per second; an extractor adds its extraction where it stands.
+    metalMake: n("metalmake"),
+    extracts: Math.max(0, n("extractsmetal")),
     energyMake:
       n("energymake") +
       (n("windgenerator") ? WIND_ENERGY : 0) +
@@ -238,6 +240,8 @@ function battleSimulation(p, c) {
   const sides = [c.host, c.guest, c.host === "CORE" ? "ARM" : "CORE"];
   const units = [],
     shots = [],
+    // The units that died in the last tick, for the page's effects.
+    dead = [],
     byId = new Map(),
     banks = sides.map(() => ({
       m: c.resources,
@@ -256,6 +260,26 @@ function battleSimulation(p, c) {
   let id = 0,
     tick = 0,
     winner = null;
+  // The map's metal a plot (reader/battlefield.hpp), -1 for the schema's
+  // SurfaceMetal; absent, every site is an average one.
+  const field = p.battlefield?.width ? p.battlefield : null;
+  const surface = Math.max(0, parseInt(schema?.surfacemetal) || 0) & 255;
+  // An extractor's metal a second: its rate times MapPlot.metal plus one
+  // of each plot of its footprint, summed in 16 bits and read as signed
+  // (initialize_terrain_speed of src/sim/visibility-state).
+  function extraction(t, x, y) {
+    if (!t.extracts) return 0;
+    if (!field) return t.extracts * METAL_PER_EXTRACTION;
+    const s = site(t, { x, y });
+    let sum = 0;
+    for (let z = s.top / 16; z < s.bottom / 16; z++)
+      for (let c = s.left / 16; c < s.right / 16; c++)
+        if (c >= 0 && z >= 0 && c < field.width && z < field.height) {
+          const plot = field.metal[z * field.width + c];
+          sum = (sum + (plot < 0 ? surface : plot) + 1) & 0xffff;
+        }
+    return t.extracts * ((sum << 16) >> 16);
+  }
   const sideRecord = (i) =>
     catalog.sides.find((s) => s.name.toUpperCase() === sides[i]) ||
     catalog.sides[sides[i] === "CORE" ? 1 : 0] ||
@@ -291,6 +315,7 @@ function battleSimulation(p, c) {
       dx: 0,
       dy: 1,
     };
+    u.metalMake = t.metalMake + extraction(t, u.x, u.y);
     units.push(u);
     byId.set(u.id, u);
     return u;
@@ -527,7 +552,7 @@ function battleSimulation(p, c) {
   function shoot(u, k, at, victim, enemies) {
     const weapon = u.t.weapons[k];
     u.cool[k] = weapon.reload;
-    shots.push([u, victim || at, weapon.colour]);
+    shots.push([u, victim || at, weapon.colour, k]);
     if (victim) {
       victim.hp -= weapon.damage;
       victim.hitBy = u.id;
@@ -598,6 +623,7 @@ function battleSimulation(p, c) {
     if (winner !== null) return;
     tick++;
     shots.length = 0;
+    dead.length = 0;
     const alive = units.slice();
     const forces = [
       alive.filter((u) => !team(u.i)),
@@ -624,7 +650,7 @@ function battleSimulation(p, c) {
         eCap = mCap;
       for (const u of alive) {
         if (u.i !== i || !u.done) continue;
-        m += u.t.metalMake;
+        m += u.metalMake;
         e += u.t.energyMake - u.t.energyUse;
         if (u.t.makesMetal && b.e >= u.t.energyUse / TICKS_PER_SECOND)
           m += u.t.makesMetal;
@@ -725,6 +751,7 @@ function battleSimulation(p, c) {
     }
     for (let j = units.length - 1; j >= 0; j--)
       if (units[j].hp <= 0) {
+        dead.push(units[j]);
         byId.delete(units[j].id);
         units.splice(j, 1);
       }
@@ -763,6 +790,7 @@ function battleSimulation(p, c) {
   return {
     units,
     shots,
+    dead,
     banks,
     owner,
     team,
@@ -776,6 +804,7 @@ function battleSimulation(p, c) {
     typeOf,
     site,
     blocked,
+    extraction,
     live,
     side: sideRecord,
     fallback: !!catalog.fallback,

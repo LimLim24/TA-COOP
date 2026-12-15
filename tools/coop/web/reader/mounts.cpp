@@ -4,6 +4,7 @@
 #include "mounts.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 namespace oa::coop::web {
@@ -185,6 +186,40 @@ std::vector<std::string> Mounts::list(std::string_view folder, std::string_view 
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
         return listed_before(a, b);
     });
+    return found;
+}
+
+std::vector<std::string>
+Mounts::list_recursive(std::string_view folder, std::string_view extension) const {
+    const auto lower = [](std::string_view text) {
+        std::string out(text);
+        for (char& c : out)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+        return out;
+    };
+    const std::string suffix = lower(extension);
+    std::vector<std::string> found;
+    std::unordered_set<std::string> listed;
+    for (const auto& archive : archives_) {
+        const auto directory = archive.lookup(folder);
+        const auto nodes = archive.nodes();
+        if (!directory || !nodes[*directory].directory())
+            continue;
+        const auto visit = [&](const auto& self, uint32_t at, const std::string& key) -> void {
+            const auto& parent = nodes[at];
+            for (uint32_t i = 0; i < parent.child_count; ++i) {
+                const auto index = parent.first_child + i;
+                const auto& child = nodes[index];
+                std::string path = key + "/" + lower(child.name);
+                if (child.directory())
+                    self(self, index, path);
+                else if (path.ends_with(suffix) && listed.insert(path).second)
+                    found.push_back(std::move(path));
+            }
+        };
+        visit(visit, *directory, lower(folder));
+    }
     return found;
 }
 

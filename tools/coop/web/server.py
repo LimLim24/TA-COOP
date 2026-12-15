@@ -25,6 +25,8 @@ STATIC = {
     "/worker.js": ("worker.js", "text/javascript"),
     "/battle.js": ("battle.js", "text/javascript"),
     "/units.js": ("units.js", "text/javascript"),
+    "/sounds.js": ("sounds.js", "text/javascript"),
+    "/fx.js": ("fx.js", "text/javascript"),
     "/play.js": ("play.js", "text/javascript"),
     "/lockstep.js": ("lockstep.js", "text/javascript"),
     "/atlas.js": ("atlas.js", "text/javascript"),

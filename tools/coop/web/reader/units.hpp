@@ -143,6 +143,8 @@ class ModelPainter {
 
     /// Reads the palette and every texture sequence of textures/*.gaf, the
     /// first archive holding a name winning, with logos.gaf last.
+    ///
+    /// @param mounts the mounted archives
     void load(const Mounts& mounts);
 
     bool loaded_{};

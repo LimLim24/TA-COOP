@@ -68,9 +68,25 @@ the left-click interface, which the engine starts with.
   more. Browsers may keep Ctrl or Alt with a number for their own tabs;
   full screen asks the browser to pass them on.
 
+**Battlefield.** The map's features (trees, rocks, metal deposits and
+wrecks) stand where the engine's map loader places them from the map
+file's feature table and `features/**/*.tdf`, drawn with their GAF
+sequences and shadows or their models, animated ones moving. **Metal**
+shows the map's metal (the schema's SurfaceMetal and what metal features
+paint), as does placing an extractor, which shows what it would take
+there. Shots fly with their weapons' own effects (lasers and lightning in
+the weapon's colours, plasma and flames from `anims/fx.gaf`, missiles as
+their models) and burst with their explosion art; the dead burst as their
+ExplodeAs weapon and leave their wrecks; builders spray nano-lathe
+particles. Units sound from `sounds/*.wav` through their sound category in
+`gamedata/sound.tdf`: select, order, weapons, explosions and finished
+builds. Nothing plays before the first click; the volume is the music's
+when the page has music, otherwise **Sound** under the commands. The panel
+under the selection shows a single unit's picture, name, description,
+health, economy, weapons and what it builds.
+
 Not in the browser yet: D-gun, reclaim, repair, assist, capture, load and
-unload, cloak, on and off, area orders, the megamap and the unit info
-panel.
+unload, cloak, on and off, area orders and the megamap.
 
 **Engine simulation.** When the room serves the engine module
 (`engine/build.sh` builds it; `server.py --engine` and the launcher's room
@@ -86,9 +102,12 @@ have the interface documented at the top of `public/engine_sim.js`.
 **Compatibility.** The script rules stay simplified and do not match the engine:
 units move in straight lines with no pathfinding, collisions, terrain
 height or water; every shot hits, with an area of effect on enemies only;
-the economy uses the unit files' income and costs per second but no map
-metal, wind or tide (an extractor makes 2000 times its extraction, wind 10
-and tide 15 a second), and charges energy upkeep only to metal makers; a
+the economy uses the unit files' income and costs per second and the map's
+metal (an extractor makes its extraction times the metal under it plus
+one a plot, as the engine sets it, or 2000 times its extraction without a
+readable map) but no wind or tide (wind 10 and tide 15 a second), and
+charges energy upkeep only to metal makers; features and wrecks are drawn
+but do not block, burn or yield metal; a
 builder pays as it builds and builds alone; units have no scripts, so
 models stand still and pieces a script would move can sit apart. The
 computer uses timed reinforcements of its side's first factory's armed
@@ -325,6 +344,7 @@ For the simulated proxy regression tests run
 | C++ boundary | `reader/wasm.cpp`, `public/reader.js`, `build.sh` | The module's calls and the only JavaScript that makes them. An ArchiveSource reads synchronously from the worker's local handle. The build compiles the engine's sources unchanged. The module has no unwinder: a C++ throw stops it, reader.js lets that surface as a WebAssembly.RuntimeError, and the worker reports it and makes a new module on the next check. `single/` stands in for the engine's lock in this build only. |
 | Lockstep | `battle.py`, `public/lockstep.js` | The server stamps each order with its seat and a tick past every granted tick, holds the clock within 15 ticks of the slowest seat, compares the starting states and the checksums made every 20 ticks, and stops both seats on drift until the host resyncs. Browsers apply orders only at their tick, through the simulation interface lockstep.js describes. |
 | Units | `reader/units.hpp`, `public/units.js`, `public/battle.js`, `public/play.js` | The catalog, pictures, models and pointers are read in the worker with the engine's parsers and drawn on the page; the battle rules and the controls, each citing the engine source it follows. |
+| Battlefield | `reader/battlefield.hpp`, `public/fx.js`, `public/sounds.js` | A map's features and metal through the engine's map preparation, the weapons' effects, the units' sounds and wrecks, GAF sequences and wave samples, read in the worker with the engine's parsers; drawn and played on the page, which never feeds them back to the rules but for an extractor's metal. |
 | Terrain | `public/worker.js`, `public/atlas.js` | Read grid indices and 64 KiB pixel blocks through the Wasm reader. Average palette colours for reduced zoom levels and render only the camera viewport. Each browser keeps its own camera. |
 | Room | `server.py` | POST /select from the verified host changes map revision. POST /mark places or removes the caller's pin. Stale revisions are rejected. The browser polls every 1.5 seconds. These endpoints are for planning only. |
 | UI | `public/app.js` | Sign-in, presence, the map list and the minimap. A verified seat reports the manifest version. That flag is client-provided and cannot authorise gameplay or prove an honest simulation. |
@@ -426,6 +446,20 @@ click, Shift-click, double-click and box selection, groups and their
 recall, an armed Move and its cancel, a move and a Shift-queued one, stop,
 fire states, Ctrl+A, Ctrl+C and the game's pointers.
 
+`python tools/coop/web/check_battlefield.py` does the same for the
+battlefield reader with `reader-battlefield-fixture`'s made-up archive
+(a map with a feature table, features in a subfolder, an effects archive,
+weapons, sound categories and sounds of each form the engine's loader
+reads): the effects catalog, the map's features and metal, sequences and
+sounds must match `reader-battlefield`, and what the archive holds; give
+real archives with `--map`, `--sheet ARCHIVE:SEQUENCE` and `--sound`.
+`python tools/coop/web/check_visuals.py --chromium /path/to/chrome` plays
+single player on that archive in headless Chromium: features drawn, an
+extractor on the metal patch, shots, bursts, wrecks and spray, the unit
+panel, the sounds only after a click, CORE's commander and menu, and the
+frame time with some hundreds of units. With a folder of real archives,
+`--map` and `--shots`, it plays a skirmish as ARM and as CORE and saves
+screenshots.
 
 ```sh
 python -m pip install ziglang==0.14.1
