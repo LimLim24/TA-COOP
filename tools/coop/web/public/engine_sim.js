@@ -167,6 +167,11 @@ function engineSimulation(p, c, post) {
   // objective and the settings' checks (a campaign map needs its units).
   const rules = battleSimulation(p, c);
   const { typeOf, point, dist, site, owner, team } = rules;
+  // A mission's KillUnitType: the unit whose end wins it.
+  const killTarget = String(p.scenario?.header?.killunittype || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
   const campaign = c.mode === "campaign",
     duel = c.mode === "duel";
   // The armies the battle has, as battle.js numbers them, and the engine's
@@ -377,6 +382,29 @@ function engineSimulation(p, c, post) {
       else if (campaign) {
         if (state.outcome === 1) winner = 0;
         else if (state.outcome === 2) winner = 1;
+        // Goals the engine's mission conditions do not decide yet, as the
+        // script decides them but from the engine's own units: the
+        // mission's MoveUnitToRadius (x, y, radius) or KillUnitType; and a
+        // player with no mobile unit left loses.
+        else if (!units.some((u) => u.i === 0 && u.speed)) winner = 1;
+        else if (
+          rules.goal &&
+          units.some(
+            (u) =>
+              u.i === 0 &&
+              u.speed &&
+              u.done &&
+              dist(u, { x: rules.goal[1], y: rules.goal[2] }) <=
+                rules.goal[3] ** 2,
+          )
+        )
+          winner = 0;
+        else if (
+          !rules.goal &&
+          killTarget &&
+          !units.some((u) => u.i !== 0 && u.name === killTarget)
+        )
+          winner = 0;
       } else
         for (const t of [0, 1])
           if (
