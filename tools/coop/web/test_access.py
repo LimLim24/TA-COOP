@@ -350,6 +350,36 @@ class LocalRoomTests(unittest.TestCase):
         self.assertIsNone(local.http)
 
 
+class RoomMusicTests(unittest.TestCase):
+    """The launcher's rooms on this computer play the folder's music; an invitation room never does."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        (self.folder / "data.hpi").write_bytes(b"HAPI\x00\x00\x01\x00fixture")
+        (self.folder / "Music").mkdir()
+        (self.folder / "Music" / "2.mp3").write_bytes(b"ID3fixture")
+        self.wasm = self.folder / "reader.wasm"
+        self.wasm.write_bytes(b"fixture")
+
+    def service(self, mode):
+        launched = room.Room(self.wasm)
+        self.addCleanup(launched.stop)
+        launched.start(str(self.folder), mode, lambda line: None)
+        return launched.http.service
+
+    def test_rooms_on_this_computer(self):
+        for mode in ("solo", "local"):
+            self.assertEqual(
+                self.service(mode).music, {2: self.folder / "Music" / "2.mp3"}, mode
+            )
+
+    def test_invitation_room(self):
+        with patch.object(room, "start_funnel", return_value=(None, ORIGIN)):
+            self.assertEqual(self.service("online").music, {})
+
+
 class SoloTests(unittest.TestCase):
     """A single-player room as the launcher opens it, reached over HTTP."""
 

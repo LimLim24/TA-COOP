@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 
+import music
 import server
 
 
@@ -151,8 +152,15 @@ class Room:
             with self.lock:
                 self.proc = proc
         say("Reading the archives in " + folder)
+        # The player's own soundtrack plays only in rooms on this computer:
+        # never through an invitation link.
         service = http.service = server.Service(
-            Path(folder), keys, origin, self.wasm, invites=invites if online else None
+            Path(folder),
+            keys,
+            origin,
+            self.wasm,
+            invites=invites if online else None,
+            music=None if online else music.music_folder(Path(folder)),
         )
         threading.Thread(target=http.serve_forever, daemon=True).start()
         say(f"{len(service.manifest['files'])} archive(s) ready to share.")
@@ -189,7 +197,12 @@ class Room:
         origin = f"http://127.0.0.1:{http.server_port}"
         say("Reading the archives in " + folder)
         service = http.service = server.Service(
-            Path(folder), None, origin, self.wasm, solo=True
+            Path(folder),
+            None,
+            origin,
+            self.wasm,
+            solo=True,
+            music=music.music_folder(Path(folder)),
         )
         threading.Thread(target=http.serve_forever, daemon=True).start()
         say(f"{len(service.manifest['files'])} archive(s) ready.")
