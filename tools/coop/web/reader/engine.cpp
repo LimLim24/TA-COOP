@@ -23,7 +23,12 @@ int main(int argc, char** argv) {
     const std::filesystem::path out = argv[2];
     std::filesystem::create_directories(out);
     oa::AssetStore store{std::filesystem::path(argv[1])};
-    store.discover(oa::DiscoveryPlan{});
+    // The plan the game discovers a game folder with (discovery_plan_of in
+    // src/app/mod_folder.cpp): an install without discs keeps the disc
+    // archives in its folder.
+    oa::DiscoveryPlan plan{};
+    plan.folders_as_disc = true;
+    store.discover(plan);
 
     uint32_t records = 0;
     std::ofstream mounted(out / "mounts.txt", std::ios::binary);

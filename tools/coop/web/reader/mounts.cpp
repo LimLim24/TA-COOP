@@ -32,6 +32,7 @@ bool same_name(std::string_view a, std::string_view b) noexcept {
 struct Placed {
     std::size_t candidate{};
     bool plain{}; ///< of the plain-archive group the limit counts
+    bool disc{};  ///< of the last scan, which takes what the limit left out
 };
 
 std::vector<Placed> placed_order(std::span<const std::string> names, const DiscoveryPlan& plan) {
@@ -48,27 +49,50 @@ std::vector<Placed> placed_order(std::span<const std::string> names, const Disco
             if (taken[at] || !match_wildcard(names[at], pattern))
                 continue;
             taken[at] = true;
-            order.push_back({at, plain});
+            order.push_back({at, plain, false});
         }
     };
     for (const std::size_t at : listing)
         if (!taken[at] && same_name(names[at], plan.revision_archive)) {
             taken[at] = true;
-            order.push_back({at, false});
+            order.push_back({at, false, false});
         }
     scan(plan.ccx_pattern, false);
     scan(plan.ufo_pattern, false);
     scan(plan.hpi_pattern, true);
+    // An install without discs keeps the disc archives in its folder: the
+    // folder is scanned once more for them, with no limit. The scan passes
+    // over what is mounted, so it adds the plain archives the limit left out
+    // and any file only the disc pattern names.
+    if (plan.folders_as_disc)
+        for (const std::size_t at : listing)
+            if (match_wildcard(names[at], plan.disc_pattern))
+                order.push_back({at, false, true});
     return order;
 }
 
 } // namespace
 
+DiscoveryPlan game_folder_plan() {
+    DiscoveryPlan plan{};
+    plan.folders_as_disc = true;
+    return plan;
+}
+
 std::vector<std::size_t>
 mount_order(std::span<const std::string> names, const DiscoveryPlan& plan) {
+    // As Mounts::open mounts them when every one opens.
     std::vector<std::size_t> order;
-    for (const auto& placed : placed_order(names, plan))
+    std::vector<bool> mounted(names.size(), false);
+    int plain_left = plan.hpi_limit;
+    for (const auto& placed : placed_order(names, plan)) {
+        if (mounted[placed.candidate] || (placed.plain && plain_left == 0))
+            continue;
+        mounted[placed.candidate] = true;
         order.push_back(placed.candidate);
+        if (placed.plain)
+            --plain_left;
+    }
     return order;
 }
 
@@ -82,6 +106,10 @@ Mounts Mounts::open(std::vector<Candidate> candidates, const DiscoveryPlan& plan
     int plain_left = plan.hpi_limit;
     for (const auto& placed : placed_order(names, plan)) {
         auto& candidate = candidates[placed.candidate];
+        auto& outcome = mounts.outcomes_[placed.candidate];
+        // The disc scan passes over what an earlier scan mounted or refused.
+        if (placed.disc && outcome != Outcome::not_named && outcome != Outcome::over_limit)
+            continue;
         if (placed.plain && plain_left == 0) {
             mounts.outcomes_[placed.candidate] = Outcome::over_limit;
             continue;
