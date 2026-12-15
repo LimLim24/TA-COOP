@@ -234,6 +234,17 @@ For the simulated proxy regression tests run
 | UI | `public/app.js` | Sign-in, presence, the map list and the minimap. A verified seat reports the manifest version. That flag is client-provided and cannot authorise gameplay or prove an honest simulation. |
 | Native reference | `src/app/campaign_link.cpp`, `tools/coop/native.py`, `tools/coop/check_native_pair.py` | Same seed, shared army, host orders before guest orders, one barrier every four ticks. Selection and camera stay local. |
 
+## Native engine in the browser
+
+[engine/](engine/README.md) builds the engine's own simulation for
+WebAssembly with Emscripten, apart from this page and its reader. It also
+builds the same code for this machine, and `engine/check.py` compares the
+two each tick. A scripted match without game data gives the same
+digests natively, under Node and in headless Chrome. The first two ARM
+missions from a retail folder give the same digests natively and under
+Node. The page does not use this build yet. The tracker there lists what
+is missing against the Windows engine and how the main loop would split.
+
 ## Fable's next PRs, in order
 
 1. **Terrain follow-up.** The three original demo maps now load and

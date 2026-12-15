@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+
+# The engine's simulation, built on its own for the browser and for this
+# machine from the engine's unchanged sources and module build files. Only
+# the modules a match's tick and its state digest need are added: no SDL, no
+# window, no sound, no fonts and no game data. tools/coop/web/engine/build.sh
+# configures it twice, once with Emscripten and once with the host compiler,
+# and check.py compares the two.
+cmake_minimum_required(VERSION 3.24)
+project(oa_web_engine LANGUAGES C CXX)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# No module adds its tests, its game-data checks or its tools here.
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OA_WEB_ENGINE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../.." CACHE PATH "The engine's source tree")
+get_filename_component(oa_root "${OA_WEB_ENGINE_ROOT}" ABSOLUTE)
+set(OA_ZLIB_SOURCE "${oa_root}/local/deps/zlib-1.3.1" CACHE PATH "The pinned zlib source")
+
+# The compile options every engine target takes: strict floating point
+# among them, on which the simulation's results depend. Emscripten's
+# toolchain names the processor x86, which those options would take for a
+# 32-bit x86 build and give SSE options WebAssembly refuses; WebAssembly
+# rounds each float and double operation as written already.
+if(EMSCRIPTEN)
+  set(CMAKE_SYSTEM_PROCESSOR wasm32)
+endif()
+include("${oa_root}/cmake/OaOptions.cmake")
+
+# zlib, compiled from the pinned source, stands in for the system's.
+set(oa_web_zlib_sources adler32.c compress.c crc32.c deflate.c inffast.c inflate.c inftrees.c
+  trees.c uncompr.c zutil.c)
+list(TRANSFORM oa_web_zlib_sources PREPEND "${OA_ZLIB_SOURCE}/")
+add_library(oa-web-zlib STATIC ${oa_web_zlib_sources})
+target_include_directories(oa-web-zlib PUBLIC "${OA_ZLIB_SOURCE}")
+add_library(ZLIB::ZLIB ALIAS oa-web-zlib)
+
+# The modules, each with its own build file: the formats before the data,
+# whose build files add the archive readers' parts only when the archive
+# format is there. Their targets are built only when a program below
+# links them.
+set(oa_web_modules
+  base/bytes base/float-precision base/game-loop base/game-math base/geometry base/sha256
+  base/text base/threads core
+  formats/cob formats/gaf formats/hpi formats/oamod formats/objects3d formats/ota formats/sqsh
+  formats/tdf formats/tnt formats/zip
+  platform platform/steady-clock platform/win95-runtime platform/xp-runtime
+  data/campaign data/content-bundles data/content-shims data/defs data/enhanced-mode
+  data/languages data/limits data/map-pack data/match-rules data/mission-types data/mod-profile
+  data/persist data/unit-definitions
+  sim/ai sim/air sim/ballistics sim/combat-state sim/detection sim/effect-particles
+  sim/feature-runtime sim/gameplay-input sim/ground-orders sim/map-runtime sim/match-runtime
+  sim/mission-units sim/model-runtime sim/scenario sim/script-state sim/script-vm sim/selection
+  sim/simulation-state sim/spatial-state sim/sprite-animation sim/state-hash sim/trace
+  sim/unit-activation sim/unit-health sim/unit-movement sim/unit-script sim/unit-spawn
+  sim/visibility-state sim/weapon-execution sim/world-environment)
+foreach(module IN LISTS oa_web_modules)
+  add_subdirectory("${oa_root}/src/${module}" "modules/${module}" EXCLUDE_FROM_ALL)
+endforeach()
+
+# The scripted match: a builder, a tank and a factory on a flat map, given
+# move, stop and build orders on fixed ticks, digested every tick.
+add_executable(oa-web-match match.cpp)
+target_link_libraries(oa-web-match PRIVATE oa-sim-match-runtime oa-sim-state-hash oa-core-types
+  oa-options)
+if(EMSCRIPTEN)
+  # One file for Node and the browser; the match needs more than the default
+  # 16 MiB and C++ exceptions stay caught inside the engine's loaders.
+  target_link_options(oa-web-match PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=node,web
+    -sEXIT_RUNTIME=1 -fexceptions)
+  target_compile_options(oa-options INTERFACE -fexceptions)
+endif()
+target_include_directories(oa-web-match PRIVATE "${oa_root}/tests/support/include")
+
+# A campaign mission from the player's own game folder, the same orders,
+# digested every tick (mission.cpp). It reads the folder's archives as the
+# game does; Node runs the browser build over the folder in place.
+# The player records a mission start seats and funds, from the heads-up
+# display's module, whose other parts draw.
+add_library(oa-web-player-records STATIC "${oa_root}/src/ui/hud/src/player_records.cpp")
+target_include_directories(oa-web-player-records PUBLIC "${oa_root}/src/ui/hud/include")
+target_link_libraries(oa-web-player-records PUBLIC oa-core-types oa-data-campaign oa-data-defs
+  oa-data-persist oa-options)
+add_executable(oa-web-mission mission.cpp)
+target_include_directories(oa-web-mission PRIVATE "${oa_root}/tests/support/include")
+target_link_libraries(oa-web-mission PRIVATE oa-sim-match-runtime-mission-units oa-sim-state-hash
+  oa-sim-map-runtime oa-data-defs-assets oa-data-campaign-assets oa-formats-hpi oa-formats-gaf
+  oa-web-player-records oa-core-types oa-options)
+if(EMSCRIPTEN)
+  # The folder is read through Node's own file system, in place.
+  target_link_options(oa-web-mission PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=node
+    -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sSTACK_SIZE=4MB -fexceptions)
+endif()
