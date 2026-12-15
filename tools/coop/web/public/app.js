@@ -277,6 +277,7 @@ async function run(clear) {
     }
     if (d.frame) return atlas.receive(d.frame);
     if (d.art) return unitArt.receive(d.art);
+    if (d.hudArt) return taHud.receive(d.hudArt);
     if (d.picture) {
       if (d.picture.map === el("map").value) draw(d.picture);
       return;
@@ -444,6 +445,8 @@ el("start").onclick = () => {
     victory: value("victory"),
   };
   try {
+    // The skirmish setup screen's players and rules (setup.js).
+    skirmishSetup.extend(settings);
     battleSimulation(mapData, { ...settings, solo });
   } catch (e) {
     return error(e);
@@ -479,6 +482,7 @@ function battleState(s) {
   el("field").classList.toggle("battling", on);
   if (!on) {
     game = null;
+    taHud.end();
     el("hint").textContent = "";
     return;
   }

@@ -7,6 +7,7 @@
 // the worker through local.read; nothing is fetched or kept here but the
 // archives' directories and the last picture.
 
+#include "hud_art.hpp"
 #include "map_picture.hpp"
 #include "mounts.hpp"
 #include "units.hpp"
@@ -358,6 +359,41 @@ OA_WEB_EXPORT("image_origin_y") int32_t reader_image_origin_y() {
 /// @return width x height x 4 bytes, valid until the next image or mount
 OA_WEB_EXPORT("image_rgba") const uint8_t* reader_image_rgba() {
     return image ? image->rgba.data() : nullptr;
+}
+
+/// The last side's in-game interface art (hud_art.hpp): its lines and
+/// the pixels they point into, kept until the next call.
+static std::string hud_lines;
+static std::vector<uint8_t> hud_pixels;
+
+/// Reads one side's in-game interface art, replacing the last.
+///
+/// @return 0, or -1 before a mount or for a name that is not text
+OA_WEB_EXPORT("hud_art") int32_t reader_hud_art(const char* side, uint32_t side_length) {
+    hud_lines.clear();
+    hud_pixels.clear();
+    const auto named = text(side, side_length);
+    if (!mounts || !named)
+        return -1;
+    hud_lines =
+        oa::coop::web::describe_hud_art(oa::coop::web::load_hud_art(*mounts, *named), hud_pixels);
+    return 0;
+}
+
+/// Gives the HUD art's lines (see oa::coop::web::describe_hud_art).
+///
+/// @return the text's length, whether or not it fitted
+OA_WEB_EXPORT("hud_art_text") int32_t reader_hud_art_text(char* dest, uint32_t room) {
+    return give(hud_lines, dest, room);
+}
+
+/// @return the HUD art's pixels, valid until the next HUD art
+OA_WEB_EXPORT("hud_art_pixels") const uint8_t* reader_hud_art_pixels() {
+    return hud_pixels.data();
+}
+
+OA_WEB_EXPORT("hud_art_pixel_bytes") uint32_t reader_hud_art_pixel_bytes() {
+    return static_cast<uint32_t>(hud_pixels.size());
 }
 
 /// Gives what was wrong with the last failed read or picture.

@@ -74,6 +74,7 @@ function playBattle(p, c) {
   const selected = () => own().filter((u) => ids.includes(u.id));
   const lead = () => selected().find((u) => u.id === primary) || selected()[0];
   const teamFrame = (u) =>
+    sim.colorOf?.(u.i) ??
     TEAM_FRAMES[c.mode === "campaign" ? (u.i ? 2 : 0) : u.i];
   // The unit under a map point: the nearest whose footprint, or a few
   // screen pixels round it, holds the point.
@@ -166,6 +167,7 @@ function playBattle(p, c) {
   };
   function hover(at, e, scale) {
     hovered = { at, ctrl: e.ctrlKey, scale };
+    taHud.refresh();
     const name = cursorFor(at, scale, e);
     el("field").style.cursor = unitArt.pointer(name, CSS_CURSORS[name]);
     if (placing) atlas.repaint();
@@ -293,6 +295,7 @@ function playBattle(p, c) {
   // Keys: the 3.1c defaults of src/data/input-actions/registry/actions.yaml
   // as src/app/runtime_hotkeys.cpp handles them.
   function shortcut(e) {
+    if (taHud.key(e)) return;
     const key = e.key.toLowerCase();
     const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code)?.[2];
     if (digit) {
@@ -477,7 +480,61 @@ function playBattle(p, c) {
     lastMenu = null;
     refresh();
   }
+  // The in-game interface's view of the battle (hud.js).
+  match.hud = {
+    sim,
+    army: () => i,
+    own,
+    selected,
+    lead,
+    menuOf,
+    showPage,
+    stepStanding,
+    arm,
+    tab: () => tab,
+    page: () => page,
+    armed: () => armed,
+    placing: () => placing,
+    setTab(next) {
+      tab = next;
+      lastMenu = null;
+      refresh();
+    },
+    disarm() {
+      armed = "";
+      refresh();
+    },
+    stop: () => order("stop"),
+    build: (name, e) => buildPick(lead(), name, e),
+    unbuild: (name, e) => buildDrop(lead(), name, e),
+    queued: (name) => lead()?.builds?.filter((k) => k === name).length || 0,
+    full: () => own().length >= c.limit,
+    bank: () => sim.banks[i],
+    colour: (army) =>
+      taHud.colours[
+        sim.colorOf?.(army) ??
+          TEAM_FRAMES[c.mode === "campaign" ? (army ? 2 : 0) : army] ??
+          0
+      ],
+    pointed: () => (hovered ? unitAt(hovered.at, hovered.scale) : null),
+  };
+  // A build picture's click: a factory queues one, five with Shift; a
+  // builder starts placing. Its right click takes one off a factory's queue.
+  function buildPick(u, name, e) {
+    if (!u) return;
+    if (!u.speed) order("build", [0, 0], { kind: name, queue: e.shiftKey });
+    else {
+      placing = name;
+      armed = "";
+      refresh();
+    }
+  }
+  function buildDrop(u, name, e) {
+    if (u && !u.speed)
+      order("unbuild", [0, 0], { kind: name, queue: e.shiftKey });
+  }
   function begin() {
+    taHud.begin(match.hud, c, sim.side(i)?.name);
     el("objective").textContent =
       sim.objective +
       " · " +
@@ -607,6 +664,7 @@ function playBattle(p, c) {
       btn.classList.toggle("placing", placing === t.name);
       btn.disabled = own().length >= c.limit;
     }
+    taHud.refresh();
   }
   // The builder's menu page: the build pictures of the units it builds,
   // with their names, costs and build times. Left click: a factory queues
@@ -660,18 +718,10 @@ function playBattle(p, c) {
         (seconds ? " · " + seconds + " s" : "");
       btn.append(count, cost);
       btn.onmouseenter = () => say(btn.title.replace("\n", " · "));
-      btn.onclick = (e) => {
-        if (!u.speed) order("build", [0, 0], { kind: name, queue: e.shiftKey });
-        else {
-          placing = name;
-          armed = "";
-          refresh();
-        }
-      };
+      btn.onclick = (e) => buildPick(u, name, e);
       btn.oncontextmenu = (e) => {
         e.preventDefault();
-        if (!u.speed)
-          order("unbuild", [0, 0], { kind: name, queue: e.shiftKey });
+        buildDrop(u, name, e);
       };
       box.append(btn);
     }
@@ -705,6 +755,7 @@ function playBattle(p, c) {
         ids = ids.filter((id) => sim.live(id));
       if (sim.winner === team && match.next) el("nextMission").hidden = false;
       paused = r.paused;
+      taHud.turn(r);
       el("pause").textContent = paused ? "Resume" : "Pause";
       el("result").textContent =
         sim.winner !== null
@@ -719,7 +770,7 @@ function playBattle(p, c) {
                 ":" +
                 String(Math.floor(sim.tick / 10) % 60).padStart(2, "0") +
                 " · " +
-                c.speed +
+                (r.rate ?? c.speed * 10) / 10 +
                 "×";
       refresh();
       atlas.repaint();
@@ -754,7 +805,8 @@ function playBattle(p, c) {
     };
     ctx.save();
     ctx.lineWidth = 2;
-    if (c.fog) {
+    // The engine's own fog where it gives its sight grid (hud.js).
+    if (c.fog && !taHud.fog(ctx, mini, v, p.world)) {
       ctx.fillStyle = "#06101bb0";
       ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       ctx.globalCompositeOperation = "destination-out";
@@ -872,6 +924,7 @@ function playBattle(p, c) {
         );
       }
     }
+    taHud.paintWorld(ctx, mini, v);
     if (sim.tick - lastShot[0] < 3)
       for (const [a, b] of lastShot[1])
         if (sim.visible(a, i) && (b.id === undefined || sim.visible(b, i))) {

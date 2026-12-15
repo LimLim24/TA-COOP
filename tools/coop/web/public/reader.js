@@ -147,6 +147,18 @@ const TaReader = (() => {
             text((at, room) => x.list(f, fn, p, pn, at, room)),
           ),
         ),
+      // One side's in-game interface art: the lines reader/hud_art.hpp
+      // describes and the pixels they point into, or null before a mount.
+      hudArt(side) {
+        if (withText([side], (at, n) => x.hud_art(at, n))) return null;
+        const lines = text((at, room) => x.hud_art_text(at, room));
+        const pixels = new Uint8Array(
+          x.memory.buffer,
+          x.hud_art_pixels(),
+          x.hud_art_pixel_bytes(),
+        ).slice();
+        return { text: lines, pixels };
+      },
       // A map's description and stored minimap; throws with the reason.
       picture(map) {
         const code = withText([map], (at, n) => x.picture(at, n));

@@ -4,6 +4,8 @@
 
 import re
 
+import hud_room
+
 # The orders public/battle.js applies; the engine's simulation
 # (public/engine_sim.js) also takes reclaim, repair, capture and dgun.
 OPS = (
@@ -44,10 +46,14 @@ class Battle:
         )
         if (
             not isinstance(settings, dict)
-            or set(settings) != set(allowed)
+            or set(settings) - {"skirmish"} != set(allowed)
             or any(
                 type(settings[k]) is not type(choices[0]) or settings[k] not in choices
                 for k, choices in allowed.items()
+            )
+            or (
+                "skirmish" in settings
+                and not hud_room.skirmish_block(settings["skirmish"], settings)
             )
         ):
             raise ValueError("Invalid battle settings.")
@@ -58,12 +64,13 @@ class Battle:
         self.waiting = True
         self.orders = []
         self.recent = {}
+        hud_room.start(self)
 
     def update(self, now, online):
         elapsed = max(0, now - self.last)
         self.last = now
         if not self.paused and not self.waiting and online and elapsed < 5:
-            self.clock += elapsed * 10 * self.settings["speed"]
+            self.clock += elapsed * 10 * self.rate / hud_room.NORMAL
         self.waiting = not online
 
     def command(self, seat, data, now):
@@ -121,4 +128,4 @@ class Battle:
                 orders=self.orders[cursor : cursor + 256],
                 more=cursor + 256 < len(self.orders),
             )
-        return result
+        return hud_room.snapshot(self, result)

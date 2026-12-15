@@ -36,6 +36,7 @@ def build():
             "room.py",
             "room_window.py",
             "battle.py",
+            "hud_room.py",
             "public/battle.js",
             "public/units.js",
             "public/play.js",

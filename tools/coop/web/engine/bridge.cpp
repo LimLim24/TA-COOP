@@ -43,6 +43,7 @@
 #include "oa/formats/tnt.hpp"
 #include "oa/sim/ai.hpp"
 #include "oa/sim/combat_state.hpp"
+#include "oa/sim/detection.hpp"
 #include "oa/sim/map_runtime.hpp"
 #include "oa/sim/map_runtime/feature_defs.hpp"
 #include "oa/sim/match_runtime.hpp"
@@ -99,6 +100,9 @@ constexpr int32_t start_computer_players = 1; // seat the built-in computer play
 // the players' pass before the first tick. Without it the start is
 // mission.cpp's, whose digests oa-web-mission prints.
 constexpr int32_t start_as_game = 2;
+// Keep each other person's radar picture beside the viewpoint player's, for
+// a page that shows a second person's view (oa_web_snapshot's contact word).
+constexpr int32_t start_keep_contacts = 4;
 
 // Sizes of the snapshot's records, in 32-bit words (oa_web_snapshot).
 constexpr int32_t header_words = 12;
@@ -119,6 +123,21 @@ constexpr int32_t unit_being_built_by = 8; // word 13 names the factory building
 // Bits of the snapshot's request flags.
 constexpr int32_t want_features = 1;
 constexpr int32_t want_pieces = 2;
+
+// Words a skirmish's session record holds: commander death, mapping, line
+// of sight and its kind (the skirmish rules of the game's setup screen).
+constexpr std::size_t session_rule_words = 4;
+// The rules the next skirmish start plays under, set by
+// oa_web_skirmish_rules; without them a skirmish plays the session record
+// the campaign file gives it.
+std::optional<std::array<int32_t, session_rule_words>> next_skirmish_rules;
+// Unit record words the in-game interface reads (oa_web_snapshot): the
+// players shown the unit and the players whose radar holds it, a bit each.
+constexpr int32_t unit_shown_word = 38;
+constexpr int32_t unit_contact_word = 39;
+// Bits of a sight cell in oa_web_sight.
+constexpr uint8_t sight_cell_seen = 1;   // in the player's line of sight
+constexpr uint8_t sight_cell_mapped = 2; // the player has mapped it
 
 // The orders oa_web_order takes, by number.
 enum Order : int32_t {
@@ -687,6 +706,8 @@ struct Loaded : sim::unit_spawn::StartHost {
         }
         int32_t session_record[4]{};
         missions::campaign_session_record(&campaign, session_record);
+        if (next_skirmish_rules)
+            std::copy(next_skirmish_rules->begin(), next_skirmish_rules->end(), session_record);
         const auto visibility_flags = static_cast<uint16_t>(
             (session_record[1] & 1) | ((session_record[2] & 1) << 1) |
             ((session_record[3] & 1) << 2)
@@ -1097,6 +1118,7 @@ struct Session {
     std::string error;
     std::string text;
     std::vector<int32_t> snapshot;
+    std::vector<uint8_t> sight;
     uint8_t building_build_kind{};
     uint8_t fire_order_kind{};
     uint8_t move_order_kind{};
@@ -1229,6 +1251,7 @@ OA_WEB_EXPORT int32_t oa_web_scene_spawn(int32_t player, int32_t type, int32_t x
 OA_WEB_EXPORT int32_t oa_web_start_mission(
     const char* campaign, const char* mission, int32_t difficulty, uint32_t seed, int32_t flags
 ) {
+    next_skirmish_rules.reset();
     return start_loaded([&](Loaded& game) {
         game.select_mission(campaign, mission, difficulty);
         game.load_map();
@@ -1304,7 +1327,80 @@ OA_WEB_EXPORT int32_t oa_web_start_skirmish(
             game.match->reset_sight_buffers(true);
             game.match->finish_load();
         }
+        if (flags & start_keep_contacts) {
+            const uint8_t viewpoint = game.match->sight().viewpoint_player;
+            for (std::size_t player = 0; player < table.size(); ++player)
+                if ((table[player].status == OA_PLAYER_STATUS_LOCAL ||
+                     table[player].status == OA_PLAYER_STATUS_MIRRORED) &&
+                    player != viewpoint)
+                    game.match->keep_player_contacts(static_cast<uint8_t>(player), true);
+        }
+        next_skirmish_rules.reset();
     });
+}
+
+/// Sets the rules the next skirmish plays under, as the game's skirmish
+/// setup keeps them (skirmish_ui in src/ui/frontend-state): whether the
+/// game ends with a commander, mapping, line of sight and its kind (1 for
+/// terrain elevations affecting a unit's view). They become the session
+/// record the match reads its visibility rules from.
+///
+/// @param commander_death 1 when a commander's death ends the game
+/// @param mapping 1 when terrain is blacked out until explored
+/// @param line_of_sight 1 for line of sight, 0 for permanent
+/// @param los_type 1 for elevations affecting the view, 0 for circular
+OA_WEB_EXPORT void oa_web_skirmish_rules(
+    int32_t commander_death, int32_t mapping, int32_t line_of_sight, int32_t los_type
+) {
+    next_skirmish_rules = std::array<int32_t, session_rule_words>{
+        commander_death & 1, mapping & 1, line_of_sight & 1, los_type & 1
+    };
+}
+
+/// The match's visibility rules: mapping 1, line of sight 2, elevations 4.
+OA_WEB_EXPORT int32_t oa_web_visibility() {
+    return session.match != nullptr ? session.match->state().game.visibility_flags : 0;
+}
+
+/// Writes one player's view of the sight grid, a byte a sight cell row by
+/// row: sight_cell_seen where the player's count of the stamps seeing it is
+/// not zero, read as the player is shown it, and sight_cell_mapped where
+/// its bit of the mapped word is set. The bytes stay valid until the next
+/// call.
+///
+/// @param player the player, 0 to 9
+/// @return the bytes, or null with no match or no such player
+OA_WEB_EXPORT const uint8_t* oa_web_sight(int32_t player) {
+    if (session.match == nullptr || player < 0 || player >= OA_PLAYER_COUNT)
+        return nullptr;
+    const auto& grid = session.match->sight();
+    const auto coverage = session.match->player_coverage(static_cast<uint8_t>(player));
+    const std::size_t cells = static_cast<std::size_t>(std::max(0, grid.width)) *
+                              static_cast<std::size_t>(std::max(0, grid.height));
+    session.sight.assign(cells, 0);
+    const auto own = static_cast<uint16_t>(1u << player);
+    for (std::size_t cell = 0; cell < cells; ++cell) {
+        uint8_t bits = 0;
+        if (cell < coverage.size() &&
+            sim::visibility_state::count_in_sight(
+                coverage[cell], sim::visibility_state::SightReading::player
+            ))
+            bits |= sight_cell_seen;
+        if (cell < grid.player_bits.size() && (grid.player_bits[cell] & own) != 0)
+            bits |= sight_cell_mapped;
+        session.sight[cell] = bits;
+    }
+    return session.sight.data();
+}
+
+/// The sight grid's width in cells, each two map cells across.
+OA_WEB_EXPORT int32_t oa_web_sight_width() {
+    return session.match != nullptr ? session.match->sight().width : 0;
+}
+
+/// The sight grid's height in cells.
+OA_WEB_EXPORT int32_t oa_web_sight_height() {
+    return session.match != nullptr ? session.match->sight().height : 0;
 }
 
 /// The last failure's sentence, in English, for the log.
@@ -1708,6 +1804,29 @@ OA_WEB_EXPORT const int32_t* oa_web_snapshot(int32_t flags) {
         word[25] = entries;
         word[34] = 0;
         word[35] = 0;
+        // Who is shown the unit and whose radar or sonar holds it: the
+        // viewpoint's contact marks are on the unit, another player's in
+        // the picture the match keeps for it (start_keep_contacts).
+        int32_t shown = 0;
+        int32_t contacts = 0;
+        for (uint8_t player = 0; player < OA_PLAYER_COUNT; ++player) {
+            if (!match.simulation().players[player].present)
+                continue;
+            if (match.unit_shown(player, static_cast<uint16_t>(index)))
+                shown |= 1 << player;
+            if (player == match.sight().viewpoint_player) {
+                if ((unit.flags &
+                     (sim::detection::radar_contact | sim::detection::sonar_contact)) != 0)
+                    contacts |= 1 << player;
+            } else if (
+                const auto picture = match.player_contact_bits(player);
+                index < picture.size() && (picture[index] & (sim::detection::picture_radar |
+                                                             sim::detection::picture_sonar)) != 0
+            )
+                contacts |= 1 << player;
+        }
+        word[unit_shown_word] = shown;
+        word[unit_contact_word] = contacts;
         if (flags & want_pieces) {
             if (auto* instance = match.instance(static_cast<uint16_t>(index))) {
                 const auto states = instance->model().pieces();
