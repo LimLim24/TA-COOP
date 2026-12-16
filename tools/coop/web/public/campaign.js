@@ -267,7 +267,7 @@ const campaignScreen = (() => {
       el("modeNote").textContent =
         "Play a campaign from your archives on the engine: choose a mission, " +
         "read its briefing and start it from there. Start battle plays the " +
-        "map above with the alpha's simplified rules.";
+        "map above as the first campaign mission on it.";
     saves.hidden = !(setupShown && solo);
     if (!chooser.hidden && !campaigns && !loading) loadCampaigns();
     if (!saves.hidden && !saves.dataset.listed) listSaves();
@@ -633,7 +633,8 @@ const campaignScreen = (() => {
     const commands = document.querySelector("#live .commands");
     for (const id of ["campaignSave", "campaignInGameBriefing"])
       el(id)?.remove();
-    if (match.sim.kind === "engine") {
+    // Saved games are single player's only.
+    if (match.sim.kind === "engine" && solo) {
       const saveButton = make("button", {
         id: "campaignSave",
         textContent: "Save",
@@ -673,7 +674,31 @@ const campaignScreen = (() => {
       };
     }, 300);
   }
-  return { attach, begin, openBriefing, listSaves };
+  // The main menu's SINGLE > CAMPAIGN: the chooser, with the next mission
+  // of the campaign shown picked, and its Mission briefing focused.
+  async function offer() {
+    // The chooser shows once the room's map is read.
+    for (let k = 0; k < 100 && (watch(), chooser.hidden); k++)
+      await new Promise((r) => setTimeout(r, 100));
+    if (chooser.hidden) return;
+    if (!campaigns) await (loading || loadCampaigns());
+    chooser.scrollIntoView({ block: "nearest" });
+    briefingButton.focus();
+  }
+  // A campaign mission on a map, for Start battle in Campaign mode: the
+  // first campaign whose missions play on it, its index there and its side;
+  // null before the campaigns are read or for a map no mission plays on.
+  function forMap(map) {
+    for (const c of campaigns || []) {
+      const mission = c.missions.findIndex(
+        (m) => mapOf(m.file).toLowerCase() === String(map).toLowerCase(),
+      );
+      if (mission >= 0)
+        return { campaign: c.name, mission, side: c.sides[0] };
+    }
+    return null;
+  }
+  return { attach, begin, openBriefing, listSaves, offer, forMap };
 })();
 
 function campaignBegin(match, c) {

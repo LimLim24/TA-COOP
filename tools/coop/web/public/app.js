@@ -476,6 +476,12 @@ function single(kind) {
     el("map").value = map;
     chooseMap();
   }
+  // A campaign starts from its chooser and briefing (campaign.js).
+  if (kind === "campaign" && typeof campaignScreen !== "undefined") {
+    el("mode").dispatchEvent(new Event("change"));
+    campaignScreen.offer();
+    return;
+  }
   startReady();
 }
 // Start battle shows once the chosen map is read: focus it then.
@@ -509,6 +515,10 @@ el("start").onclick = () => {
   try {
     // The skirmish setup screen's players and rules (setup.js).
     skirmishSetup.extend(settings);
+    // Campaign mode plays the map's campaign mission on the engine, which
+    // its own conditions decide (campaign.js, engine_sim.js).
+    if (settings.mode === "campaign" && typeof campaignScreen !== "undefined")
+      Object.assign(settings, campaignScreen.forMap(mapData?.map) || {});
     battleSimulation(mapData, { ...settings, solo });
   } catch (e) {
     return error(e);
