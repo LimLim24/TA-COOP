@@ -1460,9 +1460,22 @@ void run_lua() {
     }
 }
 
+// AddressSanitizer checks each access of the C work, which makes it
+// several times slower.
+#if defined(__SANITIZE_ADDRESS__)
+#define OA_FIXED_TEST_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define OA_FIXED_TEST_SANITIZED 1
+#endif
+#endif
+#ifndef OA_FIXED_TEST_SANITIZED
+#define OA_FIXED_TEST_SANITIZED 0
+#endif
+
 /// Most processor time a loop over `fixed`'s C work may spend before the
-/// allowance stops it.
-constexpr double scan_stop_seconds = 20.0;
+/// allowance stops it: three times as long under AddressSanitizer.
+constexpr double scan_stop_seconds = OA_FIXED_TEST_SANITIZED ? 60.0 : 20.0;
 
 /// A loop over `fixed`'s C work must stop on the instruction allowance.
 ///
