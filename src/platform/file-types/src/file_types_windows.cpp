@@ -282,12 +282,11 @@ LONG write(const RegistryValue& value) {
     return result;
 }
 
-/// Returns a path's long form, upper-cased without regard to the user's language, for
-/// comparing paths as Windows does.
+/// Returns the long form of a path that exists.
 ///
 /// @param path the path
-/// @return its long form upper-cased; the path upper-cased when it has no long form
-std::wstring folded(std::wstring path) {
+/// @return its long form; empty when it has none, as for a path that does not exist
+std::wstring long_form_of(const std::wstring& path) {
     std::wstring long_form(MAX_PATH, L'\0');
     DWORD length =
         GetLongPathNameW(path.c_str(), long_form.data(), static_cast<DWORD>(long_form.size()));
@@ -296,9 +295,32 @@ std::wstring folded(std::wstring path) {
         length =
             GetLongPathNameW(path.c_str(), long_form.data(), static_cast<DWORD>(long_form.size()));
     }
-    if (length > 0 && length < long_form.size()) {
-        long_form.resize(length);
-        path = long_form;
+    if (length == 0 || length >= long_form.size())
+        return {};
+    long_form.resize(length);
+    return long_form;
+}
+
+/// Returns a path's long form, upper-cased without regard to the user's language, for
+/// comparing paths as Windows does.
+///
+/// A path that does not exist takes the long form of the nearest folder above it that does,
+/// so that a short name such as RUNNER~1 in the part that exists compares equal to its long
+/// name.
+///
+/// @param path the path
+/// @return its long form upper-cased; the path upper-cased when no part of it has a long form
+std::wstring folded(std::wstring path) {
+    const fs::path whole(path);
+    fs::path tail;
+    for (fs::path part = whole; !part.empty(); part = part.parent_path()) {
+        if (std::wstring long_form = long_form_of(part.wstring()); !long_form.empty()) {
+            path = tail.empty() ? long_form : (fs::path(long_form) / tail).wstring();
+            break;
+        }
+        if (part == part.parent_path())
+            break;
+        tail = tail.empty() ? part.filename() : part.filename() / tail;
     }
     if (path.empty())
         return path;
