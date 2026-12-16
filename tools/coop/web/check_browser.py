@@ -694,7 +694,12 @@ def check_solo(folder, wasm, chromium):
                 page.click("#start")
                 expect(page.locator("#live")).to_be_visible(timeout=8000)
                 simplified_if_refused(page)
-                expect(page.locator("#result")).to_contain_text("×", timeout=8000)
+                # FX01's beacon can be reached by a starting unit at once
+                # under the simplified rules; the battle has started either way.
+                expect(page.locator("#result")).to_contain_text(
+                    re.compile("×|Victory") if mode == "campaign" else "×",
+                    timeout=8000,
+                )
                 for hidden in ("#unmark", "#guestSeat", "#exit"):
                     expect(page.locator(hidden)).to_be_hidden()
                 expect(page.locator("#restart")).to_be_visible()
