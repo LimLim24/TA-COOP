@@ -64,7 +64,9 @@ bool SearchHeap::restore(
         if (handle >= count)
             return false;
     nodes_.resize(count);
-    std::memcpy(nodes_.data(), nodes.data(), nodes.size());
+    // An empty open set has no bytes, and its span may hold no address.
+    if (count > 0)
+        std::memcpy(nodes_.data(), nodes.data(), nodes.size());
     heap_.assign(order.begin(), order.end());
     free_head_ = free_head;
     deferred_pop_ = deferred_pop;
