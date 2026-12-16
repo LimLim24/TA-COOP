@@ -2,31 +2,37 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Play the game built for WebAssembly in headless Chrome over a game folder.
 
-Serves build-web/engine-app/site (build.sh) on 127.0.0.1 with serve.py's
-isolation headers, opens it in Chrome with an on-disk profile, so that the
-origin-private file system holds the archives, gives the page the game folder
-through its folder picker, presses Play and follows the game through the
-stages below, saving a screenshot of each in --shots:
+Serves build-web/engine-app/site (build.sh) with serve.py, opens it in Chrome
+with an on-disk profile, so that the origin-private file system keeps the
+archives, gives the page the game folder through its folder picker (the
+first time only), presses Play and follows the game through these stages,
+saving a screenshot of each in --shots and timing each from the game's own
+log (window.oaGameLog()):
 
-1. menu:    the game's own main menu, drawn by the game.
-2. mission: a campaign mission started from the menus by pointer clicks,
-            the place of each given by --clicks.
-3. orders:  the player's units selected with a drag and sent with a left click.
-4. time:    the match a few seconds later.
+1. menu:     the game's main menu, after the first-run window's Skip.
+2. keys:     S at the main menu opens SINGLE PLAYER, Escape goes back.
+3. sound:    the page's audio context runs and SDL fills it with sound.
+4. skirmish: (--skirmish) Skirmish, then Start, from the game's own menus;
+             the match is watched for --time seconds.
+5. campaign: (--campaign) New Campaign and the first ARM mission's Start;
+             the match is watched for --time seconds.
 
-Each stage waits for a line the game writes to its log (--menu-line and
---mission-line) or a time, and the screenshots are for a person to look at:
-the check does not judge pictures. It exits non-zero when the page or the
-game stops, when no WebGL 2 is offered, or when a line does not come in time.
+The page's memory (the proportional set size of Chrome's processes, read
+from /proc through psutil when it is installed) is sampled each second and
+its peak reported, with the game's own timings. The check exits non-zero
+when the page or the game stops, or a stage does not come in time.
+Screenshots are for a person to look at: the check does not judge pictures.
 The game folder is read by the browser in place and kept only in the
 profile's private storage; nothing of it is written elsewhere.
 
     python3 tools/coop/web/engine-app/check.py --game-dir "/path/to/Total Annihilation" \\
-        --chromium /usr/bin/google-chrome --profile /tmp/oa-profile --shots /tmp/oa-shots
+        --chromium /usr/bin/google-chrome --profile /tmp/oa-profile --shots /tmp/oa-shots \\
+        [--skirmish] [--campaign]
 """
 
 import argparse
 import json
+import re
 import sys
 import threading
 import time
@@ -35,19 +41,48 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import serve  # noqa: E402
 
-# Where the stages click, in the canvas's own pixels at the default
-# 1280x800 window: Single Player, Campaign, the ARM campaign and its first
-# mission's start. Each step is "x,y" or "x,y@seconds", the wait after it.
-DEFAULT_CLICKS = ""
+# Where the stages click, in the page's pixels at its 1280x800 size: the
+# first-run window's Skip; SINGLE PLAYER's New Campaign and Skirmish; the
+# skirmish setup's Start; the campaign's ARM side and its Start buttons.
+SKIP = (38, 782)
+NEW_CAMPAIGN = (950, 242)
+SKIRMISH = (950, 312)
+SKIRMISH_START = (1022, 742)
+CAMPAIGN_STEPS = ((995, 718), (1020, 745))
 
 
-def parse_clicks(text):
-    steps = []
-    for part in filter(None, text.split(";")):
-        point, _, wait = part.partition("@")
-        x, y = (float(value) for value in point.split(","))
-        steps.append((x, y, float(wait) if wait else 2.0))
-    return steps
+class MemorySampler(threading.Thread):
+    """The summed proportional set size of the Chrome processes on a profile."""
+
+    def __init__(self, profile):
+        super().__init__(daemon=True)
+        self.profile = str(profile)
+        self.peak = self.now = 0
+        self.running = True
+
+    def run(self):
+        try:
+            import psutil
+        except ImportError:
+            return
+        while self.running:
+            total = 0
+            for process in psutil.process_iter(["cmdline"]):
+                command = " ".join(process.info["cmdline"] or [])
+                # Chrome's own browser process on the profile; its helpers
+                # (renderer, GPU, utilities) are counted as its children.
+                if f"--user-data-dir={self.profile}" not in command:
+                    continue
+                if "--type=" in command:
+                    continue
+                for member in [process, *process.children(recursive=True)]:
+                    try:
+                        total += member.memory_full_info().pss
+                    except psutil.Error:
+                        pass
+            self.now = total
+            self.peak = max(self.peak, total)
+            time.sleep(1)
 
 
 def main():
@@ -69,141 +104,206 @@ def main():
         default=8791,
         help="the page's port: the kept archives belong to it",
     )
+    parser.add_argument("--args", default="", help="the game's extra options")
+    parser.add_argument("--skirmish", action="store_true", help="play a skirmish")
     parser.add_argument(
-        "--args", default="--skip-intro", help="the game's extra options"
-    )
-    parser.add_argument("--size", default="1280x800", help="the page's size")
-    parser.add_argument(
-        "--menu-line",
-        default="",
-        help="a log line of the menu; empty waits --menu-wait",
-    )
-    parser.add_argument("--menu-wait", type=float, default=60.0)
-    parser.add_argument(
-        "--clicks", default=DEFAULT_CLICKS, help="x,y[@s];... to the mission"
+        "--campaign", action="store_true", help="play the first ARM mission"
     )
     parser.add_argument(
-        "--keys", default="", help="keys pressed after the clicks, as k[@s];..."
-    )
-    parser.add_argument("--mission-wait", type=float, default=600.0)
-    parser.add_argument(
-        "--order",
-        default="",
-        help="x0,y0,x1,y1;x,y: a drag, then a click, the order of 3.1c's controls",
+        "--time", type=float, default=30.0, help="seconds each match is watched"
     )
     parser.add_argument(
-        "--time", type=float, default=10.0, help="seconds the match is watched"
+        "--load-wait", type=float, default=600.0, help="seconds a match may load"
     )
     args = parser.parse_args()
 
     from playwright.sync_api import sync_playwright
 
-    width, height = (int(value) for value in args.size.split("x"))
     args.shots.mkdir(parents=True, exist_ok=True)
     server = serve.make_server(args.site, args.port)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/?args={args.args.replace(' ', '+')}"
-    failures = []
+    query = f"?args={args.args.replace(' ', '+')}" if args.args else ""
+    url = f"http://127.0.0.1:{server.server_address[1]}/{query}"
+    memory = MemorySampler(args.profile)
+    memory.start()
+    report = {"failures": [], "timings_ms": {}, "checks": {}}
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
             str(args.profile),
             executable_path=args.chromium,
             headless=True,
-            viewport={"width": width, "height": height},
+            viewport={"width": 1280, "height": 800},
             args=["--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
         )
         page = context.pages[0] if context.pages else context.new_page()
-        log = []
-        page.on("console", lambda message: log.append(message.text))
-        page.on("pageerror", lambda error: log.append(f"pageerror: {error}"))
+        console = []
+        page.on("console", lambda message: console.append(message.text))
+        page.on("pageerror", lambda error: console.append(f"pageerror: {error}"))
         started = time.monotonic()
+
+        def say(line):
+            print(
+                f"{time.monotonic() - started:7.1f} s  {line}"
+                f"  [{memory.now / 2**20:.0f} MB]",
+                flush=True,
+            )
 
         def shot(name):
             path = args.shots / f"{name}.png"
             page.screenshot(path=str(path))
-            print(f"{time.monotonic() - started:7.1f} s  {name}: {path}", flush=True)
+            say(f"{name}: {path}")
 
-        def wait_for(predicate, seconds, what):
+        def game_log():
+            return page.evaluate("window.oaGameLog ? window.oaGameLog() : ''")
+
+        def wait_for(pattern, seconds, what):
             deadline = time.monotonic() + seconds
             while time.monotonic() < deadline:
-                state = page.evaluate("window.oaState")
-                if state in ("aborted", "exited"):
-                    failures.append(
-                        f"the game stopped ({state}) while waiting for {what}"
-                    )
-                    return False
-                if predicate():
-                    return True
+                if page.evaluate("window.oaState") in ("aborted", "exited"):
+                    report["failures"].append(f"the game stopped waiting for {what}")
+                    return None
+                found = re.findall(pattern, game_log())
+                if found:
+                    return found[-1]
                 page.wait_for_timeout(500)
-            failures.append(f"no {what} within {seconds:.0f} s")
-            return False
+            report["failures"].append(f"no {what} within {seconds:.0f} s")
+            return None
+
+        def lines_since(text):
+            return game_log().count(text)
 
         page.goto(url)
-        page.wait_for_function("window.oaState !== 'choosing'", timeout=30000)
-        graphics = page.evaluate("""() => {
-                const gl = document.createElement('canvas').getContext('webgl2');
-                if (!gl) return null;
-                const info = gl.getExtension('WEBGL_debug_renderer_info');
-                return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown';
-            }""")
-        print(
-            f"WebGL 2: {graphics}; WebGPU: {page.evaluate('!!navigator.gpu')}",
-            flush=True,
+        page.wait_for_function(
+            "['ready', 'unsupported'].includes(window.oaState)", timeout=120000
         )
-        if page.is_disabled("#play"):
+        if page.evaluate("window.oaState") == "unsupported":
+            raise SystemExit(f"unsupported: {page.inner_text('#status')}")
+        if page.is_visible("#choose"):
             if args.game_dir is None:
                 raise SystemExit("the profile keeps no archives; give --game-dir")
             page.set_input_files("#folder", str(args.game_dir))
             page.wait_for_function(
-                "!document.getElementById('play').disabled", timeout=900000
+                "!document.getElementById('ready').hidden", timeout=1800000
             )
-        print(page.inner_text("#status"), flush=True)
+            report["timings_ms"]["keep_folder"] = round(
+                (time.monotonic() - started) * 1000
+            )
+        say(page.inner_text("#status"))
         shot("00-page")
+        if page.locator("#fullscreen").count():
+            page.uncheck("#fullscreen")
         page.click("#play")
-        if args.menu_line:
-            menu = wait_for(
-                lambda: any(args.menu_line in line for line in log),
-                args.menu_wait,
-                "main menu",
-            )
-        else:
-            page.wait_for_timeout(args.menu_wait * 1000)
-            menu = page.evaluate("window.oaState") == "running"
-        page.wait_for_timeout(3000)
-        shot("01-menu")
+        page.wait_for_function("window.oaState !== 'loading'", timeout=120000)
+        report["timings_ms"].update(page.evaluate("window.oaTimes || {}"))
+
+        # 1. The main menu, after the first-run window if it shows.
+        menu = wait_for(r"main menu first frame (\d+)", 120, "main menu")
         if menu:
-            for x, y, wait in parse_clicks(args.clicks):
-                page.mouse.click(x, y)
-                page.wait_for_timeout(wait * 1000)
-                shot(f"02-click-{x:.0f}-{y:.0f}")
-            for part in filter(None, args.keys.split(";")):
-                key, _, wait = part.partition("@")
-                page.keyboard.press(key)
-                page.wait_for_timeout(float(wait or 2) * 1000)
-                shot(f"02-key-{key}")
-            if args.order:
-                drag, _, target = args.order.partition(";")
-                x0, y0, x1, y1 = (float(value) for value in drag.split(","))
-                page.mouse.move(x0, y0)
-                page.mouse.down()
-                page.mouse.move(x1, y1, steps=8)
-                page.mouse.up()
+            report["timings_ms"]["game_main_menu"] = int(menu)
+        page.wait_for_timeout(2000)
+        if "first-run: showing" in game_log() and "first-run: done" not in game_log():
+            shot("01-first-run")
+            page.mouse.click(*SKIP)
+            page.wait_for_timeout(2000)
+        shot("01-menu")
+
+        # 2. Keys: S opens SINGLE PLAYER, Escape goes back to the main menu.
+        menus = lines_since("screen main menu begin")
+        page.keyboard.press("s")
+        single = wait_for(r"screen single player first frame", 20, "S key")
+        shot("02-key-s")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(1500)
+        back = lines_since("screen main menu begin") > menus
+        shot("02-key-escape")
+        report["checks"]["key_s_opens_single_player"] = bool(single)
+        report["checks"]["key_escape_goes_back"] = back
+        if not back:
+            report["failures"].append("Escape did not go back to the main menu")
+
+        # 3. Sound: the context runs and SDL's samples are not silent.
+        page.evaluate("""() => {
+            const node = Module.SDL3?.audio_playback?.scriptProcessorNode;
+            window.oaSound = { calls: 0, loud: 0 };
+            if (!node) return;
+            const fill = node.onaudioprocess;
+            node.onaudioprocess = (event) => {
+              fill(event);
+              const samples = event.outputBuffer.getChannelData(0);
+              oaSound.calls++;
+              if (samples.some((value) => Math.abs(value) > 0.001)) oaSound.loud++;
+            };
+        }""")
+        page.wait_for_timeout(3000)
+        sound = page.evaluate(
+            "({state: Module.SDL3?.audioContext?.state, ...window.oaSound})"
+        )
+        report["checks"]["sound"] = sound
+        if sound.get("state") != "running" or not sound.get("calls"):
+            report["failures"].append(f"no sound: {sound}")
+
+        def watch(name):
+            for second in range(5, int(args.time) + 1, 5):
+                page.wait_for_timeout(5000)
+                if second % 15 == 0 or second == int(args.time):
+                    shot(f"{name}-{second:03d}s")
+
+        # 4. A skirmish from the game's own menus.
+        if args.skirmish:
+            page.keyboard.press("s")
+            wait_for(r"screen single player first frame", 20, "single player")
+            page.mouse.click(*SKIRMISH)
+            wait_for(r"screen skirmish first frame", 20, "skirmish setup")
+            shot("04-skirmish-setup")
+            clicked = time.monotonic()
+            page.mouse.click(*SKIRMISH_START)
+            if wait_for(r"Offline match world prepared", args.load_wait, "skirmish"):
+                report["timings_ms"]["skirmish_load"] = round(
+                    (time.monotonic() - clicked) * 1000
+                )
+            watch("04-skirmish")
+
+        # 5. The first ARM mission from the campaign menus.
+        if args.campaign:
+            if args.skirmish:
+                page.keyboard.press("F2")
                 page.wait_for_timeout(1000)
-                shot("03-selected")
-                x, y = (float(value) for value in target.split(","))
-                page.mouse.click(x, y)
-                page.wait_for_timeout(1000)
-                shot("03-ordered")
-            for second in range(1, int(args.time) + 1):
-                page.wait_for_timeout(1000)
-                if second % 5 == 0 or second == int(args.time):
-                    shot(f"04-time-{second:03d}s")
-        (args.shots / "log.txt").write_text("\n".join(log) + "\n")
-        state = page.evaluate("window.oaState")
+                shot("05-game-menu")
+                report["checks"]["campaign_after_skirmish"] = "not run"
+            else:
+                page.keyboard.press("s")
+                wait_for(r"screen single player first frame", 20, "single player")
+                page.mouse.click(*NEW_CAMPAIGN)
+                page.wait_for_timeout(2000)
+                for x, y in CAMPAIGN_STEPS:
+                    clicked = time.monotonic()
+                    page.mouse.click(x, y)
+                    page.wait_for_timeout(2500)
+                    shot(f"05-campaign-{x}-{y}")
+                if wait_for(
+                    r"match world prepared|mission .* prepared",
+                    args.load_wait,
+                    "mission",
+                ):
+                    report["timings_ms"]["mission_load"] = round(
+                        (time.monotonic() - clicked) * 1000
+                    )
+                watch("05-campaign")
+
+        report["checks"]["first_run_shown"] = "first-run: showing" in game_log()
+        # The game's own folder is written back to the browser's storage
+        # every few seconds; once more now, so the next visit finds it.
+        page.evaluate("window.oaSaveUserFolder && window.oaSaveUserFolder()")
+        (args.shots / "console.txt").write_text("\n".join(console) + "\n")
+        (args.shots / "game.log").write_text(game_log())
+        report["state"] = page.evaluate("window.oaState")
+        report["reads"] = page.evaluate("window.oaReads")
         context.close()
     server.shutdown()
-    print(json.dumps({"state": state, "failures": failures, "log_lines": len(log)}))
-    return 1 if failures or state != "running" else 0
+    memory.running = False
+    report["peak_memory_mb"] = round(memory.peak / 2**20)
+    print(json.dumps(report, indent=1))
+    return 1 if report["failures"] or report["state"] != "running" else 0
 
 
 if __name__ == "__main__":

@@ -6,18 +6,55 @@ Serves build-web/engine-app/site (tools/coop/web/engine-app/build.sh) on
 127.0.0.1 with the two headers that isolate the page from other origins
 (Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy): without them
 the browser gives the page no shared memory, and the game's threads cannot
-start. Nothing is listened for on other addresses.
+start. Nothing is listened for on other addresses, and a request naming
+another host (a page elsewhere pointing a name at this address) is refused.
 
-    python3 tools/coop/web/engine-app/serve.py [--port 8790] [--site DIR]
+With --game-dir, the page is also offered that Total Annihilation folder's
+archives and music (game-files.json, then game-files/<name>), and keeps them
+in the browser without asking the player to choose the folder; the TA-COOP
+room starts it this way (start()).
+
+    python3 tools/coop/web/engine-app/serve.py [--port 8790] [--site DIR] [--game-dir DIR]
 """
 
 import argparse
 import functools
 import http.server
+import json
+import re
+import shutil
+import threading
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[4]
 SITE = ROOT / "build-web" / "engine-app" / "site"
+# The page keeps the archives per address, so a fixed port finds them again.
+ROOM_PORT = 47817
+# The files of a game folder the page keeps, as app.js names them.
+ARCHIVE = re.compile(r"[^/]+\.(hpi|ufo|ccx|gpf|gp3|gp4|sd7)", re.IGNORECASE)
+MUSIC = re.compile(r"music/[^/]+\.(mp3|ogg|wav)", re.IGNORECASE)
+
+
+def game_files(folder):
+    """{kept name: path} for the archives and music of a game folder.
+
+    Symbolic links are left out, as the room's own server leaves them out.
+    """
+    found = {}
+    if folder is None:
+        return found
+    for path in sorted(Path(folder).iterdir()):
+        if path.is_symlink():
+            continue
+        if path.is_file() and ARCHIVE.fullmatch(path.name):
+            found[path.name.lower()] = path
+        elif path.is_dir() and path.name.lower() == "music":
+            for track in sorted(path.iterdir()):
+                name = f"music/{track.name}".lower()
+                if track.is_file() and not track.is_symlink() and MUSIC.fullmatch(name):
+                    found[name] = track
+    return found
 
 
 class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
@@ -30,6 +67,10 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         ".data": "application/octet-stream",
     }
 
+    def __init__(self, *args, offered=None, **kwargs):
+        self.offered = offered or {}
+        super().__init__(*args, **kwargs)
+
     def end_headers(self):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
@@ -37,27 +78,103 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
+    def _host_allowed(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        return host in ("127.0.0.1", "localhost")
+
+    def do_GET(self):
+        if not self._host_allowed():
+            self.send_error(403)
+            return
+        # Always the files as they are now: a copy kept from an earlier
+        # visit is never confirmed by date, which an older build may share.
+        del self.headers["If-Modified-Since"]
+        path = unquote(self.path.split("?", 1)[0])
+        if path == "/game-files.json" and self.offered:
+            files = [
+                {"name": name, "size": source.stat().st_size}
+                for name, source in self.offered.items()
+            ]
+            body = json.dumps({"files": files}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith("/game-files/"):
+            source = self.offered.get(path[len("/game-files/") :])
+            if source is None:
+                self.send_error(404)
+                return
+            with open(source, "rb") as stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(source.stat().st_size))
+                self.end_headers()
+                shutil.copyfileobj(stream, self.wfile, 1 << 20)
+            return
+        super().do_GET()
+
+    def do_HEAD(self):
+        if not self._host_allowed():
+            self.send_error(403)
+            return
+        super().do_HEAD()
+
     def log_message(self, format, *args):
         pass
 
 
-def make_server(site, port):
+def make_server(site, port, game_dir=None):
     """A server for site on 127.0.0.1; port 0 takes a free one."""
-    handler = functools.partial(IsolatedHandler, directory=str(site))
+    handler = functools.partial(
+        IsolatedHandler, directory=str(site), offered=game_files(game_dir)
+    )
     return http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+
+
+def built(site=SITE):
+    """Whether the game has been built into site."""
+    return (Path(site) / "open-annihilation.wasm").is_file()
+
+
+def start(game_dir, site=SITE, port=ROOM_PORT):
+    """Serve the game over game_dir in a thread; returns (server, address).
+
+    Takes ROOM_PORT, where the browser keeps what it copied on the last
+    visit, or any free port when that one is busy. server.shutdown() and
+    server.server_close() end it.
+    """
+    if not built(site):
+        raise ValueError(
+            "The original engine has not been built for the browser "
+            "(tools/coop/web/engine-app/build.sh)."
+        )
+    try:
+        server = make_server(site, port, game_dir)
+    except OSError:
+        server = make_server(site, 0, game_dir)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--site", type=Path, default=SITE)
+    parser.add_argument(
+        "--game-dir", type=Path, help="offer this game folder to the page"
+    )
     args = parser.parse_args()
-    if not (args.site / "open-annihilation.wasm").is_file():
+    if not built(args.site):
         raise SystemExit(
             f"{args.site} holds no game; run tools/coop/web/engine-app/build.sh"
         )
-    server = make_server(args.site, args.port)
-    print(f"Open http://127.0.0.1:{server.server_address[1]}/ in Chrome or Edge")
+    server = make_server(args.site, args.port, args.game_dir)
+    print(
+        f"Open http://127.0.0.1:{server.server_address[1]}/ in Chrome or Edge 137 or newer"
+    )
     server.serve_forever()
 
 
