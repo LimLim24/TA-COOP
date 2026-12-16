@@ -205,17 +205,21 @@ function skirmishLineup(c) {
 }
 
 function engineSimulation(p, c, post) {
+  // A campaign's mission chosen by campaign and index (campaign.js) starts
+  // as the game's campaign start does, and its own conditions decide it;
+  // the script's helpers then come from a skirmish on the same map, as the
+  // script cannot play every mission.
+  const chosen = c.mode === "campaign" && typeof c.campaign === "string";
   // The script simulation's helpers: types, map points, sites, the
   // objective and the settings' checks (a campaign map needs its units).
-  const rules = battleSimulation(p, c);
-  const { typeOf, point, dist, site, owner } = rules;
-  // A mission's KillUnitType: the unit whose end wins it.
-  const killTarget = String(p.scenario?.header?.killunittype || "")
-    .split(",")[0]
-    .trim()
-    .toLowerCase();
+  const rules = battleSimulation(
+    p,
+    chosen ? { ...c, mode: "skirmish", solo: true, host: c.side } : c,
+  );
+  const { typeOf, point, dist, site } = rules;
   const campaign = c.mode === "campaign",
     duel = c.mode === "duel";
+  const owner = chosen ? () => 0 : rules.owner;
   // The armies the battle has, as battle.js numbers them, and the engine's
   // player of each: the mission's player and computer, or one player an
   // army in a skirmish. A skirmish from the setup screen (setup.js) seats
@@ -228,11 +232,17 @@ function engineSimulation(p, c, post) {
       : campaign || c.solo
         ? [0, 2]
         : [0, 1, 2];
-  const team = lineup ? (army) => lineup.team[army] ?? -1 : rules.team;
+  const team = lineup
+    ? (army) => lineup.team[army] ?? -1
+    : chosen
+      ? (army) => (army === 2 ? 1 : 0)
+      : rules.team;
   const armyOf = (player) => armies[player] ?? player;
   const sides = lineup
     ? lineup.sides
-    : [c.host, c.guest, c.host === "CORE" ? "ARM" : "CORE"];
+    : chosen
+      ? [c.side, c.side, c.side === "CORE" ? "ARM" : "CORE"]
+      : [c.host, c.guest, c.host === "CORE" ? "ARM" : "CORE"];
   const sideIndex = (army) => {
     const at = p.scenario.catalog.sides.findIndex(
       (s) => s.name.toUpperCase() === sides[army],
@@ -241,40 +251,53 @@ function engineSimulation(p, c, post) {
   };
   const difficulty = { Easy: 0, Medium: 1, Hard: 2 }[c.difficulty] ?? 1;
   const flags = ENGINE_START_COMPUTER | ENGINE_START_AS_GAME;
-  const setup = campaign
-    ? {
-        kind: "mission",
-        campaign: "",
-        mission: p.map,
-        difficulty,
-        seed: ENGINE_SEED,
-        flags,
-      }
-    : {
-        kind: "skirmish",
-        map: p.map,
-        // A person's army, or the computer's; allies share an alliance.
-        seats: armies.map((army, player) => ({
-          status: army >= 2 ? 2 : 1,
-          side: sideIndex(army),
-          // Single player: the computer takes the second start; from the
-          // setup screen each player takes the start of its place.
-          start: lineup ? player : c.solo && army === 2 ? 1 : army,
-          alliance: team(army),
-        })),
-        metal: lineup ? lineup.metal : c.resources,
-        energy: lineup ? lineup.energy : c.resources,
-        limit: c.limit,
-        difficulty,
-        seed: ENGINE_SEED,
-        // Two people each see their own radar picture.
-        flags:
-          flags |
-          (armies.filter((a) => a < 2).length > 1
-            ? ENGINE_START_KEEP_CONTACTS
-            : 0),
-        rules: lineup?.rules,
-      };
+  // A saved game (campaign.js keeps it) starts the match it holds.
+  const setup = c.save
+    ? { kind: "load", save: c.save, seed: ENGINE_SEED, flags }
+    : chosen
+      ? {
+          kind: "campaign",
+          campaign: c.campaign,
+          mission: c.mission,
+          side: sideIndex(0),
+          difficulty,
+          seed: ENGINE_SEED,
+          flags,
+        }
+      : campaign
+        ? {
+            kind: "mission",
+            campaign: "",
+            mission: p.map,
+            difficulty,
+            seed: ENGINE_SEED,
+            flags,
+          }
+        : {
+            kind: "skirmish",
+            map: p.map,
+            // A person's army, or the computer's; allies share an alliance.
+            seats: armies.map((army, player) => ({
+              status: army >= 2 ? 2 : 1,
+              side: sideIndex(army),
+              // Single player: the computer takes the second start; from
+              // the setup screen each player takes the start of its place.
+              start: lineup ? player : c.solo && army === 2 ? 1 : army,
+              alliance: team(army),
+            })),
+            metal: lineup ? lineup.metal : c.resources,
+            energy: lineup ? lineup.energy : c.resources,
+            limit: c.limit,
+            difficulty,
+            seed: ENGINE_SEED,
+            // Two people each see their own radar picture.
+            flags:
+              flags |
+              (armies.filter((a) => a < 2).length > 1
+                ? ENGINE_START_KEEP_CONTACTS
+                : 0),
+            rules: lineup?.rules,
+          };
   const seatPlayer = { host: 0, guest: campaign ? 0 : armies.indexOf(1) };
   // The engine player whose view this page shows.
   const viewer =
@@ -287,6 +310,9 @@ function engineSimulation(p, c, post) {
   };
 
   let names = [],
+    allowed = null,
+    conditions = null,
+    note = "",
     featureTypes = {},
     // The section name of each weapon reference a shot carried.
     weaponKeys = {},
@@ -448,29 +474,6 @@ function engineSimulation(p, c, post) {
       else if (campaign) {
         if (state.outcome === 1) winner = 0;
         else if (state.outcome === 2) winner = 1;
-        // Goals the engine's mission conditions do not decide yet, as the
-        // script decides them but from the engine's own units: the
-        // mission's MoveUnitToRadius (x, y, radius) or KillUnitType; and a
-        // player with no mobile unit left loses.
-        else if (!units.some((u) => u.i === 0 && u.speed)) winner = 1;
-        else if (
-          rules.goal &&
-          units.some(
-            (u) =>
-              u.i === 0 &&
-              u.speed &&
-              u.done &&
-              dist(u, { x: rules.goal[1], y: rules.goal[2] }) <=
-                rules.goal[3] ** 2,
-          )
-        )
-          winner = 0;
-        else if (
-          !rules.goal &&
-          killTarget &&
-          !units.some((u) => u.i !== 0 && u.name === killTarget)
-        )
-          winner = 0;
       } else
         for (const t of [0, 1])
           if (
@@ -527,6 +530,7 @@ function engineSimulation(p, c, post) {
         if (reply.sight) sim.sight = reply.sight;
         for (const [t, digest] of reply.digests) sums.set(t, digest);
         Object.assign(weaponKeys, reply.weapons);
+        if (chosen && reply.conditions) conditions = reply.conditions;
         take(reply.words);
         settle(sent.at(-1).tick);
         if (winner === null) flush();
@@ -534,7 +538,16 @@ function engineSimulation(p, c, post) {
     );
   }
 
-  const ready = new Promise((resolve) => {
+  const ready = new Promise(async (resolve) => {
+    // A saved game's bytes, which this browser keeps (campaign.js).
+    if (setup.kind === "load") {
+      try {
+        setup.bytes = await campaignSaves.bytes(setup.save);
+      } catch (e) {
+        failed("the saved game is not in this browser");
+        return resolve(true);
+      }
+    }
     engineSim.ask(post, { op: "start", setup, plan }, (reply) => {
       if (reply.error) {
         console.warn("engine: " + reply.error + "; the script plays instead.");
@@ -548,6 +561,10 @@ function engineSimulation(p, c, post) {
         return resolve(false);
       }
       names = reply.started.names;
+      // A campaign's catalogue holds only the types its mission allows.
+      if (chosen) allowed = new Set(names.slice(1).map((n) => n.toLowerCase()));
+      conditions = reply.started.conditions;
+      note = reply.started.note || "";
       featureTypes = reply.started.featureTypes;
       take(reply.words);
       sums.set(0, decodeEngineSnapshot(reply.words).digest);
@@ -572,8 +589,41 @@ function engineSimulation(p, c, post) {
     side: rules.side,
     extraction: rules.extraction,
     observe: (fn) => observers.push(fn),
-    objective: rules.objective,
-    goal: rules.goal,
+    get objective() {
+      return chosen && typeof campaignObjective === "function"
+        ? campaignObjective(conditions)
+        : rules.objective;
+    },
+    // The beacon a MoveUnitToRadius condition marks: [type, x, y, radius].
+    get goal() {
+      if (!chosen) return rules.goal;
+      const move = conditions?.victory.find(
+        (v) => v.key === "MoveUnitToRadius",
+      );
+      return move ? [move.type, move.x, move.z, move.radius] : null;
+    },
+    get conditions() {
+      return conditions;
+    },
+    get note() {
+      return note;
+    },
+    // Whether the match's catalogue has a unit type: a campaign mission's
+    // holds only those its use-only file lists.
+    buildable: (name) => !allowed || allowed.has(String(name).toLowerCase()),
+    // Saves the match as it stands once the state settles, in the game's
+    // save format: resolves { save (bytes), summary }.
+    save(description = "", gameId = 0) {
+      return new Promise((resolve, reject) => {
+        const asked = () =>
+          engineSim.ask(post, { op: "save", description, gameId }, (reply) =>
+            reply.error ? reject(Error(reply.error)) : resolve(reply),
+          );
+        if (sending || batches.length)
+          sim.whenSettled(tick).then(() => queueMicrotask(asked));
+        else asked();
+      });
+    },
     fallback: false,
     wantPieces: false,
     // The engine's own answer where it gives one: the players shown the

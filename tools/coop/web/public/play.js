@@ -544,7 +544,12 @@ function playBattle(p, c) {
     say((field === "fire" ? FIRE_STATES : MOVE_STATES)[next]);
   }
   function menuOf(u) {
-    return u && u.done && u.t.builder ? u.t.menu.filter((m) => m.length) : [];
+    // A campaign mission's builders build only the types it allows.
+    return u && u.done && u.t.builder
+      ? u.t.menu
+          .map((m) => (sim.buildable ? m.filter(sim.buildable) : m))
+          .filter((m) => m.length)
+      : [];
   }
   function showPage(n) {
     const pages = menuOf(lead()).length;
@@ -638,6 +643,8 @@ function playBattle(p, c) {
       };
       match.next = true;
     }
+    // The campaign's next mission, briefing and saved games (campaign.js).
+    if (typeof campaignBegin === "function") campaignBegin(match, c);
     el("home").onclick = home;
     el("army").onclick = () =>
       select(selectable().filter((u) => u.speed && !u.t.commander));

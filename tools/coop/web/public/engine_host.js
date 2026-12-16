@@ -204,6 +204,32 @@ function engineInterface(module) {
       "number",
       "number",
     ]),
+    startCampaign: call("oa_web_start_campaign", "number", [
+      "string",
+      "number",
+      "number",
+      "number",
+      "number",
+      "number",
+    ]),
+    campaigns: call("oa_web_campaigns", "string", []),
+    missionInfo: call("oa_web_mission_info", "string", [
+      "string",
+      "number",
+      "number",
+    ]),
+    conditions: call("oa_web_conditions", "string", []),
+    read: call("oa_web_read", "number", ["string"]),
+    readData: call("oa_web_read_data", "number", []),
+    save: call("oa_web_save", "number", ["string", "number"]),
+    saveData: call("oa_web_save_data", "number", []),
+    saveSummary: call("oa_web_save_summary", "string", ["number", "number"]),
+    load: call("oa_web_load", "number", [
+      "number",
+      "number",
+      "number",
+      "number",
+    ]),
     error: call("oa_web_error", "string", []),
     order: call("oa_web_order", "number", [
       "number",
@@ -249,12 +275,73 @@ function engineInterface(module) {
   };
   return {
     module,
+    // The last failure's sentence, or a note a load left.
+    lastError: () => api.error(),
     // The folder the archives are in, as the module's file system sees it.
     open: (folder) => api.open(folder),
     startScene: () => check(api.startScene()),
     sceneSpawn: (player, type, x, z) => api.sceneSpawn(player, type, x, z),
     startMission: ({ campaign, mission = "", difficulty = 1, seed, flags }) =>
       check(api.startMission(campaign, mission, difficulty, seed >>> 0, flags)),
+    // A campaign's mission by its index, started as the game's campaign
+    // start does (engine/campaign.cpp); side 0 ARM, 1 CORE.
+    startCampaign: ({ campaign, mission, side, difficulty = 1, seed, flags }) =>
+      check(
+        api.startCampaign(
+          campaign,
+          mission,
+          side,
+          difficulty,
+          seed >>> 0,
+          flags,
+        ),
+      ),
+    // The campaigns and their missions (oa_web_campaigns).
+    campaigns: () => JSON.parse(api.campaigns() || "[]"),
+    // A mission's briefing and start, or null when it does not load.
+    missionInfo(campaign, mission, difficulty = 1) {
+      const text = api.missionInfo(campaign, mission, difficulty);
+      return text ? JSON.parse(text) : null;
+    },
+    // The running mission's victory and defeat conditions.
+    conditions: () => JSON.parse(api.conditions()),
+    // A file of the archives by its path inside them, or null.
+    read(path) {
+      const size = api.read(path);
+      if (size < 0) return null;
+      const at = api.readData();
+      return module.HEAPU8.slice(at, at + size);
+    },
+    // The running match saved in the game's save format, as bytes.
+    save(description = "", gameId = 0) {
+      const size = api.save(description, gameId | 0);
+      if (size < 0) throw Error(api.error() || "The game could not be saved.");
+      const at = api.saveData();
+      return module.HEAPU8.slice(at, at + size);
+    },
+    // Runs `use` with bytes copied into the module's memory.
+    withBytes(bytes, use) {
+      const at = module._malloc(Math.max(1, bytes.length));
+      try {
+        module.HEAPU8.set(bytes, at);
+        return use(at, bytes.length);
+      } finally {
+        module._free(at);
+      }
+    },
+    // A save's Summary, or null when the bytes are not a save.
+    saveSummary(bytes) {
+      const text = this.withBytes(bytes, (at, size) =>
+        api.saveSummary(at, size),
+      );
+      return text ? JSON.parse(text) : null;
+    },
+    // Starts the match a save holds (engine/saves.cpp).
+    load({ bytes, seed, flags }) {
+      this.withBytes(bytes, (at, size) =>
+        check(api.load(at, size, seed >>> 0, flags)),
+      );
+    },
     // seats: per player from 0, { status, side, start, alliance }; status
     // 0 leaves the player out, 1 a person, 2 the computer.
     startSkirmish({
@@ -514,9 +601,20 @@ function engineOrdersFor(order, state, plan) {
 function engineWorker(archives, get, reply) {
   let compiled = null,
     host = null,
+    library = null,
     plan = null,
     lastFeatures = "",
     named = new Set();
+  // A module of its own for the campaign screens: it lists the campaigns,
+  // reads briefings and narration and the summaries of saves while no match
+  // runs, and stays open between them.
+  async function catalogue() {
+    if (!library) {
+      library = await load();
+      library.open(mountEngineArchives(library.module, archives()));
+    }
+    return library;
+  }
   async function load() {
     if (typeof OaWebEngine === "undefined") importScripts("/engine.js");
     compiled ??= await WebAssembly.compileStreaming(get("/engine.wasm"));
@@ -544,13 +642,20 @@ function engineWorker(archives, get, reply) {
         if (setup.kind !== "scene")
           engine.open(mountEngineArchives(engine.module, archives()));
         if (setup.kind === "mission") engine.startMission(setup);
+        else if (setup.kind === "campaign") engine.startCampaign(setup);
+        else if (setup.kind === "load") engine.load(setup);
         else if (setup.kind === "skirmish") {
           if (setup.rules) engine.skirmishRules(setup.rules);
           engine.startSkirmish(setup);
         } else engine.startScene();
         host = engine;
         const names = engine.typeNames();
-        plan = { ...request.plan, types: {} };
+        plan = {
+          ...request.plan,
+          types: {},
+          // A campaign's mission reports its conditions after each batch.
+          conditions: setup.kind === "campaign" || setup.kind === "load",
+        };
         names.forEach((name, type) => {
           if (type) plan.types[name.toLowerCase()] ??= type;
         });
@@ -564,7 +669,14 @@ function engineWorker(archives, get, reply) {
         reply(
           {
             id,
-            started: { names, featureTypes, map: engine.mapSize() },
+            started: {
+              names,
+              featureTypes,
+              map: engine.mapSize(),
+              conditions: engine.conditions(),
+              // What a load could not restore, or nothing.
+              note: setup.kind === "load" ? engine.lastError() : "",
+            },
             words,
           },
           [words.buffer],
@@ -604,10 +716,45 @@ function engineWorker(archives, get, reply) {
         // The page's player's view of the sight grid, when it asks.
         const sight =
           request.sight !== undefined ? host.sight(request.sight) : null;
-        reply({ id, words, digests, weapons, sight }, [
-          words.buffer,
-          ...(sight ? [sight.cells.buffer] : []),
+        reply(
+          {
+            id,
+            words,
+            digests,
+            weapons,
+            sight,
+            conditions: plan.conditions ? host.conditions() : undefined,
+          },
+          [words.buffer, ...(sight ? [sight.cells.buffer] : [])],
+        );
+      } else if (request.op === "save") {
+        if (!host) throw Error("No engine match is running.");
+        const bytes = host.save(request.description, request.gameId);
+        const summary = host.saveSummary(bytes);
+        // The digest of the match saved, which the loaded match starts at.
+        reply({ id, save: bytes, summary, digest: host.digest() }, [
+          bytes.buffer,
         ]);
+      } else if (request.op === "conditions") {
+        reply({ id, conditions: host ? host.conditions() : null });
+      } else if (request.op === "campaigns") {
+        reply({ id, campaigns: (await catalogue()).campaigns() });
+      } else if (request.op === "mission") {
+        // A mission's briefing, and its narration's sound when the archives
+        // hold it.
+        const engine = await catalogue();
+        const info = engine.missionInfo(
+          request.campaign,
+          request.mission,
+          request.difficulty,
+        );
+        if (!info)
+          throw Error(engine.lastError() || "The mission does not load.");
+        const narration = info.narration ? engine.read(info.narration) : null;
+        reply({ id, info, narration }, narration ? [narration.buffer] : []);
+      } else if (request.op === "summary") {
+        const engine = await catalogue();
+        reply({ id, summary: engine.saveSummary(request.bytes) });
       } else if (request.op === "close") {
         host?.close();
         host = null;

@@ -54,7 +54,7 @@ set(oa_web_modules
   data/persist data/unit-definitions
   sim/ai sim/air sim/ballistics sim/combat-state sim/detection sim/effect-particles
   sim/feature-runtime sim/gameplay-input sim/ground-orders sim/map-runtime sim/match-runtime
-  sim/mission-units sim/model-runtime sim/scenario sim/script-state sim/script-vm sim/selection
+  sim/mission-units sim/model-runtime sim/scenario sim/script-state sim/session sim/script-vm sim/selection
   sim/simulation-state sim/spatial-state sim/sprite-animation sim/state-hash sim/trace
   sim/unit-activation sim/unit-health sim/unit-movement sim/unit-script sim/unit-spawn
   sim/visibility-state sim/weapon-execution sim/world-environment)
@@ -102,12 +102,20 @@ endif()
 # built-in computer player. In the browser it runs in the page's reader
 # worker, whose files the page's own read function serves (engine_host.js);
 # under Node it mounts a folder in place.
-add_library(oa-web-bridge-objects OBJECT bridge.cpp)
+# The campaign's unit restrictions and briefing text, from the campaign
+# screens' module, whose other parts draw.
+add_library(oa-web-campaign-ui STATIC "${oa_root}/src/ui/campaign/campaign.cpp"
+  "${oa_root}/src/ui/campaign/briefing_text.cpp")
+target_include_directories(oa-web-campaign-ui PUBLIC "${oa_root}/src/ui/campaign/include"
+  PRIVATE "${oa_root}/src/ui/gui-layout/include")
+target_link_libraries(oa-web-campaign-ui PUBLIC oa-core-types oa-data-campaign oa-base-text
+  oa-options)
+add_library(oa-web-bridge-objects OBJECT bridge.cpp campaign.cpp saves.cpp)
 target_include_directories(oa-web-bridge-objects PRIVATE "${oa_root}/tests/support/include")
 target_link_libraries(oa-web-bridge-objects PUBLIC oa-sim-match-runtime-mission-units
   oa-sim-state-hash oa-sim-map-runtime oa-sim-ai oa-data-defs-assets oa-data-campaign-assets
   oa-data-mission-types oa-formats-hpi oa-formats-gaf oa-formats-ota oa-web-player-records
-  oa-core-types oa-options)
+  oa-web-campaign-ui oa-sim-session oa-sim-scenario oa-data-persist oa-core-types oa-options)
 if(EMSCRIPTEN)
   add_executable(oa-web-bridge bridge_main.cpp)
   target_link_libraries(oa-web-bridge PRIVATE oa-web-bridge-objects)
@@ -118,11 +126,20 @@ if(EMSCRIPTEN)
   target_link_options(oa-web-bridge PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=worker,node
     -sMODULARIZE=1 -sEXPORT_NAME=OaWebEngine -sEXIT_RUNTIME=0 -sSTACK_SIZE=4MB -fexceptions
     -sDYNAMIC_EXECUTION=0 -sINVOKE_RUN=0 -lworkerfs.js -lnodefs.js
-    "-sEXPORTED_RUNTIME_METHODS=['FS','WORKERFS','NODEFS','ccall','cwrap','UTF8ToString','HEAP32','HEAPU32','HEAPF32']"
+    "-sEXPORTED_RUNTIME_METHODS=['FS','WORKERFS','NODEFS','ccall','cwrap','UTF8ToString','HEAP32','HEAPU8','HEAPU32','HEAPF32']"
     -sEXPORTED_FUNCTIONS=['_main','_malloc','_free'])
 else()
   # The same interface on this machine, driven by the same scripted runs
   # (bridge_main.cpp), so the Wasm build can be held to it.
   add_executable(oa-web-bridge bridge_main.cpp)
   target_link_libraries(oa-web-bridge PRIVATE oa-web-bridge-objects)
+endif()
+
+# A made-up campaign of two missions that the bridge starts with no game
+# data (campaign_fixture.cpp), for check_campaign.py. Built for this
+# machine only.
+if(NOT EMSCRIPTEN)
+  add_executable(oa-web-campaign-fixture campaign_fixture.cpp)
+  target_link_libraries(oa-web-campaign-fixture PRIVATE oa-formats-hpi oa-formats-gaf
+    oa-sim-script-vm oa-base-bytes oa-options)
 endif()

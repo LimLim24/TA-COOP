@@ -43,6 +43,8 @@ STATIC = {
     "/hud.js": ("hud.js", "text/javascript"),
     "/hud.css": ("hud.css", "text/css"),
     "/setup.js": ("setup.js", "text/javascript"),
+    "/campaign.js": ("campaign.js", "text/javascript"),
+    "/campaign.css": ("campaign.css", "text/css"),
 }
 # The engine's simulation for battles, as tools/coop/web/engine/build.sh
 # builds it. A room without it plays the script rules of battle.js.
@@ -379,6 +381,12 @@ class Service:
                             and settings.get("mode") == "duel"
                         ):
                             raise ValueError("Deathmatch needs two players.")
+                        if (
+                            not self.solo
+                            and isinstance(settings, dict)
+                            and "save" in settings
+                        ):
+                            raise ValueError("Saved games load in single player.")
                         self.battle = Battle(settings, now, self.seats)
                         self.pins.clear()
                         self.revision += 1

@@ -12,6 +12,11 @@ unchanged and still plays the simplified JavaScript rules.
 | `match.cpp` | `oa-web-match`: a builder, a tank and a factory type on a flat map, with no game data. The tank is sent to a point, stopped and sent on, and the builder builds a factory. It prints the match-state digest each tick. |
 | `mission.cpp` | `oa-web-mission`: a campaign mission from the player's game folder. It plays scripted move, stop and build orders and prints the digest each tick. |
 | `bridge.cpp` | `oa-web-bridge`: the simulation behind a C interface for the page. It starts a skirmish (map, seats, sides, start positions, resources, unit limit, difficulty, seed) or a campaign mission, by campaign and mission or by its map alone, or `match.cpp`'s scene; gives a unit an order; plays ticks; and writes a snapshot each frame: units (type, owner, position, heading, health, build progress, standing orders, route, factory queue and, on request, piece transforms), shots, features, each player's economy, the outcome and the digest. It seats the built-in computer player. |
+| `bridge.hpp` | The bridge's session and the match it loads, shared by `bridge.cpp`, `campaign.cpp` and `saves.cpp`. |
+| `campaign.cpp` | The campaigns of the archives and their missions' briefings, narration paths and unit availability, read by the engine's campaign loader (`src/data/campaign`), and a mission started as the game's campaign start does it (`oa_web_start_campaign`). |
+| `saves.cpp` | Saving the running match in the game's save format (`src/data/persist`) to bytes, reading a save's Summary, and starting a match from a save, as `src/app/runtime_saveload.cpp` does. |
+| `campaign_fixture.cpp` | `oa-web-campaign-fixture`: a made-up campaign of two missions, with briefings, narration, use-only files and conditions, and every file the engine's loaders read, for the checks without game data. |
+| `check_campaign.cjs` | Under Node: campaigns, briefings, missions won, unit availability and save, load and play on, against the native `oa-web-bridge`, on the fixture and with `--game-dir` on the ARM and CORE campaigns. |
 | `bridge_main.cpp` | Plays a scripted run through that interface and prints the digest each tick, so the same script can be compared natively and in WebAssembly. |
 | `check_bridge.cjs` | Under Node, through `public/engine_host.js`: the scene against `oa-web-match`, and with `--game-dir` AC02 against `oa-web-mission` and a skirmish with the computer player against the native `oa-web-bridge`. |
 | `build.sh` | Builds both programs with Emscripten into `build-web/engine-wasm` and with the host compiler into `build-web/engine-native`. |
@@ -65,6 +70,39 @@ None was compared with the game itself. The Windows engine, `run.sh` and a
 two-player network check did not run here. This machine cannot configure
 the whole engine because its font downloads are not reachable, and it has
 no Windows. Matching the game is a further step; see the tracker below.
+
+## Campaigns and saves
+
+`campaign.cpp` and `saves.cpp` add to the bridge's interface the
+campaign list (`oa_web_campaigns`), a mission's briefing and start
+(`oa_web_mission_info`), any file of the archives (`oa_web_read`, which
+the page uses for the narration), the running mission's conditions
+(`oa_web_conditions`), the mission start (`oa_web_start_campaign`) and
+saved games (`oa_web_save`, `oa_web_save_summary`, `oa_web_load`). The
+mission start and the save and load follow `src/app/runtime_campaign.cpp`,
+`runtime_skirmish_start.cpp` and `runtime_saveload.cpp` step by step, in
+this folder; no engine source changed. A save holds what the game's does,
+less what this match never has: no mod profile, mutators or brains, no
+radar picture, Enhanced Mode off and no meteor storm.
+
+```sh
+node tools/coop/web/engine/check_campaign.cjs [--game-dir "/path/to/Total Annihilation"]
+python3 tools/coop/web/check_campaign_page.py ["/path/to/Total Annihilation"] --chromium PATH
+```
+
+A match loaded from a save has the saved match's digest, natively and in
+Wasm, and a second load of the same save plays the same ticks. It does not
+play on as the match that was never saved does: on the made-up mission and
+on AC02 the digests part at the first tick after the load. Two causes were
+seen. The players' pass at the load's tick (`Match::run_load_pass`) runs
+again for the resumed game, which the match keeps as the game's own reloads
+do (`OfflineInputs::resuming_saved_game`); the shown storages differ until
+the next economy tick. And on the made-up mission an idle enemy unit starts
+its next move at once after the load, where the unbroken match starts it
+later: some of the unit's state is not in the save. Both come from the
+engine's load, which this bridge follows unchanged. Making a loaded match
+play on as the unbroken one would need the engine to save and restore
+that state, a change to `src/` and to the save's bytes.
 
 ## The page's simulation
 
@@ -121,16 +159,16 @@ tick. It says nothing about agreement with the game.
 
 | Area | Browser build today | Evidence | Next step | Blocker |
 |---|---|---|---|---|
-| Mission loading | Loads a campaign mission's map, features, weapons, unit types, sides and placed units through the engine's own loaders. It skips the mod profile, rule keys, build menus, campaign unit availability, feature drawing and sound. | AC01 and AC02 from the retail folder, the same in Wasm | Move the mission start in `src/app/runtime_skirmish_start.cpp` and `runtime_campaign.cpp` into a library both the game and this build call. Then the digests can be compared with the game's. | None here. It is engine work, and the game must still build and pass its checks on every platform. |
+| Mission loading | Loads a campaign mission's map, features, weapons, unit types, sides and placed units through the engine's own loaders. `oa_web_start_campaign` follows the game's campaign start: the campaign's side for the local player, the use-only file's unit availability, the mission's conditions, session rules and resources. It skips the mod profile, rule keys, feature drawing and sound. | AC01 and AC02 from the retail folder, the same in Wasm | Move the mission start in `src/app/runtime_skirmish_start.cpp` and `runtime_campaign.cpp` into a library both the game and this build call. Then the digests can be compared with the game's. | None here. It is engine work, and the game must still build and pass its checks on every platform. |
 | Archives | `AssetStore` mounts the folder as the game does, with the installation folder as its own disc: 19 archives with Battle Tactics. | Retail folder, the same in Wasm under Node | Give `AssetStore` an archive source seam, so that the browser's OPFS files mount without a path. | Engine change to `src/formats/hpi` |
 | Pathfinding and movement | Ground moves, stop and the walk to a build site run in the match tick on real maps. | AC01 and AC02, 360 ticks, the same in Wasm | Longer runs, ships, aircraft and blocked routes. Then compare with the game. | Needs the shared mission start |
 | Terrain | Real TNT plots, features, collision plots, sight masks and line-of-sight tables are prepared by `src/sim/map-runtime`. | AC01 (140 by 180 plots) and AC02 (128 by 136) | Draw them. The alpha page draws only the flat tile layer. | Rendering, below |
-| Units | 272 unit types with their FBI, model and COB loaded. Mission units placed with their InitialMission scripts. | AC01 34 units, AC02 54 | Campaign unit availability (`src/ui/campaign`) and build menus | Both live in UI modules |
+| Units | 272 unit types with their FBI, model and COB loaded. Mission units placed with their InitialMission scripts. A campaign start keeps only the use-only file's types (`src/ui/campaign`'s `load_unit_availability`, built alone). | AC01 34 units and 14 types, AC02 22 types, AC03 30, CORE 1 57 | The HUD's build menus | They live in a UI module |
 | Economy | Mission start resources and storage, construction spending | AC02: metal and energy fall while the Solar Collector frame is built | Production from mines and solars over longer runs, factories | None |
 | Combat | Weapons (193 installed) and the combat code are compiled in and run each tick. | Compiled and ticked. No fight was scripted or measured. | Script an attack and compare damage and kills | None |
 | Unit scripts | The COB virtual machine runs every unit's scripts inside the tick. | Part of every digest | None beyond the above | None |
 | Computer player | `bridge.cpp` seats the built-in computer player (`src/sim/ai`) with the session's AI profile and every type's build list. No brain (`src/sim/brains`) and no players' build menus, which the HUD's page reader gathers. | Metal Heck skirmish, 5400 ticks: the computer builds extractors, a wind generator, a KBot lab and Storms; the same digests natively and in Wasm | Brains, build menus | The menus need the HUD's GUI reader |
-| Saves | `src/data/persist` is compiled in. The digest is the save's. | Nothing was saved or loaded | Save at a tick and load it in the other build | Browser storage for save files |
+| Saves | `saves.cpp` writes and loads the game's save format (HAPIBANK) as `runtime_saveload.cpp` does; the page keeps saves in IndexedDB. A loaded match's digest is the saved match's. | Fixture and AC02: saved, loaded twice, played on, the same natively and in Wasm | Load a save the Windows game wrote and compare | A loaded match parts from the one never saved (below) |
 | Rendering, sound and input | None in this build. The engine's pinned SDL 3.4.16 builds as a static library with Emscripten 4.0.0 (tried once, not committed). Its release archive on GitHub has the pinned SHA-256. | SDL build only | Split the main loop (below), then build `src/present`, `src/audio` and `src/ui` against that SDL. Then canvas, pointer capture, keys, resizing and sound after a gesture. | Main loop split. The presentation needs a WebGL or WebGPU path through SDL; the engine links no graphics API itself. `tools/bootstrap_sdl.py` downloads from www.libsdl.org, which this machine cannot reach. |
 | Two players | None in this build; the alpha's room relays orders for the JavaScript rules | `tools/coop/check_native_pair.py` runs two native engines; not run here | An in-memory turn interface in `src/app/campaign_link.cpp` | Needs the main loop split |
 | Windows comparison | Not run | None | Run the game on Windows with `--mcp --mcp-clock stepped --seed 73517`. Read `state_hash` through the automation endpoint each tick and compare it with this build, once both share the mission start. | A Windows machine with the game data |
