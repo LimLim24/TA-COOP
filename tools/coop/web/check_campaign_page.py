@@ -189,7 +189,9 @@ def check(folder, chromium, shots):
             page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=900000)
             expect(page.locator("#battlePanel")).to_be_visible(timeout=60000)
-            fixture = "FX01" in page.locator("#map option").all_text_contents()
+            fixture = "FX01" in page.locator("#map option").evaluate_all(
+                "opts=>opts.map(o=>o.value)"
+            )
             page.select_option("#mode", "campaign")
             expect(page.locator("#campaignName option").first).to_be_attached(
                 timeout=120000

@@ -48,7 +48,7 @@ mkdir -p "$deps" "$wasm_deps" "$build"
 
 # Emscripten, as tools/coop/web/engine/build.sh sets it up.
 emcc=${EMCC:-$(command -v emcc || true)}
-if [ -n "$emcc" ] && "$emcc" --version 2>/dev/null | head -1 | grep -q " $emscripten_version "; then
+if [ -n "$emcc" ] && "$emcc" --version 2>/dev/null | head -1 | grep -Fq -e " $emscripten_version " -e " $emscripten_version-git "; then
   emscripten=$(dirname "$(readlink -f "$emcc")")
 else
   emscripten=$deps/emscripten-$emscripten_version

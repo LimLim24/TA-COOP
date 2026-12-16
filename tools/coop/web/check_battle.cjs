@@ -95,6 +95,17 @@ const at = (g, x, y) => [
   Math.round((y * 65535) / 2000),
 ];
 
+// A partial archive can supply a commander only via its side record.
+{
+  const partial = structuredClone(catalog);
+  delete partial.units.corcom;
+  delete partial.units.armcom.commander;
+  const game = battleSimulation(scenario(partial), rules);
+  game.step();
+  assert.equal(game.winner, null);
+  assert(game.units.every((u) => u.name === "armcom" && u.t.commander));
+}
+
 // The fallback roster: the made-up units the battle plays without unit files.
 function fallback() {
   const g = battleSimulation(scenario(null), rules);

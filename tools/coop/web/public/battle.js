@@ -183,7 +183,11 @@ function unitType(catalog, name) {
     worker: Math.max(0, n("workertime")),
     reach: Math.max(32, n("builddistance", 60)),
     builder: flag("builder"),
-    commander: flag("commander"),
+    commander:
+      flag("commander") ||
+      catalog.sides.some(
+        (side) => !!key && side.commander?.toLowerCase() === key,
+      ),
     weapons,
     canAttack: weapons.length > 0,
     canGuard: mobile,
@@ -328,7 +332,13 @@ function battleSimulation(p, c) {
     return t.known && t.speed && t.canAttack && !t.flies && !t.builder;
   };
   function opening(i) {
-    const com = sideRecord(i).commander;
+    // A campaign-only archive may contain just one playable faction.
+    // Use its commander for both sides instead of spawning an empty unit.
+    const wanted = sideRecord(i).commander;
+    const com = typeOf(wanted).known
+      ? wanted
+      : catalog.sides.find((side) => typeOf(side.commander).known)?.commander ||
+        wanted;
     const factory = flatMenu(com).find((n) => flatMenu(n).some(armedMobile));
     const army = factory ? flatMenu(factory).filter(armedMobile) : [];
     const turret = flatMenu(com).find((n) => {

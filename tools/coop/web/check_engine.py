@@ -309,7 +309,9 @@ def main():
                 page.inner_text("#report"),
                 flush=True,
             )
-            listed = page.locator("#map option").all_text_contents()
+            listed = page.locator("#map option").evaluate_all(
+                "opts=>opts.map(o=>o.value)"
+            )
 
             print("Skirmish on", opts.skirmish, flush=True)
             assert opts.skirmish in listed, listed[:20]

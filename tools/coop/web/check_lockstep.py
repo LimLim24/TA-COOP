@@ -87,7 +87,6 @@ def close_menu(page):
 
 def prepare(page):
     close_menu(page)
-    page.click("#sync")
     expect(page.locator("#sync")).to_be_enabled(timeout=1200000)
     assert "entries read locally" in page.inner_text("#report"), page.inner_text(
         "#report"

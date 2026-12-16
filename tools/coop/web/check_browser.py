@@ -488,7 +488,6 @@ def check(folder, wasm, chromium, native, synthetic=False):
                         # The host meets the main menu first; Escape leaves it.
                         expect(page.locator("#taMenu")).to_be_visible()
                         page.keyboard.press("Escape")
-                    page.click("#sync")
                     expect(page.locator("#sync")).to_be_enabled(timeout=120000)
                     print(
                         page.inner_text("#report"),

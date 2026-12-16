@@ -86,7 +86,7 @@ room on this computer only.
 
 Keep your private link. Send the guest link and password separately.
 Each player opens their link in Chrome or Edge, types their display name
-and the shared password, then selects Prepare this computer.
+and the shared password. Join and load game prepares the local files.
 
 The login page is public while the internet room is running. Anyone with
 both secrets can take a free seat and download files. Sign out to switch
@@ -95,7 +95,7 @@ Use Clear local files before signing out to remove cached downloads.
 
 The game's main menu opens first: Single, then Campaign or Skirmish,
 starts single player; Options, then Audio, sets the music. Press Escape to
-close the menu, and Menu in the header opens it again. For online games,
+close the menu, and Menu in the header opens it again. In a local preview,
 select Prepare this computer and wait for the check.
 
 Online, the host chooses a map and mode once both players have prepared
@@ -117,7 +117,7 @@ it. In single player, Save keeps the game in this browser and the saved
 games list Load. The = and - keys change the game speed for both players,
 and Enter opens chat between the two seats.
 Game files are not included. Source and licence information:
-https://github.com/LimLim24/TA-COOP/tree/room-polish
+https://github.com/LimLim24/TA-COOP/tree/main
 """ + PYTHON,
         )
     with zipfile.ZipFile("TA-COOP-Browser-Battles.zip") as check:

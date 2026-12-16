@@ -462,7 +462,7 @@ const TaMenu = (() => {
           close();
           // The room needs this computer's files before a battle.
           if (el("sync") && !el("sync").disabled && el("maps")?.hidden)
-            el("sync").focus();
+            el("sync").click();
         }
     }
   }
