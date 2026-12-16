@@ -59,10 +59,12 @@
 //                   public/fx.js draws and sounds the battle from it.
 //   banks           Per army { m, e, mCap, eCap }; the engine's also mIncome,
 //                   eIncome, mUse and eUse per second.
-//   winner          null, or the winning team (0 the host's).
+//   winner          null, or the winning team (0 the host's); -1 a draw.
 //   orders          The ops apply() takes beyond the script's.
 //   owner(seat), team(army), point([x, y] 0..65535), visible(u, army),
 //   dist(a, b), live(id), typeOf(name), site(type, at), blocked(site),
+//   placeable(type, site) (the engine's own site test: true, false, or
+//   undefined while the worker has not answered; the script has none),
 //   side(army), objective, goal, fallback: as battle.js gives them.
 //   close()         Ends the simulation; the engine releases its match.
 //
@@ -351,6 +353,38 @@ function engineSimulation(p, c, post) {
     eIncome: 0,
   }));
 
+  // The engine's own answer for a build site (bridge.cpp
+  // oa_web_site_clear: the yard map against the plots under it, and the
+  // units and claimed plots the viewer sees), asked of the worker as the
+  // ghost moves. Answers are kept until the state moves on a second.
+  const siteAnswers = new Map(),
+    siteAsked = new Set();
+  let siteTick = 0;
+  function placeable(t, s) {
+    if (viewer < 0 || fault || closed || !t?.name) return undefined;
+    if (settled - siteTick >= 10) {
+      siteAnswers.clear();
+      siteTick = settled;
+    }
+    const key = t.name + ":" + s.x + ":" + s.y;
+    if (siteAnswers.has(key)) return siteAnswers.get(key);
+    const type = names.findIndex((n) => String(n).toLowerCase() === t.name);
+    if (type <= 0 || siteAsked.has(key) || siteAsked.size > 64)
+      return undefined;
+    siteAsked.add(key);
+    engineSim.ask(
+      post,
+      { op: "site", player: viewer, type, x: s.x, z: s.y },
+      (reply) => {
+        siteAsked.delete(key);
+        if (reply.error || closed) return;
+        siteAnswers.set(key, !!reply.clear);
+        sim.siteChanged?.();
+      },
+    );
+    return undefined;
+  }
+
   // Reads a snapshot into the page's units, shots, stocks and features.
   function take(words) {
     const state = decodeEngineSnapshot(words);
@@ -500,6 +534,9 @@ function engineSimulation(p, c, post) {
     // A concession ends the battle for every team, as the room's does.
     if (surrendered !== null)
       return [...alive].find((t) => t !== surrendered) ?? -1;
+    // No team left (the last commanders died together, one's blast taking
+    // the other): a draw, -1, rather than a battle that never ends.
+    if (!alive.size) return -1;
     return alive.size === 1 ? [...alive][0] : null;
   }
   function settle(to) {
@@ -601,6 +638,12 @@ function engineSimulation(p, c, post) {
     dist,
     typeOf,
     site,
+    // Whether the engine takes a building of type t on site s (site()):
+    // true or false once the worker answered, undefined until then. The
+    // ghost and the placing click use it with blocked().
+    placeable,
+    // Called when an answer of placeable() arrives.
+    siteChanged: null,
     side: rules.side,
     extraction: rules.extraction,
     observe: (fn) => observers.push(fn),

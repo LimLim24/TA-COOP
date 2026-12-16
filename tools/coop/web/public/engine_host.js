@@ -761,6 +761,14 @@ function engineWorker(archives, get, reply) {
         reply({ id, save: bytes, summary, digest: host.digest() }, [
           bytes.buffer,
         ]);
+      } else if (request.op === "site") {
+        // The build ghost: whether the engine takes the site now.
+        reply({
+          id,
+          clear: host
+            ? host.siteClear(request.player, request.type, request.x, request.z)
+            : false,
+        });
       } else if (request.op === "conditions") {
         reply({ id, conditions: host ? host.conditions() : null });
       } else if (request.op === "campaigns") {

@@ -83,6 +83,8 @@ function playBattle(p, c) {
     primary = 0,
     armed = "",
     placing = "",
+    // Why the last click did not place the building, while placing.
+    refused = "",
     page = 0,
     tab = "build",
     lastMenu = null,
@@ -266,6 +268,16 @@ function playBattle(p, c) {
       return;
     }
     if (placing) {
+      // A red ghost takes no click, as the game's cursorred: the engine
+      // would refuse the site and the builder would stand idle.
+      const t = sim.typeOf(placing),
+        s = sim.site(t, at);
+      if (sim.blocked(s) || sim.placeable?.(t, s) === false) {
+        refused = "Cannot build " + t.title + " there";
+        refresh();
+        return;
+      }
+      refused = "";
       // A building placed with Shift keeps the next one ready to place.
       order("build", at65535, { kind: placing, queue: e.shiftKey });
       if (!e.shiftKey) placing = "";
@@ -608,6 +620,7 @@ function playBattle(p, c) {
     if (!u.speed) order("build", [0, 0], { kind: name, queue: e.shiftKey });
     else {
       placing = name;
+      refused = "";
       armed = "";
       refresh();
     }
@@ -671,7 +684,9 @@ function playBattle(p, c) {
       ? "Browser alpha · No unit files in these archives: a made-up roster drawn as symbols. Simplified rules."
       : sim.kind === "engine"
         ? "Browser alpha · Real units from your archives on the engine's own simulation: pathfinding, weapons, economy and computer player."
-        : "Browser alpha · Real units, menus, pictures and models from your archives. Simplified movement, combat and economy.";
+        : "Browser alpha · Real units, menus, pictures and models from your archives. Simplified movement, combat and economy. Campaign missions, briefings and saved games need the engine module.";
+    // The engine's answer for the ghost's site came: draw it again.
+    sim.siteChanged = () => placing && atlas.repaint();
     unitArt.changed = () => {
       lastMenu = null;
       atlas.repaint();
@@ -729,7 +744,8 @@ function playBattle(p, c) {
             making
           : "Select a unit";
     el("hint").textContent = placing
-      ? "Place " +
+      ? (refused ? refused + " · " : "") +
+        "Place " +
         sim.typeOf(placing).title +
         " · Shift places more · Right-click cancels"
       : armed
@@ -846,7 +862,9 @@ function playBattle(p, c) {
         sim.winner !== null
           ? sim.winner === team
             ? "Victory"
-            : "Defeat"
+            : sim.winner === -1
+              ? "Draw"
+              : "Defeat"
           : r.refused
             ? "Cannot start"
             : drift !== null
@@ -1117,7 +1135,9 @@ function playBattle(p, c) {
       const t = sim.typeOf(placing);
       const s = sim.site(t, hovered.at);
       const u = lead();
-      const fits = !sim.blocked(s);
+      // The engine's own test where it has answered (engine_sim.js
+      // placeable): slopes, water and features the script cannot see.
+      const fits = !sim.blocked(s) && sim.placeable?.(t, s) !== false;
       ctx.fillStyle = fits ? "#3fd46a55" : "#ff505055";
       ctx.strokeStyle = fits ? "#3fd46a" : "#ff5050";
       const left = (s.left - v.x) * v.scale + ctx.canvas.width / 2,

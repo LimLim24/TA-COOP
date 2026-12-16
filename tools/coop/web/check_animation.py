@@ -148,7 +148,11 @@ def check_synthetic(work):
     return data
 
 
-PAGE_POSES = """async ([ticks, walkers]) => {
+PAGE_POSES = """async ([ticks, walkers, kept]) => {
+  // With `kept`, units.js keeps that few pictures, so that the pictures
+  // units still show are let go (closed) as new ones arrive.
+  const keptBefore = unitArt.posesKept;
+  if (kept) unitArt.posesKept = kept;
   const ask = (request) =>
     new Promise((answer) =>
       engineSim.ask((m) => worker.postMessage({ engine: m }), request, answer));
@@ -190,6 +194,7 @@ PAGE_POSES = """async ([ticks, walkers]) => {
     }
     paint += performance.now() - begun;
     painted++;
+    if (kept) continue;
     const first = pose(state.units[0]);
     ctx.clearRect(0, 0, 96, 96);
     ctx.drawImage(first.bitmap, 48 - first.originX, 48 - first.originY);
@@ -202,6 +207,7 @@ PAGE_POSES = """async ([ticks, walkers]) => {
     frames.push([hash, flash]);
   }
   worker.postMessage({ engine: { op: "close", id: 0 } });
+  unitArt.posesKept = keptBefore;
   return { frames, units: walkers, waited: waited / ticks, paint: paint / painted, drawn,
     kinds: kinds / ticks };
 }"""
@@ -229,7 +235,7 @@ def check_page(data, chromium, walkers):
             close_menu(page)
             page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=120000)
-            result = page.evaluate(PAGE_POSES, [40, 2])
+            result = page.evaluate(PAGE_POSES, [40, 2, 0])
             frames = result["frames"]
             distinct = len({h for h, _ in frames})
             shown_flash = sum(1 for _, f in frames if f)
@@ -241,8 +247,16 @@ def check_page(data, chromium, walkers):
             )
             assert distinct > len(frames) // 2, "the page's pictures do not animate"
             assert 0 < shown_flash < len(frames), "the flash does not come and go"
+            # Pictures the cache let go are never drawn: a long battle
+            # with many units drew closed ones and every frame threw.
+            tight = page.evaluate(PAGE_POSES, [12, 4, 2])
+            print(
+                f"Headless Chrome, 4 walkers with 2 pictures kept: "
+                f"{tight['drawn']} pictures painted, none closed",
+                flush=True,
+            )
             if walkers:
-                many = page.evaluate(PAGE_POSES, [30, walkers])
+                many = page.evaluate(PAGE_POSES, [30, walkers, 0])
                 print(
                     f"Headless Chrome, {many['units']} walkers animating at once in "
                     f"{many['kinds']:.0f} distinct poses a battle tick: "

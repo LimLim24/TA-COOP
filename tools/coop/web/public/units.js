@@ -31,8 +31,8 @@ const unitArt = (() => {
   ];
   // Posed pictures kept, the most asked for at once, and the poses one
   // request carries.
-  const POSES_KEPT = 1500,
-    POSE_REQUESTS = 2,
+  let POSES_KEPT = 1500;
+  const POSE_REQUESTS = 2,
     POSES_PER_REQUEST = 32;
   // The engine's model drawing keeps a unit's root turn until a word of it
   // moves this far (shift_threshold of src/present/model), 65536 a turn.
@@ -99,6 +99,13 @@ const unitArt = (() => {
   return {
     SAMPLES,
     HEADINGS,
+    // How many poses' pictures are kept, for the checks.
+    get posesKept() {
+      return POSES_KEPT;
+    },
+    set posesKept(n) {
+      POSES_KEPT = Math.max(1, n | 0);
+    },
     // A new worker: forget everything the last one drew.
     reset(send) {
       held = new Map();
@@ -145,6 +152,9 @@ const unitArt = (() => {
         )
       )
         unit.root = turn;
+      // A picture the cache let go is closed (an ImageBitmap of no size):
+      // drawing it throws, so the unit waits for its next one.
+      if (unit.last?.bitmap && !unit.last.bitmap.width) unit.last = null;
       if (unit.last && unit.last.samples === samples && now - unit.at < every)
         return unit.last;
       const key =
