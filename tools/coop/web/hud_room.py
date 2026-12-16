@@ -53,7 +53,7 @@ def _player(entry):
 def skirmish_block(block, settings):
     """Whether the setup screen's block is well formed for these settings."""
     keys = {"players", "ai", "metal", "energy", "los", "mapping"}
-    if not isinstance(block, dict) or set(block) - {"adaptive"} != keys:
+    if not isinstance(block, dict) or set(block) - {"adaptive", "styles"} != keys:
         return False
     if type(block.get("adaptive", False)) is not bool or (
         "adaptive" in block and settings.get("mode") != "skirmish"
@@ -71,6 +71,17 @@ def skirmish_block(block, settings):
         or not all(_player(p) for p in ai)
     ):
         return False
+    if "styles" in block:
+        styles = block["styles"]
+        if (
+            not block.get("adaptive")
+            or settings.get("difficulty") != "Hard"
+            or not isinstance(styles, list)
+            or len(styles) != len(ai)
+            or any(s not in ("Adaptive", "Blitz", "Fortress", "Industrialist", "Admiral")
+                   for s in styles)
+        ):
+            return False
     if any(
         type(block[k]) is not int or block[k] not in RESOURCES
         for k in ("metal", "energy")

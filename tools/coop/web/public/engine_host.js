@@ -630,9 +630,20 @@ function engineOpponent(plan, names, host) {
   );
   const typeOf = (name) => types[String(name).toLowerCase()];
   const defs = names.map(typeOf);
+  const wreckTypes = new Map();
+  function isWreck(f) {
+    if (!wreckTypes.has(f.type))
+      wreckTypes.set(
+        f.type,
+        /(_dead\d*|_heap|_wreck)$/i.test(host.featureName(f.type)),
+      );
+    return wreckTypes.get(f.type);
+  }
   return (tick, current) => {
     if (!controller.due(tick) || !players.length) return;
+    const hard = difficulty === "Hard";
     const state = current || host.snapshot(0);
+    let wrecks;
     const units = [];
     for (const u of state.units) {
       const t = defs[u.type];
@@ -647,18 +658,48 @@ function engineOpponent(plan, names, host) {
         max: u.maxHealth,
         done: !u.frame,
         busy: !!u.factory.length,
+        idle: !u.order && !u.factory.length,
         shown: u.shownTo,
       });
     }
-    for (const player of players) {
+    for (const [index, player] of players.entries()) {
       const own = units.filter((u) => u.owner === player);
       if (!own.length) continue;
+      const allies = hard
+        ? players.filter((p) => plan.team[p] === plan.team[player])
+        : [player];
+      const mask = allies.reduce((bits, p) => bits | (1 << p), 0);
       const seen = units.filter(
         (u) =>
           plan.team[u.owner] !== undefined &&
           plan.team[u.owner] !== plan.team[player] &&
-          (!fog || u.shown & (1 << player)),
+          (!fog || u.shown & mask),
       );
+      // Read features only on salvage ticks with available construction units.
+      // Never use the page's camera or another player's mapped terrain.
+      let salvage = [];
+      if (
+        hard &&
+        tick % 50 === 1 &&
+        own.some(
+          (u) => u.done && u.idle && u.t.builder && u.t.speed && !u.t.commander,
+        )
+      ) {
+        const grid = fog ? host.sight(player) : null;
+        wrecks ??= (
+          state.features ||
+          host.snapshot(ENGINE_WANT_FEATURES).features ||
+          []
+        ).filter(isWreck);
+        salvage = wrecks.filter(
+          (f) =>
+            !fog ||
+            (grid &&
+              grid.cells[
+                Math.floor(f.y / 32) * grid.width + Math.floor(f.x / 32)
+              ] & 1),
+        );
+      }
       controller.decide(
         tick,
         player,
@@ -679,6 +720,11 @@ function engineOpponent(plan, names, host) {
             type,
             false,
           );
+        },
+        {
+          style: plan.opponent.styles?.[index],
+          joint: allies.length > 1,
+          salvage,
         },
       );
     }

@@ -176,6 +176,10 @@ function unitType(catalog, name) {
     // maxvelocity is map pixels a game frame.
     speed: mobile ? Math.max(0.2, n("maxvelocity", 1) * FRAMES_PER_TICK) : 0,
     flies: flag("canfly"),
+    naval:
+      flag("floater") ||
+      flag("canhover") ||
+      /\b(SHIP|SUB|UNDERWATER)\b/i.test(d?.category || ""),
     sight: Math.max(64, Math.min(3000, n("sightdistance", 300))),
     metal: Math.max(0, n("buildcostmetal")),
     energy: Math.max(0, n("buildcostenergy")),
@@ -608,15 +612,19 @@ function battleSimulation(p, c) {
       : null;
   function directComputer(own, foes) {
     const bank = banks[ai];
+    const style = c.difficulty === "Hard" ? c.skirmish.styles?.[0] : undefined;
+    const industrial = style === "Industrialist";
     const commander = own.find((u) => u.t.commander);
     // On the simplified rules, pay for production instead of receiving
     // periodic free units. Add generation before the opening stock runs out.
     if (commander && !commander.queue.length && own.length < c.limit) {
       const menu = flatMenu(commander.name).map(typeOf);
       const needPower =
-        bank.e < 600 && own.filter((u) => u.t.energyMake > 0).length < 5;
+        bank.e < (industrial ? 1200 : 600) &&
+        own.filter((u) => u.t.energyMake > 0).length < 5;
       const needMetal =
-        bank.m < 600 && own.filter((u) => u.t.extracts > 0).length < 5;
+        bank.m < (industrial ? 1200 : 600) &&
+        own.filter((u) => u.t.extracts > 0).length < 5;
       const build = !own.some((u) => u.name === plans[ai].factory)
         ? typeOf(plans[ai].factory)
         : (needPower && menu.find((t) => !t.speed && t.energyMake > 0)) ||
@@ -666,6 +674,7 @@ function battleSimulation(p, c) {
             op === "move" ? { op, x: to.x, y: to.y } : { op, target: to.id },
           ];
       },
+      { style },
     );
   }
   function produce(u, b) {
