@@ -112,6 +112,46 @@ async function scene() {
   );
 }
 
+// The page's worker (engine_host.js engineWorker) answers the build
+// ghost's question with the engine's own site test, its "site" request:
+// the scene's open ground takes the factory, a site over the map's edge
+// does not, though no structure stands there for the page's own test.
+async function ghostSites() {
+  globalThis.OaWebEngine = require(path.join(WASM, "oa-web-bridge.js"));
+  const bytes = fs.readFileSync(path.join(WASM, "oa-web-bridge.wasm"));
+  const replies = [];
+  const handle = host.engineWorker(
+    () => [],
+    () =>
+      new Response(bytes, { headers: { "content-type": "application/wasm" } }),
+    (reply) => replies.push(reply),
+  );
+  const ask = async (request) => {
+    await handle(request);
+    const reply = replies.find((r) => r.id === request.id);
+    assert.ok(reply && !reply.error, JSON.stringify(reply?.error));
+    return reply;
+  };
+  const started = await ask({
+    id: 1,
+    op: "start",
+    setup: { kind: "scene" },
+    plan: { seatPlayer: { host: 0 }, team: [0, 1], width: 512, height: 512 },
+  });
+  const factory = started.started.names.indexOf("FACTORY");
+  assert.ok(factory > 0, "the scene has its factory type");
+  // The scene keeps no sight for its players, so the simulation's own test
+  // (player -1) answers: a player's refuses plots the player has not seen.
+  const site = async (id, x, z) =>
+    (await ask({ id, op: "site", player: -1, type: factory, x, z })).clear;
+  assert.equal(await site(2, 200, 200), true, "open ground takes the factory");
+  assert.equal(await site(3, 512, 200), false, "the map's edge does not");
+  console.log(
+    "worker site test: open ground clear, the map's edge refused, as the engine places",
+  );
+  await handle({ id: 4, op: "close" });
+}
+
 async function mission() {
   const e = await engine();
   e.module.FS.mkdir("/game");
@@ -235,6 +275,7 @@ async function skirmish() {
     if (!fs.existsSync(file))
       throw Error(file + " is missing: run tools/coop/web/engine/build.sh");
   await scene();
+  await ghostSites();
   if (gameDir) {
     await mission();
     await skirmish();

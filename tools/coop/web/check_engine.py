@@ -88,6 +88,56 @@ def choose(page, name):
     expect(page.locator("#battlePanel")).to_be_visible(timeout=10000)
 
 
+# A site near a point that the engine refuses for a type while no
+# structure stands on it: a slope, water, a feature or the map's edge.
+REFUSED_SITE = """async ([name, x, y]) => {
+  const s = game.sim, t = s.typeOf(name);
+  const answer = async (site) => {
+    for (let k = 0; k < 400; k++) {
+      const a = s.placeable(t, site);
+      if (a !== undefined) return a;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return undefined;
+  };
+  const W = mapData.world.width, H = mapData.world.height;
+  for (let r = 64; r < 2400; r += 48)
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * 2 * Math.PI;
+      const at = { x: Math.round(x + r * Math.cos(a)), y: Math.round(y + r * Math.sin(a)) };
+      if (at.x < 0 || at.y < 0 || at.x >= W || at.y >= H) continue;
+      const site = s.site(t, at);
+      if (s.blocked(site)) continue;
+      if ((await answer(site)) === false) return [at.x, at.y];
+    }
+  return null;
+}"""
+
+
+def refused_by_engine(page, name, com):
+    """The ghost asks the engine: a site the engine refuses is red and takes
+    no click, though no structure stands on it."""
+    at = page.evaluate(REFUSED_SITE, [name, com["x"], com["y"]])
+    assert at, "no site the engine refuses near the commander"
+    before = page.evaluate(
+        "name => game.sim.units.filter((u) => u.name === name).length", name
+    )
+    page.evaluate("([x, y]) => atlas.focus(x, y)", at)
+    page.mouse.move(*page.evaluate(SCREEN, at))
+    page.mouse.click(*page.evaluate(SCREEN, at))
+    expect(page.locator("#hint")).to_contain_text("Cannot build")
+    settle(page, 20)
+    after = page.evaluate(
+        "name => game.sim.units.filter((u) => u.name === name).length", name
+    )
+    assert after == before, "a structure was started on a refused site"
+    print(
+        f"  the engine refuses {name} at {at[0]},{at[1]}: the ghost is red and takes no click"
+    )
+    page.keyboard.press("Home")
+    page.click(f'#choices [data-product="{name}"]')
+
+
 def build_and_walk_round(page, shots):
     """Place a structure, then walk the commander through where it stands."""
     page.keyboard.press("Home")
@@ -98,6 +148,7 @@ def build_and_walk_round(page, shots):
     name = next((n for n in names if n.endswith("solar")), names[0])
     page.click(f'#choices [data-product="{name}"]')
     com = page.evaluate(f"{OWN}.find((u) => u.t.commander)")
+    refused_by_engine(page, name, com)
     site = [com["x"] + 112, com["y"]]
     page.mouse.move(*page.evaluate(SCREEN, site))
     page.mouse.click(*page.evaluate(SCREEN, site))
