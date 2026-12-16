@@ -106,6 +106,22 @@ const at = (g, x, y) => [
   assert(game.units.every((u) => u.name === "armcom" && u.t.commander));
 }
 
+// Prefer the matching network layout and preserve a start at coordinate zero.
+{
+  const map = scenario(catalog);
+  const start = (n, x) => ({ specialwhat: "StartPos" + n, xpos: x, zpos: 50 });
+  map.scenario.schemas = [
+    {
+      type: "Network 1",
+      starts: [start(1, 100), start(2, 100), start(3, 100)],
+    },
+    { type: "Network 2", starts: [start(2, 900), start(1, 0)] },
+  ];
+  assert.deepEqual(
+    battleSimulation(map, rules).units.map((u) => u.x),
+    [0, 900],
+  );
+}
 // The fallback roster: the made-up units the battle plays without unit files.
 function fallback() {
   const g = battleSimulation(scenario(null), rules);

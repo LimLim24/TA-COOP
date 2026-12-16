@@ -270,9 +270,10 @@ const skirmishSetup = (() => {
     const maps = make("select", { id: "setupMaps", size: 8 });
     maps.setAttribute("aria-label", "Maps");
     for (const option of el("map").options)
-      maps.append(
-        make("option", { value: option.value, textContent: option.value }),
-      );
+      if (!option.dataset.missing)
+        maps.append(
+          make("option", { value: option.value, textContent: option.value }),
+        );
     maps.value = el("map").value;
     maps.onchange = async () => {
       el("map").value = maps.value;

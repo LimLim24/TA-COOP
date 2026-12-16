@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "tick_internal.hpp"
+#include "aim_result.hpp"
 #include "oa/sim/weapon_execution/interceptor.hpp"
 #include "oa/sim/weapon_execution/projectile_pool.hpp"
 #include "oa/sim/weapon_execution/weapon_keys.hpp"
@@ -136,12 +137,7 @@ class WeaponTickHost final : public sim::weapon_execution::Host {
         const std::array<int32_t, 2> args{heading, pitch};
         if (auto* cob = script())
             cob->call(
-                sim::unit_script::weapon_aim_function(index),
-                args,
-                false,
-                [&weapon_slot](int32_t result) {
-                    sim::weapon_execution::record_aim_result(weapon_slot, result);
-                }
+                sim::unit_script::weapon_aim_function(index), args, false, AimResult{&weapon_slot}
             );
         match.share_named_script_start(
             source.unit_index,

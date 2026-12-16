@@ -22,7 +22,7 @@ uses totala1–4.hpi, worlds.hpi and rev31.gp3 where present. The files in
 use and the engine must still match. Leave the box clear to use matching
 expansions and extra archives. This setting does not modify installed files.
 
-For the [1997 demo](../../README.md#playing-the-demo), select the directory
+For the [1997 demo](../../docs/open-annihilation.md#playing-the-demo), select the directory
 holding its original installer on both PCs. Only the first three ARM
 missions are available. Demo and retail clients cannot play together.
 

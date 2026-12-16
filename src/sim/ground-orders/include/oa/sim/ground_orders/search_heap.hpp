@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace oa::sim::ground_orders {
@@ -46,6 +47,30 @@ class SearchHeap {
     ///
     /// @return the root payload; a zero payload for an empty heap
     [[nodiscard]] const Payload& peek();
+
+    /// Returns the node slots as bytes, for a saved match to keep with
+    /// heap_order(), free_head(), deferred_pop() and capacity().
+    ///
+    /// @return the bytes, valid until the heap changes
+    [[nodiscard]] std::span<const std::byte> node_bytes() const noexcept {
+        return std::as_bytes(std::span(nodes_));
+    }
+
+    /// Puts back an open set a saved match kept.
+    ///
+    /// @param nodes node_bytes() of the kept heap
+    /// @param order heap_order() of the kept heap; each handle names a slot
+    /// @param free_head free_head() of the kept heap
+    /// @param deferred_pop deferred_pop() of the kept heap
+    /// @param capacity capacity() of the kept heap, at least the slots
+    /// @return false, leaving the heap empty, when the parts do not fit together
+    bool restore(
+        std::span<const std::byte> nodes,
+        std::span<const Handle> order,
+        int32_t free_head,
+        bool deferred_pop,
+        std::size_t capacity
+    );
     /// Pops the root; the first pop is deferred until the next heap operation.
     ///
     /// An empty heap is left as it is.
