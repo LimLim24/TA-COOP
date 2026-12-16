@@ -275,6 +275,9 @@ void restoring_moves_the_kept_bundle_back() {
     std::string note;
     std::getline(notes, note);
     OA_CHECK(note == "player");
+    // Windows does not move a folder that holds an open file.
+    restored.close();
+    notes.close();
     OA_CHECK(helper::undo_journal(updates, helper::JournalHooks{}, &error));
     std::ifstream put_back(install / "Contents" / "Info.plist");
     std::getline(put_back, body);
