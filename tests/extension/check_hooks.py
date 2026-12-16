@@ -156,8 +156,12 @@ RUNS = {
             status=0, output="-r registers the game as a DirectPlay application"),
         Run("unknown-option", ["--not-an-option"], [], at_least={"take_option": 2}, status=1,
             output="unknown option: --not-an-option"),
+        # A start that reads no game is played, so on a pipe its log, and
+        # the refusal with it, would go to the logs folder; the stand-in
+        # video driver keeps them on the run's output.
         Run("missing-game-dir", ["--game-dir", "{scratch}/no-such-game"],
-            ["switch_handler", "check_options"], status=1, output="game directory does not exist"),
+            ["switch_handler", "check_options"], status=1, output="game directory does not exist",
+            dummy=True),
         Run("double-frontend-game", ["--help"], [], status=1,
             output="the extensions oa-app-netgame and oa-extension-recorder-follower both fill "
                    "frontend_game, which one extension at most may fill",
