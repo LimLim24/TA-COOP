@@ -817,16 +817,12 @@ function battleSimulation(p, c) {
           : !units.some((u) => u.i && (!target || u.name === target))
       )
         winner = 0;
-    } else
-      for (const t of [0, 1])
-        if (
-          !units.some(
-            (u) =>
-              team(u.i) === t &&
-              (c.victory === "annihilation" || u.t.commander),
-          )
-        )
-          winner = 1 - t;
+    } else {
+      const alive = new Set();
+      for (const u of units)
+        if (c.victory === "annihilation" || u.t.commander) alive.add(team(u.i));
+      if (alive.size < 2) winner = alive.size ? [...alive][0] : -1;
+    }
   }
   return {
     units,

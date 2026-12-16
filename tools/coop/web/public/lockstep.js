@@ -111,7 +111,7 @@ function stateChecksum(sim) {
     }
   };
   mix(sim.tick);
-  mix(sim.winner === null ? -1 : sim.winner);
+  mix(sim.winner === null ? -2 : sim.winner);
   for (const u of sim.units) {
     for (const n of [u.id, u.i, u.x, u.y, u.hp, u.done, u.progress]) mix(n);
     for (const n of [u.fire, u.move, u.selfd, u.queue.length, u.builds.length])
