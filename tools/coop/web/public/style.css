@@ -30,7 +30,7 @@ main {
 header,
 .bar,
 .bottom,
-.players div {
+div.players div {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -171,7 +171,7 @@ aside {
   padding: 24px;
   align-self: start;
 }
-.players div {
+div.players div {
   gap: 10px;
   padding: 11px 0;
   font-weight: 600;
@@ -181,7 +181,7 @@ em {
   background: #372e20;
   padding: 6px 8px;
 }
-.players div + div em {
+div.players div + div em {
   color: #7ce5ff;
   background: #153843;
 }
@@ -371,11 +371,11 @@ select {
     height: 60px;
     margin-bottom: 14px;
   }
-  .players {
+  div.players {
     display: flex;
     gap: 15px;
   }
-  .players div {
+  div.players div {
     flex: 1;
     flex-wrap: wrap;
   }
@@ -430,7 +430,7 @@ select {
   box-sizing: border-box;
 }
 
-.players span {
+div.players span {
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -534,12 +534,12 @@ body:has(#live:not([hidden])) header {
   ) {
   display: none;
 }
-#room:has(#live:not([hidden])) .players {
+#room:has(#live:not([hidden])) div.players {
   display: flex;
   gap: 10px;
   border-bottom: 1px solid var(--edge);
 }
-#room:has(#live:not([hidden])) .players div {
+#room:has(#live:not([hidden])) div.players div {
   flex: 1;
   min-width: 0;
   font-size: 13px;
@@ -547,7 +547,7 @@ body:has(#live:not([hidden])) header {
   flex-wrap: wrap;
   padding: 0 0 8px;
 }
-#room:has(#live:not([hidden])) .players b {
+#room:has(#live:not([hidden])) div.players b {
   font-size: 11px;
 }
 #room:has(#live:not([hidden])) .bar {
@@ -835,22 +835,22 @@ header button,
 #room:has(#battlePanel:not([hidden])) #storage h2 {
   display: none;
 }
-#room .players {
+#room div.players {
   padding-bottom: 8px;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--edge);
 }
-#room .players div {
+#room div.players div {
   padding: 4px 0;
   font-size: 14px;
 }
-body.solo #room .players {
+body.solo #room div.players {
   display: none;
 }
-#room .players em {
+#room div.players em {
   padding: 3px 6px;
 }
-#room .players b {
+#room div.players b {
   margin-left: auto;
 }
 #room .bar {
@@ -1055,6 +1055,6 @@ body:has(#room:not([hidden])) footer {
   }
 }
 
-body.solo #room:has(#live:not([hidden])) .players {
+body.solo #room:has(#live:not([hidden])) div.players {
   display: none;
 }
