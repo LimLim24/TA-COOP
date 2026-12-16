@@ -34,8 +34,28 @@ SPDX-License-Identifier: GPL-3.0-only
     <header>
       <strong><i></i>TA<span> / </span>CO-OP</strong
       ><small id="badge">PRIVATE SERVER</small
-      ><button id="exit" hidden>Sign out</button>
+      ><button id="guideOpen" hidden>Units</button>
+      <button id="exit" hidden>Sign out</button>
     </header>
+    <dialog id="guide" aria-labelledby="guideTitle">
+      <div class="guideHeading">
+        <h2 id="guideTitle">Unit guide</h2>
+        <button id="guideClose">Close</button>
+      </div>
+      <p id="guideInfo"></p>
+      <div class="guideFilters">
+        <input
+          type="search"
+          id="guideQuery"
+          placeholder="Find a unit or builder"
+          aria-label="Find a unit or builder"
+          maxlength="80"
+        />
+        <select id="guideSide" aria-label="Side"></select>
+      </div>
+      <p id="guideCount" role="status"></p>
+      <div id="guideList"></div>
+    </dialog>
     <main>
       <form id="login" hidden>
         <canvas

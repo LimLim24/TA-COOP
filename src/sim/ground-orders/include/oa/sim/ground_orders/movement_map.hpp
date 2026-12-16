@@ -160,6 +160,19 @@ class MovementMap {
     /// @quirk The running minimum is only rescanned when the cell leaving the window was the minimum, as in 3.1c.
     void rebuild();
 
+    /// Returns the packed grid of two-bit cells, as the constructor sized it.
+    ///
+    /// @return the words, valid until the map changes
+    [[nodiscard]] std::span<const uint32_t> words() const noexcept { return cells_; }
+
+    /// Puts back a projection and grid that words() and projection_tick() gave
+    /// for a map of the same size, as a saved match kept them.
+    ///
+    /// @param projection_tick the tick the occupancy projection stood at
+    /// @param words the packed grid
+    /// @return false, changing nothing, when the words do not fit the grid
+    bool restore(uint32_t projection_tick, std::span<const uint32_t> words) noexcept;
+
   private:
 
     /// Writes one cell's two-bit class into its packed word.

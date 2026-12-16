@@ -1243,6 +1243,16 @@ StateResult Vm::export_state(uint32_t script_identity_token) const {
     return {std::move(state), std::nullopt};
 }
 
+const ReturnCallback& Vm::return_callback(std::size_t context) const noexcept {
+    static const ReturnCallback none{};
+    return context < contexts_.size() ? contexts_[context].return_callback : none;
+}
+
+void Vm::set_return_callback(std::size_t context, ReturnCallback callback) {
+    if (context < contexts_.size())
+        contexts_[context].return_callback = std::move(callback);
+}
+
 std::optional<Error> Vm::import_state(const sim::script_state::State& state) {
     if (state.statics.size() != statics_.size() || state.pieces.size() != program_->piece_count) {
         return make_error(

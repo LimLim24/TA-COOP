@@ -4,6 +4,7 @@
 #include "oa/sim/ground_orders/search_heap.hpp"
 
 #include <bit>
+#include <cstring>
 #include <limits>
 
 namespace oa::sim::ground_orders {
@@ -45,6 +46,32 @@ void SearchHeap::reset_open_set() {
     heap_.clear();
     free_head_ = -1;
     deferred_pop_ = false;
+}
+
+bool SearchHeap::restore(
+    std::span<const std::byte> nodes,
+    std::span<const Handle> order,
+    int32_t free_head,
+    bool deferred_pop,
+    std::size_t capacity
+) {
+    reset_open_set();
+    const std::size_t count = nodes.size() / sizeof(Node);
+    if (nodes.size() % sizeof(Node) != 0 || count >= no_handle || capacity < count ||
+        order.size() > count || free_head < -1 || free_head >= static_cast<int64_t>(count))
+        return false;
+    for (const Handle handle : order)
+        if (handle >= count)
+            return false;
+    nodes_.resize(count);
+    std::memcpy(nodes_.data(), nodes.data(), nodes.size());
+    heap_.assign(order.begin(), order.end());
+    free_head_ = free_head;
+    deferred_pop_ = deferred_pop;
+    nodes_.reserve(capacity);
+    heap_.reserve(capacity);
+    capacity_ = capacity;
+    return true;
 }
 
 bool SearchHeap::reserve(int32_t requested_capacity) {

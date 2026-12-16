@@ -199,9 +199,12 @@ OA_WEB_EXPORT int32_t oa_web_start_skirmish(
         game.load_map();
         game.load_weapons();
         game.load_units();
-        game.build_match(
-            static_cast<uint16_t>(std::clamp(unit_limit, 1, int32_t{default_unit_limit})), seed
-        );
+        const auto limit =
+            static_cast<uint16_t>(std::clamp(unit_limit, 1, int32_t{default_unit_limit}));
+        game.build_match(limit, seed);
+        // The game keeps the skirmish's unit limit in the setting a save
+        // writes as "maxunits", so that its load builds the same unit pool.
+        game.match->state().game.max_units_setting = limit;
         game.match->set_difficulty(difficulty);
         if (flags & start_computer_players)
             game.seat_computer_players(false);
@@ -436,6 +439,14 @@ OA_WEB_EXPORT int32_t oa_web_step(int32_t ticks) {
         if (const char* fault = match.fault()) {
             session.refresh_digest();
             return fail(std::string("the match faulted: ") + fault);
+        }
+        // A save's resume image that did not fit leaves the match as the
+        // save's 3.1c sections restored it, part put back; say so once.
+        if (const char* fault = match.resume_fault();
+            fault != nullptr && !session.resume_reported) {
+            session.resume_reported = true;
+            session.refresh_digest();
+            return fail(std::string("the save's resume image did not fit: ") + fault);
         }
     }
     session.refresh_digest();

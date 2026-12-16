@@ -83,7 +83,7 @@ the page uses for the narration), the running mission's conditions
 saved games (`oa_web_save`, `oa_web_save_summary`, `oa_web_load`). The
 mission start and the save and load follow `src/app/runtime_campaign.cpp`,
 `runtime_skirmish_start.cpp` and `runtime_saveload.cpp` step by step, in
-this folder; no engine source changed. A save holds what the game's does,
+this folder. A save holds what the game's does,
 less what this match never has: no mod profile, mutators or brains, no
 radar picture, Enhanced Mode off and no meteor storm.
 
@@ -93,18 +93,48 @@ python3 tools/coop/web/check_campaign_page.py ["/path/to/Total Annihilation"] --
 ```
 
 A match loaded from a save has the saved match's digest, natively and in
-Wasm, and a second load of the same save plays the same ticks. It does not
-play on as the match that was never saved does: on the made-up mission and
-on AC02 the digests part at the first tick after the load. Two causes were
-seen. The players' pass at the load's tick (`Match::run_load_pass`) runs
-again for the resumed game, which the match keeps as the game's own reloads
-do (`OfflineInputs::resuming_saved_game`); the shown storages differ until
-the next economy tick. And on the made-up mission an idle enemy unit starts
-its next move at once after the load, where the unbroken match starts it
-later: some of the unit's state is not in the save. Both come from the
-engine's load, which this bridge follows unchanged. Making a loaded match
-play on as the unbroken one would need the engine to save and restore
-that state, a change to `src/` and to the save's bytes.
+Wasm, and plays on tick for tick as the match that was never saved. A 3.1c
+save leaves out part of what the next tick reads, and its load sets part of
+the match otherwise, so beside the 3.1c sections each save holds the
+engine's own Resume account (`src/data/persist/include/oa/data/persist/save_resume.hpp`): the
+match's resume image (`Match::write_resume`), packed, and the match-state
+digest it was written at. The load restores the 3.1c sections as before;
+when the match they restore has that digest, the image puts back the rest
+at the load's tick in place of the players' pass (`Match::run_load_pass`):
+
+- the shared and `rand()` random streams, the wind, the outcome state, the
+  scenario's own state and the remembered sight;
+- every unit record whole, and the game record but for the pause bit, the
+  local player, the viewpoint, the camera, the map size, the player count,
+  the mode and the mission, which the load sets itself;
+- the players' storages, totals and settlements, which the 3.1c sections
+  leave to the next economy tick, and the strategic refreshes;
+- each ground unit's movement, its navigator's route, search flags and
+  whether it still follows its goal, each aircraft's steering, and each
+  unit's weapon slots;
+- each order's own state (its wait and wake ticks, raised events, goal and
+  parameters) and which unit it observes, where the 3.1c load links the
+  saved target whatever the order is;
+- the Aim scripts still running, whose answer the 3.1c load drops;
+- the computer players' controllers and knowledge, the movement classes'
+  occupancy grids, the path search's budgets and a search half done;
+- the projectiles, the effects (which draw from the shared stream) with
+  their sequences and models by number, the sight grids, the spatial
+  buckets and projection, the plots and the placed features.
+
+A save without the account, written by 3.1c or before it (the check loads
+one from `testdata/`), loads as before, from its 3.1c sections alone, and
+3.1c and earlier builds read past the account. An image is held as the
+build that wrote it lays its records out, in the byte order of its host; a
+build of another layout (another byte order, another word size, another
+version of a record) loads the save from its 3.1c sections. The browser's
+32-bit Wasm build and a 64-bit native build are such builds: a save written
+by one plays on in the other as a 3.1c save does. The account adds about 20 to 120 KB to a save.
+
+`state_image.cjs` compares two matches' state images (`oa_web_state_image`,
+`Match::write_state_image`) and names the first section, record and field
+that differ; the check uses it to say where a loaded match parts from the
+one never saved.
 
 ## The page's simulation
 

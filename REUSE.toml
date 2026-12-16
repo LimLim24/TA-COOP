@@ -112,6 +112,13 @@ path = "src/app/automation/tests/vectors/**.bin"
 SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
 SPDX-License-Identifier = "GPL-3.0-only"
 
+# A saved game of the browser engine's made-up campaign, written before saves
+# held the Resume account (tools/coop/web/engine/check_campaign.cjs loads it).
+[[annotations]]
+path = "tools/coop/web/engine/testdata/fixture-mission1-200.sav"
+SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
+SPDX-License-Identifier = "GPL-3.0-only"
+
 # The Signal short the browser room plays from its menu: four painted
 # backgrounds and its score, made for this project (no game footage or audio).
 [[annotations]]

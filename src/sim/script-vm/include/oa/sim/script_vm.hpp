@@ -588,6 +588,17 @@ class Vm {
     /// @return an error when the counts, context words or host do not fit the loaded program
     [[nodiscard]] std::optional<Error> import_state(const sim::script_state::State& state);
 
+    /// Returns a context's return callback, which import_state clears.
+    ///
+    /// @param context context index, below context_count
+    /// @return the callback; empty for none or an index past the contexts
+    [[nodiscard]] const ReturnCallback& return_callback(std::size_t context) const noexcept;
+    /// Gives a context the return callback it had before a save and load.
+    ///
+    /// @param context context index; one past the contexts changes nothing
+    /// @param callback the callback, which receives the value RETURN pops
+    void set_return_callback(std::size_t context, ReturnCallback callback);
+
     /// Returns why the program given to the constructor was not taken.
     ///
     /// @return an invalid_program error, or nullopt when the VM holds its program

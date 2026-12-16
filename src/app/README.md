@@ -5400,6 +5400,14 @@ under a profile of the same sim hash, which the status line otherwise names
 with the game's, and a save without one, written by 3.1c or by a mod's own
 client, loads under any.
 
+Every in-match save also holds the engine's Resume account
+(`src/data/persist`, `Match::write_resume`): the match's resume image and
+the match-state digest it was written at. The load
+(`Runtime::finish_saved_game_start`) gives the image to the match only when
+the 3.1c sections restored the match to that digest, so a loaded game plays
+on as the saved one would have; a save without it, written by 3.1c or before
+it, loads from its 3.1c sections as before, and 3.1c reads past it.
+
 ### Mod packages (.oamod)
 
 A mod package is a zip archive of a mod's folder, which the game installs

@@ -236,6 +236,14 @@ class Reader {
         return *count <= most || fail("a list is longer than its table");
     }
 
+    /// Tells whether the current section was read to its end.
+    ///
+    /// @return True when no byte of the section is left, or no section is open.
+    [[nodiscard]] bool section_done() const noexcept {
+        return !section_open_ ||
+               (current_fixed_ ? fixed_at_ : varying_at_) - section_start_ >= section_size_;
+    }
+
     /// Tells whether every read so far found what it expected.
     ///
     /// @return False after the first fault.

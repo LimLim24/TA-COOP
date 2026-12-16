@@ -731,6 +731,27 @@ ticks (`run_load_pass`, which the tick drivers call before advancing the
 clock and `tick` calls first), so a loaded match stands as it loaded until
 then.
 
+A saved game whose save holds the engine's resume image (`write_resume`, the
+Resume account of `src/data/persist`) runs no such pass. The image, adopted
+before `finish_load` (`adopt_resume`), is what the next tick reads that the
+3.1c sections leave out or that their load sets otherwise; at the load's
+tick the computer players are set up and the image puts the match back as
+it stood when it was saved, so it plays on tick for tick as the match never
+saved. The image is a keyframe's sections, less the type tables and the
+records that hold addresses, with what a keyframe refuses: each order's own
+state and the unit it observes, each ground unit's navigator, each
+aircraft's driver, the Aim scripts still waiting for their answer, the
+computer players' controllers and knowledge, the movement classes'
+occupancy grids, the path search with a search half done, the players'
+settlements and strategic refreshes, the spatial projection, and the
+effects with their sequences and models by number. The game record keeps
+what the load set of it (the pause bit, the local player, the viewpoint, the
+camera, the map size, the player count, the mode and the mission). An image
+is held as the build that wrote it lays its records out, so a build of
+another layout loads the save as a 3.1c one (`adopt_resume` refuses it).
+`write_state_image` writes the same sections whatever the match holds, for
+a check that compares two matches.
+
 ## Computer players and knowledge
 
 The match sets the computer players up in the load's players' pass, or on

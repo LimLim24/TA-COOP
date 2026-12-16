@@ -100,6 +100,14 @@ void MovementMap::prepare_search(
     active_changed_tick = active_tick;
 }
 
+bool MovementMap::restore(uint32_t projection_tick, std::span<const uint32_t> words) noexcept {
+    if (words.size() != cells_.size())
+        return false;
+    std::copy(words.begin(), words.end(), cells_.begin());
+    projection_tick_ = projection_tick;
+    return true;
+}
+
 bool MovementMap::projection_moves(uint32_t current_tick) const noexcept {
     return projection_at(current_tick) != projection_tick_;
 }
