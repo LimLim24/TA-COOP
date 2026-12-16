@@ -111,9 +111,15 @@ copy_bytes(const fs::path& from, const fs::path& to, CopyOnto onto, bool& made) 
         nullptr
     );
     if (out == INVALID_HANDLE_VALUE) {
-        const std::error_code refused = error_from(last_code());
+        const int code = last_code();
         CloseHandle(in);
-        return refused;
+        // Windows refuses to open a folder for writing with access denied, whatever the creation
+        // mode asked; a folder at the name is a taken name, as O_EXCL reports it elsewhere.
+        std::error_code ignored;
+        if (code == ERROR_ACCESS_DENIED && onto == CopyOnto::must_be_new &&
+            fs::is_directory(to, ignored))
+            return std::make_error_code(std::errc::file_exists);
+        return error_from(code);
     }
     made = true;
     std::error_code failure;
