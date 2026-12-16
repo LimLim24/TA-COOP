@@ -900,7 +900,14 @@ function playBattle(p, c) {
     }
     const art = unitArt.model(u.t.object, teamFrame(u));
     if (!art) return null;
-    const turn = u.speed ? Math.atan2(-u.dx, u.dy) : 0;
+    // The engine's own heading where it gives one: frame k is the model as
+    // the engine's projection shows it at heading k (reader/units.cpp).
+    const turn =
+      u.engine?.heading !== undefined
+        ? u.engine.heading * 2 * Math.PI
+        : u.speed
+          ? Math.atan2(-u.dx, u.dy)
+          : 0;
     const heading =
       ((Math.round((turn / (2 * Math.PI)) * unitArt.HEADINGS) %
         unitArt.HEADINGS) +

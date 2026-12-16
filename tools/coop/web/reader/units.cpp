@@ -855,8 +855,13 @@ base::bytes::Decoded<Rgba> ModelPainter::paint(
     for (uint32_t heading = 0; heading < headings; ++heading) {
         std::fill(depth.begin(), depth.end(), -std::numeric_limits<float>::infinity());
         std::fill(frame.begin(), frame.end(), 0);
-        const double cosine = heading_turns[heading * (heading_limit / headings)][0];
-        const double sine = heading_turns[heading * (heading_limit / headings)][1];
+        // Frame k shows the model as the engine's projection shows it at
+        // heading k (paint_posed): turned by half a turn less the heading.
+        const uint32_t turn =
+            (heading_limit + heading_limit / 2 - heading * (heading_limit / headings)) %
+            heading_limit;
+        const double cosine = heading_turns[turn][0];
+        const double sine = heading_turns[turn][1];
         for (const Face& face : faces) {
             std::vector<std::array<double, 3>> turned;
             for (const auto& p : face.points)
