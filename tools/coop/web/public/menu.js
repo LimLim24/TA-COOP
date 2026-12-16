@@ -228,7 +228,10 @@ const TaMenu = (() => {
 
   function play(kind) {
     const bytes = art?.usable && art.sounds?.[kind];
-    if (!bytes || !(TaMenu.volume > 0)) return;
+    const level = window.TaMusic?.muted
+      ? 0
+      : (window.TaMusic?.volume ?? TaMenu.volume);
+    if (!bytes || !(level > 0)) return;
     try {
       audio ??= new AudioContext();
       sounds[kind] ??= audio.decodeAudioData(bytes.slice().buffer);
@@ -236,7 +239,7 @@ const TaMenu = (() => {
         .then((buffer) => {
           const source = audio.createBufferSource(),
             gain = audio.createGain();
-          gain.gain.value = TaMenu.volume;
+          gain.gain.value = level;
           source.buffer = buffer;
           source.connect(gain).connect(audio.destination);
           source.start();
@@ -387,7 +390,9 @@ const TaMenu = (() => {
       ? ""
       : art
         ? "Your game files hold no usable menu art; showing the room's own."
-        : "Prepare this computer to see your game's own menu.";
+        : solo
+          ? "Choose Single to load your game files."
+          : "Choose Multi to set up a match.";
     for (const button of screen.querySelectorAll(".ta-menu-entry")) {
       const entry = entries.find(([where]) => where === button.dataset.place);
       button.hidden = !entry;

@@ -350,7 +350,6 @@ def check_solo(package, folder, out, pw, channel):
             entry("SINGLE").click()
             entry("SKIRMISH").click()
             expect(page.locator("#mode")).to_have_value("skirmish")
-            page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=300000)
             report = page.inner_text("#report")
             print("Single player prepare:", report, flush=True)
@@ -358,7 +357,9 @@ def check_solo(package, folder, out, pw, channel):
             assert not page.inner_text("#error"), page.inner_text("#error")
             room.wait_shown(lambda s: s["seats"]["host"][1] == "ready")
             page.screenshot(path=out / "solo-2-prepared.png")
-            listed = page.locator("#map option").all_text_contents()
+            listed = page.locator("#map option").evaluate_all(
+                "opts=>opts.map(o=>o.value)"
+            )
             skirmish = (
                 "Base"
                 if "Base" in listed

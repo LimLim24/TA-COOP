@@ -23,6 +23,7 @@
 #include "oa/app/match_console.hpp"
 #include "oa/data/mod_profile.hpp"
 #include "oa/formats/png.hpp"
+#include "oa/platform/app_loop.hpp"
 #include "oa/platform/files.hpp"
 #include "oa/platform/render_probe.hpp"
 #include "oa/sim/match_runtime/script.hpp"
@@ -394,6 +395,11 @@ void Runtime::pace_next_frame(bool& running) {
     const uint64_t wait =
         end_paced_frame(frame_pacer_, frame_clock_ns(), paced_frames_per_second_, cadence);
     if (wait == 0)
+        return;
+    // Where the loop returns to the system between turns, the page's frame
+    // clock spaces the frames (oa::platform::end_loop_turn); a wait here
+    // would only hold the page.
+    if constexpr (oa::platform::loop_returns_between_turns)
         return;
     if (frame_wait_ == FrameWait::idle) {
         // An idle wait ends early when an event comes, so the pointer and
