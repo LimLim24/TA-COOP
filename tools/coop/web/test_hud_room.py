@@ -7,6 +7,7 @@ import unittest
 
 import hud_room
 from battle import Battle
+from test_lockstep import start
 
 BASE = dict(
     mode="skirmish",
@@ -68,6 +69,11 @@ class SpeedAndChat(unittest.TestCase):
     def setUp(self):
         self.battle = Battle(dict(BASE), 0)
         self.battle.waiting = False
+        # Both seats agree on the start and their simulations keep up, so
+        # only the speed sets the clock (lockstep's lead never holds it).
+        for seat in self.battle.seats:
+            self.battle.agree(seat, start(self.battle))
+        self.battle.reached = {seat: 1000 for seat in self.battle.seats}
 
     def test_speed_steps_within_the_game_range(self):
         for _ in range(30):

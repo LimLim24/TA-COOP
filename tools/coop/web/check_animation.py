@@ -210,6 +210,7 @@ PAGE_POSES = """async ([ticks, walkers]) => {
 def check_page(data, chromium, walkers):
     """The page's worker plays the scene and units.js draws its poses."""
     import room
+    from check_engine import close_menu
     from playwright.sync_api import sync_playwright, expect
 
     host = room.Room(BUILD / "reader.wasm", engine=BUILD / "engine-wasm")
@@ -225,6 +226,7 @@ def check_page(data, chromium, walkers):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(shown["open"]())
             page.wait_for_selector("#room", timeout=8000)
+            close_menu(page)
             page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=120000)
             result = page.evaluate(PAGE_POSES, [40, 2])
@@ -266,6 +268,7 @@ WORDS = "(u) => u && u.engine.poseWords ? Array.from(u.engine.poseWords).join(',
 def check_game(folder, chromium, shots):
     """AC02 from a game folder: walking, a factory, turrets."""
     import room
+    from check_engine import close_menu
     from playwright.sync_api import sync_playwright, expect
     from check_browser import SCREEN
     from check_engine import settle, start, choose
@@ -311,6 +314,7 @@ def check_game(folder, chromium, shots):
             page.on("dialog", lambda d: d.accept())
             page.goto(shown["open"]())
             page.wait_for_selector("#room", timeout=8000)
+            close_menu(page)
             page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=1800000)
             choose(page, "AC02")

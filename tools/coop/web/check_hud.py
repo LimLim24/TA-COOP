@@ -53,6 +53,7 @@ sys.path.insert(0, str(WEB))
 import room  # noqa: E402
 import server  # noqa: E402
 from check_browser import SCREEN, mission_map, write_hpi  # noqa: E402
+from check_engine import close_menu  # noqa: E402
 
 OWN = "game.sim.units.filter((u) => u.i === game.sim.owner(seat))"
 ENEMY = (
@@ -253,6 +254,7 @@ def check_synthetic(folder, wasm, chromium, shots):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("dialog", lambda d: d.accept())
             page.goto(link)
+            close_menu(page)
             page.wait_for_selector("#room", timeout=8000)
             prepare(page)
             choose(page, "Fours")
@@ -445,6 +447,7 @@ def check_chat(folder, wasm, chromium):
                     page.on("pageerror", lambda e: print("page error:", e))
                     page.on("dialog", lambda d: d.accept())
                     page.goto(origin + "/#" + invites[i])
+                    close_menu(page)
                     page.fill("#playerName", ["Will", "Ben"][i])
                     page.fill("#code", code)
                     page.click("#login button")
@@ -540,6 +543,7 @@ def check_real(folder, wasm, chromium, shots):
             page.on("pageerror", lambda e: print("page error:", e))
             page.on("dialog", lambda d: d.accept())
             page.goto(link)
+            close_menu(page)
             page.wait_for_selector("#room", timeout=8000)
             prepare(page)
             listed = page.locator("#map option").all_text_contents()

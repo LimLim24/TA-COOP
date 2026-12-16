@@ -38,6 +38,7 @@ WEB = Path(__file__).resolve().parent
 ROOT = WEB.parents[2]
 sys.path.insert(0, str(WEB))
 import room  # noqa: E402
+from check_engine import close_menu  # noqa: E402
 
 FIXTURE = ROOT / "build-web" / "engine-native" / "oa-web-campaign-fixture"
 
@@ -183,6 +184,7 @@ def check(folder, chromium, shots):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("dialog", lambda d: d.accept())
             page.goto(shown["open"]())
+            close_menu(page)
             page.wait_for_selector("#room", timeout=8000)
             page.click("#sync")
             expect(page.locator("#sync")).to_be_enabled(timeout=900000)
