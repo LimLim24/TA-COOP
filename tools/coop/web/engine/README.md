@@ -123,9 +123,11 @@ at the load's tick in place of the players' pass (`Match::run_load_pass`):
 A save without the account, written by 3.1c or before it (the check loads
 one from `testdata/`), loads as before, from its 3.1c sections alone, and
 3.1c and earlier builds read past the account. An image is held as the
-build that wrote it lays its records out; a build of another layout (another
-word size, another version of a record) loads the save from its 3.1c
-sections. The account adds about 20 to 120 KB to a save.
+build that wrote it lays its records out, in the byte order of its host; a
+build of another layout (another byte order, another word size, another
+version of a record) loads the save from its 3.1c sections. The browser's
+32-bit Wasm build and a 64-bit native build are such builds: a save written
+by one plays on in the other as a 3.1c save does. The account adds about 20 to 120 KB to a save.
 
 `state_image.cjs` compares two matches' state images (`oa_web_state_image`,
 `Match::write_state_image`) and names the first section, record and field

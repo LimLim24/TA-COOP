@@ -216,10 +216,12 @@ async function saveAndLoad(name, folder, start, startScript, orders, ats) {
       saved,
       `${name}: the loaded match is the saved one`,
     );
-    const loaded = play(e, at, PLAY_ON);
+    // Orders the script gives after the save are given again after each
+    // load, as the native script and the match never saved give them.
+    const loaded = play(e, at, PLAY_ON, orders(e));
     e.load({ bytes, seed: SEED, flags });
     assert.equal(e.digest(), saved);
-    const again = play(e, at, PLAY_ON);
+    const again = play(e, at, PLAY_ON, orders(e));
     assert.deepEqual(
       again,
       loaded,
