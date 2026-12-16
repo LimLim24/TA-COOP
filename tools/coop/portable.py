@@ -9,6 +9,7 @@ import sys
 import tempfile
 from tkinter import Tk, filedialog, messagebox
 
+import editions
 from game_data import NAME, find_pack, make_pack, unpack
 from host import command
 from launch import main as show_host
@@ -26,21 +27,24 @@ def usable(folder):
 
 
 def candidates():
-    yield ROOT / "Game Data"
-    yield ROOT
-    yield ROOT.parent
     try:
         saved = SETTING.read_text(encoding="utf-8").strip()
         if saved and Path(saved).is_absolute():
             yield Path(saved)
     except (OSError, UnicodeError):
         pass
-    for base in ("C:\\", os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
-        if base:
-            for name in ("Total Annihilation", "Total Annihilation - Commander Pack",
-                         "Total Annihilation - Commander Pack (GOG)"):
-                for sub in ("GOG Games", "Steam/steamapps/common", "Cavedog", ""):
-                    yield Path(base) / sub / name
+    yield ROOT / "Game Data"
+    yield ROOT
+    yield ROOT.parent
+    for folder in editions.locations():
+        if folder.is_dir():
+            for child in (folder, folder / "TOTALA", folder / "Game Data", folder / "Data"):
+                if usable(child):
+                    yield child
+
+
+def installed(folder):
+    return usable(folder) or bool(editions.demo_file(folder))
 
 
 def pick():
@@ -80,6 +84,12 @@ def start():
         root.destroy()
         subprocess.run([str(ENGINE), "--version"], check=True, cwd=ENGINE.parent)
         return
+    if "--installed-folder" in sys.argv:
+        folder = Path(sys.argv[sys.argv.index("--installed-folder") + 1])
+        if not installed(folder):
+            raise ValueError("The selected game folder is unavailable.")
+        play(folder)
+        return
     pack = find_pack(ROOT)
     if "--pack" in sys.argv:
         folder = next((p for p in candidates() if usable(p)), None) or pick()
@@ -102,6 +112,10 @@ def start():
 
 
 def play(folder):
+    if "--native-host" in sys.argv or "--native-join" in sys.argv:
+        from native import desktop
+        desktop(ENGINE, folder, "--native-join" in sys.argv)
+        return
     if "--host" in sys.argv:
         show_host(ENGINE, folder)
         return

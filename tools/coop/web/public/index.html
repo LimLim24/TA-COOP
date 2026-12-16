@@ -1,0 +1,296 @@
+<!--
+SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+SPDX-License-Identifier: GPL-3.0-only
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>TA-COOP · Battle room</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/menu.css" />
+    <link rel="stylesheet" href="/hud.css" />
+    <link rel="stylesheet" href="/campaign.css" />
+    <script defer src="/atlas.js"></script>
+    <script defer src="/battle.js"></script>
+    <script defer src="/engine_host.js"></script>
+    <script defer src="/engine_sim.js"></script>
+    <script defer src="/units.js"></script>
+    <script defer src="/lockstep.js"></script>
+    <script defer src="/sounds.js"></script>
+    <script defer src="/fx.js"></script>
+    <script defer src="/hud.js"></script>
+    <script defer src="/play.js"></script>
+    <script defer src="/music.js"></script>
+    <script defer src="/menu.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/setup.js"></script>
+    <script defer src="/campaign.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong><i></i>TA<span> / </span>CO-OP</strong
+      ><small id="badge">PRIVATE SERVER</small
+      ><button id="exit" hidden>Sign out</button>
+    </header>
+    <main>
+      <form id="login" hidden>
+        <canvas
+          id="terrain"
+          width="920"
+          height="700"
+          aria-hidden="true"
+        ></canvas>
+        <small>BATTLE ROOM &nbsp; / &nbsp; 02 PLAYERS</small>
+        <h1>Join the battle</h1>
+        <p id="intro">Enter your name and the room password.</p>
+        <label for="playerName">Display name</label>
+        <input
+          id="playerName"
+          maxlength="18"
+          autocomplete="nickname"
+          placeholder="Your name"
+        />
+        <label for="code">Room password</label
+        ><input
+          id="code"
+          type="password"
+          required
+          autocomplete="current-password"
+          maxlength="64"
+          placeholder="Enter password"
+        />
+        <button class="primary">Join room &nbsp; →</button>
+      </form>
+      <div id="room" hidden>
+        <aside>
+          <small>BATTLE ROOM</small>
+          <h2>Players</h2>
+          <div class="players">
+            <div>
+              <em>01</em> <span id="hostName">Host</span> <b id="host"></b>
+            </div>
+            <div id="guestSeat">
+              <em>02</em> <span id="guestName">Guest</span> <b id="guest"></b>
+            </div>
+          </div>
+          <hr />
+          <section id="battlePanel" hidden>
+            <small>MATCH SETUP</small>
+            <div id="setup">
+              <label
+                >Game mode<select id="mode">
+                  <option value="skirmish">Allied skirmish</option>
+                  <option value="duel">Deathmatch · 1 v 1</option>
+                  <option value="campaign">Campaign co-op</option>
+                </select></label
+              >
+              <p id="modeNote"></p>
+              <div class="options">
+                <label
+                  >Host<select id="sideA">
+                    <option>ARM</option>
+                    <option>CORE</option>
+                  </select></label
+                >
+                <label
+                  >Guest<select id="sideB">
+                    <option>CORE</option>
+                    <option>ARM</option>
+                  </select></label
+                >
+                <label
+                  >Computer<select id="difficulty">
+                    <option>Easy</option>
+                    <option selected>Medium</option>
+                    <option>Hard</option>
+                  </select></label
+                >
+                <label
+                  >Resources<select id="resources">
+                    <option>500</option>
+                    <option selected>1000</option>
+                    <option>5000</option>
+                  </select></label
+                >
+                <label
+                  >Unit cap<select id="limit">
+                    <option>50</option>
+                    <option selected>100</option>
+                    <option>200</option>
+                  </select></label
+                >
+                <label
+                  >Speed<select id="speed">
+                    <option value="1">1×</option>
+                    <option value="2">2×</option>
+                  </select></label
+                >
+                <label
+                  >Victory<select id="victory">
+                    <option value="commander">Commander</option>
+                    <option value="annihilation">Annihilation</option>
+                  </select></label
+                >
+                <label
+                  >Fog of war<select id="fog">
+                    <option value="on">On</option>
+                    <option value="off">Off</option>
+                  </select></label
+                >
+              </div>
+              <button id="start" class="primary">Start battle</button>
+            </div>
+            <p id="waiting">Waiting for the host to start.</p>
+            <div id="live" hidden>
+              <h2 id="result"></h2>
+              <p id="lockNote" role="status"></p>
+              <button hidden id="nextMission" class="primary">
+                Next mission
+              </button>
+              <p id="objective"></p>
+              <div id="stock">
+                <div>
+                  Metal<strong id="metal"></strong
+                  ><meter id="metalFill" aria-label="Metal stores"></meter>
+                </div>
+                <div>
+                  Energy<strong id="energy"></strong
+                  ><meter id="energyFill" aria-label="Energy stores"></meter>
+                </div>
+                <div>
+                  Units<strong id="population"></strong
+                  ><meter
+                    id="populationFill"
+                    aria-label="Unit capacity"
+                  ></meter>
+                </div>
+              </div>
+              <p id="picked"></p>
+              <div id="choices"></div>
+              <details id="help">
+                <summary>Controls (Total Annihilation’s defaults)</summary>
+                <p>
+                  <b>Left click</b> selects a unit, or orders the selection:
+                  move on the ground, attack on an enemy. <b>Shift</b>-click
+                  adds or removes a unit; <b>double-click</b> selects that type
+                  on screen. <b>Drag</b> a box to select (Shift toggles the
+                  units in it). <b>Right click</b> cancels an armed order, or
+                  drops the selection. <b>Ctrl</b>+right drag moves the view; so
+                  do the arrow keys and the minimap.
+                </p>
+                <p>
+                  <b>M</b> move · <b>A</b> attack · <b>P</b> patrol ·
+                  <b>G</b> guard · <b>S</b> stop · <b>F</b> fire state ·
+                  <b>V</b> move state · <b>Ctrl</b>+click force-fires ·
+                  <b>Shift</b> queues orders and keeps an order armed ·
+                  <b>Esc</b> cancels · <b>Ctrl+D</b> self-destruct.
+                </p>
+                <p>
+                  <b>Ctrl+1–9</b> makes a group, <b>Alt+1–9</b> selects it
+                  (twice centres on it), <b>Alt+Shift+1–9</b> adds it.
+                  <b>Ctrl+A</b> all · <b>Ctrl+B</b> builders ·
+                  <b>Ctrl+F</b> factories · <b>Ctrl+V</b> aircraft ·
+                  <b>Ctrl+S</b> on screen · <b>Ctrl+C</b> commander ·
+                  <b>Ctrl+Z</b> same type · <b>Home</b> centre ·
+                  <b>F5–F8</b> views (Ctrl sets). Some browsers keep Ctrl or Alt
+                  with a number for their tabs: use full screen (⛶) there.
+                </p>
+                <p>
+                  Build menu: <b>1–9</b> or <b>,</b> <b>.</b> change page,
+                  <b>B</b>/<b>O</b> build and orders. A factory's picture: click
+                  adds one, Shift five, right click takes off. A builder's
+                  picture: place it on the map, Shift for more.
+                </p>
+              </details>
+              <div class="commands">
+                <button id="army">Army</button><button id="home">Base</button
+                ><button id="stop">Stop</button><button id="move">Move</button
+                ><button id="attack">Attack</button
+                ><button id="patrol">Patrol</button
+                ><button id="guard">Guard</button
+                ><button id="fireState">Fire state</button
+                ><button id="moveState">Move state</button
+                ><button id="symbols">Symbols</button
+                ><button id="pause">Pause</button
+                ><button id="surrender">Concede</button
+                ><button id="restart" hidden>Restart</button
+                ><button id="resync" hidden>Resync</button
+                ><button id="end">End battle</button>
+              </div>
+            </div>
+            <hr />
+          </section>
+          <div id="storage">
+            <h2>Game files</h2>
+            <p id="summary"></p>
+            <progress id="progress" max="1" value="0"></progress>
+            <p id="report" role="status">
+              Files stay in this browser after sign-out. Only use a trusted
+              computer.
+            </p>
+            <button class="primary" id="sync">Prepare this computer</button>
+            <details>
+              <summary>Archive details</summary>
+              <ul id="files"></ul>
+              <p id="order"></p>
+              <button id="clear">Clear local files</button>
+            </details>
+          </div>
+        </aside>
+        <div id="stage">
+          <div id="empty">
+            <div class="radar"></div>
+            <h2 id="prepareTitle">Prepare the battlefield</h2>
+            <p id="instruction">
+              Prepare your files to explore the terrain and share markers with
+              your teammate.
+            </p>
+          </div>
+          <div id="maps" hidden>
+            <div class="bar">
+              <div>
+                <small id="role">MISSION</small>
+                <h2 id="title">Select a map</h2>
+              </div>
+              <select aria-label="Map" id="map"></select>
+            </div>
+            <div id="viewport">
+              <canvas
+                id="field"
+                tabindex="0"
+                aria-label="Map terrain. Drag or use arrow keys to move. Click to share a marker."
+              ></canvas>
+              <canvas id="pins" aria-hidden="true"></canvas>
+              <div id="tools">
+                <button id="plus" aria-label="Zoom in">+</button
+                ><button id="minus" aria-label="Zoom out">−</button
+                ><button id="fit">Fit</button
+                ><button id="expand" aria-label="Full screen">⛶</button>
+              </div>
+              <div id="overview" hidden>
+                <canvas id="minimap" hidden aria-label="Map overview"></canvas
+                ><canvas id="bounds" aria-hidden="true"></canvas>
+              </div>
+              <div id="coords"></div>
+              <p id="hint"></p>
+            </div>
+            <div class="bottom">
+              <p id="mapinfo" role="status"></p>
+              <button id="unmark" disabled>Remove my pin</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p id="error" role="alert"></p>
+      <footer>
+        <span id="footnote"
+          >Browser alpha · Units, build menus, pictures and models come from
+          your archives; movement, combat and economy are simplified.</span
+        >
+        Campaign missions, briefings and saved games need the engine module.
+      </footer>
+    </main>
+  </body>
+</html>

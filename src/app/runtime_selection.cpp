@@ -3,6 +3,7 @@
 
 // Match left-click handling, selection, tracking and squads.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "touch_state.hpp"
 #include "oa/data/defs/categories.hpp"
 #include "oa/sim/match_runtime/construction_orders.hpp"
@@ -379,7 +380,7 @@ bool Runtime::issue_force_attack(float x, float y) {
         try {
             // A unit no attack resolves for is given no order.
             for_each_selected([&](uint16_t source) {
-                std::ignore = match_->issue_attack_command(
+                std::ignore = campaign_link::Input{*match_}.issue_attack_command(
                     source, id, queueing(), ground ? &*ground : nullptr
                 );
             });
@@ -396,7 +397,7 @@ bool Runtime::issue_force_attack(float x, float y) {
         return false;
     try {
         // A unit no attack resolves for is given no order.
-        std::ignore = match_->issue_attack_ground(selected_match_unit_, *ground, queueing());
+        std::ignore = campaign_link::Input{*match_}.issue_attack_ground(selected_match_unit_, *ground, queueing());
         status_ = "Force attack ground";
         return true;
     } catch (const std::exception& error) {

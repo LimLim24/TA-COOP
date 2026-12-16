@@ -3,6 +3,7 @@
 
 // Match hotkeys, selection commands and overlays.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "console_actions.hpp"
 #include "gui_actions.hpp"
 #include "panel_first_draw.hpp"
@@ -661,7 +662,7 @@ bool Runtime::handle_match_action(const keys::ActionEvent& action) {
         if (start_self_destruct_hold(hold_key_scancode_, false, 0, 0))
             return true;
         const std::vector<uint16_t> ids = selected_local_ids();
-        match_->toggle_self_destruct(ids);
+        campaign_link::Input{*match_}.toggle_self_destruct(ids);
         status_ = "Self-destruct";
         return true;
     }
@@ -1389,9 +1390,9 @@ void Runtime::area_order_units(int x0, int y0, int x1, int y1, std::string_view 
             bool issued = true;
             try {
                 if (kind == "attack")
-                    issued = match_->issue_attack_command(source, slot.unit_index, queue, nullptr);
+                    issued = campaign_link::Input{*match_}.issue_attack_command(source, slot.unit_index, queue, nullptr);
                 else if (kind == "reclaim")
-                    match_->issue_reclaim(source, slot.unit_index, queue);
+                    campaign_link::Input{*match_}.issue_reclaim(source, slot.unit_index, queue);
                 else if (kind == "repair")
                     issue_resume_or_repair_from(source, slot.unit_index, queue);
                 else

@@ -4,6 +4,7 @@
 // The order and build pages: the selection summary, the pages and their
 // download buttons, button states and clicks, through the order panel.
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 #include "oa/sim/selection/shortcuts.hpp"
 #include "oa/data/defs/layout.hpp"
 
@@ -150,7 +151,7 @@ bool Runtime::give_state_order(uint16_t unit, const char* tag, int32_t value) {
     const auto* def = hud::unit_def(table, table.units[unit]);
     if (def == nullptr || !hud::group_order_reaches(tag, *def))
         return false;
-    match_->issue_state_order(unit, kind, value);
+    campaign_link::Input{*match_}.issue_state_order(unit, kind, value);
     return true;
 }
 
@@ -414,7 +415,7 @@ oa::ui::hud::BuildPanelHost Runtime::build_panel_host() {
             return;
         }
         try {
-            self.match_->change_queued_count(
+            campaign_link::Input{*self.match_}.change_queued_count(
                 builder.id, oa::data::mission_types::index_for_name(change.tag), change.type, count
             );
             self.note_shared_latch_used(2);

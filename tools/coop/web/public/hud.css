@@ -1,0 +1,224 @@
+/*
+SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+SPDX-License-Identifier: GPL-3.0-only
+*/
+/* The battle screen of hud.js: the game's 640 by 480 layout at
+   --hud-scale CSS pixels a source pixel, the column 128 wide on the left
+   and the bars 32 high along the top and bottom of the battlefield. */
+#viewport {
+  --hud-scale: 1;
+  --hud-column: calc(128px * var(--hud-scale));
+  --hud-bar: calc(32px * var(--hud-scale));
+}
+.hud-part {
+  position: absolute;
+  display: none;
+  image-rendering: pixelated;
+  z-index: 2;
+}
+#viewport.ta-hud .hud-part {
+  display: block;
+}
+#hudSide {
+  left: 0;
+  top: 0;
+  touch-action: none;
+}
+#hudTop {
+  left: var(--hud-column);
+  top: 0;
+  pointer-events: none;
+}
+#hudBottom {
+  left: var(--hud-column);
+  bottom: 0;
+  pointer-events: none;
+}
+#hudMessages {
+  left: var(--hud-column);
+  top: var(--hud-bar);
+  pointer-events: none;
+}
+#viewport.ta-hud {
+  background: #000;
+}
+#viewport.ta-hud #field,
+#viewport.ta-hud #pins {
+  left: var(--hud-column);
+  top: var(--hud-bar);
+  width: calc(100% - var(--hud-column));
+  height: calc(100% - 2 * var(--hud-bar));
+}
+#viewport.ta-hud #overview {
+  right: auto;
+  bottom: auto;
+  border: 0;
+  box-shadow: none;
+  z-index: 3;
+}
+#viewport.ta-hud #tools {
+  top: calc(var(--hud-bar) + 8px);
+}
+#viewport.ta-hud #coords {
+  display: none;
+}
+#viewport.ta-hud #hint {
+  top: auto;
+  bottom: calc(var(--hud-bar) + 8px);
+  left: calc(var(--hud-column) + 8px);
+}
+
+/* The message log as text: shown over the battlefield without the art,
+   kept for screen readers with it. */
+#hudLog {
+  position: absolute;
+  left: 14px;
+  top: 60px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-width: min(60%, 520px);
+  font:
+    13px/1.35 ui-monospace,
+    monospace;
+  color: #9ff59f;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+  z-index: 2;
+  display: none;
+}
+#hudLog li {
+  overflow-wrap: anywhere;
+}
+#hudLog li.chat {
+  color: #fff;
+}
+#hudLog li:not(:nth-last-child(-n + 6)) {
+  display: none;
+}
+#viewport.ta-hud-live:not(.ta-hud) #hudLog.recent {
+  display: block;
+}
+#viewport.ta-hud #hudLog,
+#hudSpeed {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#hudChat {
+  position: absolute;
+  left: 14px;
+  top: 24px;
+  width: min(60%, 520px);
+  z-index: 4;
+  background: #000c;
+  color: #fff;
+  border: 1px solid #7a8;
+  font:
+    13px/1.2 ui-monospace,
+    monospace;
+  padding: 3px 6px;
+}
+#viewport.ta-hud #hudChat {
+  left: calc(138px * var(--hud-scale));
+  top: calc(var(--hud-bar) + 2px);
+}
+#hudChat[hidden] {
+  display: none;
+}
+
+/* The skirmish setup screen of setup.js, in the game's dark green and
+   bevelled grey. */
+#skirmishSetup {
+  border: 2px solid #3f5a3a;
+  background: linear-gradient(#0d1a12, #07100b);
+  padding: 10px;
+  margin: 8px 0;
+  color: #d6e6c8;
+}
+#skirmishSetup[hidden],
+.setup-hidden {
+  display: none !important;
+}
+#skirmishSetup h3 {
+  margin: 0 0 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #e3c35a;
+}
+#skirmishSetup .maps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 8px;
+}
+#setupMaps {
+  max-width: 100%;
+  width: 100%;
+  background: #000;
+  color: #cfe8c0;
+  border: 2px inset #6b7f66;
+}
+#skirmishSetup .mapinfo canvas {
+  width: 100%;
+  max-width: 160px;
+  image-rendering: pixelated;
+  border: 2px inset #6b7f66;
+  display: block;
+}
+#skirmishSetup dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 6px;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+#skirmishSetup dt {
+  color: #8fae84;
+}
+#skirmishSetup dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#skirmishSetup table.players {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 13px;
+}
+#skirmishSetup table.players th {
+  text-align: left;
+  font-weight: normal;
+  color: #8fae84;
+}
+#skirmishSetup table.players select {
+  max-width: 100%;
+}
+#skirmishSetup .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  border: 1px solid #000;
+  vertical-align: middle;
+}
+#skirmishSetup .rules {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0;
+}
+#skirmishSetup .rules label {
+  display: grid;
+  font-size: 12px;
+}
+#skirmishSetup .rules select {
+  max-width: 100%;
+}
+#skirmishSetup .why {
+  color: #ffb070;
+  min-height: 1em;
+  margin: 4px 0;
+}

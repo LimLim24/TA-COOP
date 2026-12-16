@@ -1612,7 +1612,7 @@ endif()
 set(oa_game_sources src/app/main.cpp src/app/full_screen.cpp src/app/runtime_window.cpp
   src/app/screen_size.cpp src/app/graphics_card.cpp
   src/app/screen_mode.cpp src/app/runtime_screen_size.cpp
-  src/app/game_directory_dialog.cpp src/app/runtime.cpp
+  src/app/game_directory_dialog.cpp src/app/runtime.cpp src/app/campaign_link.cpp
   src/app/runtime_builtin_screens.cpp
   src/app/runtime_screen_input.cpp
   src/app/runtime_camera.cpp src/app/middle_pan.cpp src/app/camera_inversion.cpp

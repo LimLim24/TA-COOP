@@ -14,6 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import editions
 import tailnet
 
 
@@ -231,11 +232,12 @@ class Guest(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization", "").encode()
         if not hmac.compare_digest(auth, self.server.auth):
             return self.reply(403, b'{"error":"Open the host invite again."}')
-        if self.path not in ("/state", "/order"):
+        native = getattr(self.server.mission, "native", False) is True
+        if self.path not in (("/state", "/turn") if native else ("/state", "/order")):
             return self.reply(404, b"{}")
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 4096:
+            if not 0 < size <= (1048576 if self.path == "/turn" else 4096):
                 raise ValueError("Invalid size")
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
@@ -251,6 +253,8 @@ class Guest(BaseHTTPRequestHandler):
 def serve(mission, address):
     server = ThreadingHTTPServer(address, Guest)
     server.page = Path(__file__).with_name("guest.html").read_bytes()
+    if getattr(mission, "native", False) is True:
+        server.page = b"Paste this invite into Join native co-op.cmd on the other PC."
     server.mission = mission
     token = secrets.token_urlsafe(24)
     server.auth = ("Bearer " + token).encode()
@@ -258,7 +262,7 @@ def serve(mission, address):
     return server, f"http://{server.server_address[0]}:{server.server_port}/#{token}"
 
 
-def command(game, game_dir, archives, empty, *, guest=True):
+def command(game, game_dir, archives, empty, *, guest=True, base_only=False):
     """Use the installed game or mount a directory of original archives in name order."""
     cmd = [str(game.resolve())]
     if guest:
@@ -272,6 +276,10 @@ def command(game, game_dir, archives, empty, *, guest=True):
             ),
             key=lambda p: p.name.lower(),
         )
+        if not any(p.name.lower() == "totala1.hpi" for p in files) and editions.demo_file(archives):
+            return cmd + ["--game-dir", str(archives.resolve())]
+        if base_only:
+            files = [p for p in files if p.name.lower() in editions.BASE]
         if not files:
             raise ValueError("No game archives in that folder")
         cmd.extend(["--game-dir", str(empty)])

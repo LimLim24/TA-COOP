@@ -7,6 +7,7 @@
 // handle_match_action. Touch and the pad keep their own paths.
 
 #include "oa/app/runtime.hpp"
+#include "campaign_link.hpp"
 
 #include "oa/app/frame_coordinates.hpp"
 #include "gui_actions.hpp"
@@ -2274,7 +2275,7 @@ void Runtime::tick_hold_confirm() {
         hold_confirm_ate_release_ = true;
     if (kind == ConfirmHoldKind::self_destruct && match_ != nullptr) {
         const std::vector<uint16_t> ids = selected_local_ids();
-        match_->toggle_self_destruct(ids);
+        campaign_link::Input{*match_}.toggle_self_destruct(ids);
         status_ = "Self-destruct";
     } else if (kind == ConfirmHoldKind::yes)
         activate_match_hud(gadget);
