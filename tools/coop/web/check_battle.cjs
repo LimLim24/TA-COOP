@@ -336,6 +336,38 @@ const win = battleSimulation(scenario(catalog), {
 win.units.find((u) => u.i === 2 && u.t.commander).hp = 0;
 win.step();
 assert.equal(win.winner, 0);
+// Neither side wins a mutual elimination, regardless of player order.
+for (const mode of ["duel", "skirmish"]) {
+  for (const victory of ["commander", "annihilation"]) {
+    const draw = battleSimulation(scenario(catalog), {
+      ...rules,
+      mode,
+      victory,
+    });
+    for (const u of draw.units) u.hp = 0;
+    draw.step();
+    assert.equal(draw.winner, -1);
+  }
+}
 console.log(
   "Battle fallback roster, real-unit menus, building, factories, groups, standing orders, patrol, guard, self-destruct, replay, AI and single player passed",
+);
+
+const { battleClock, showRoute } = require("./public/play.js");
+const clock = battleClock();
+assert.equal(clock(0, 20, true, 0), "0:00 · 2×");
+assert.equal(clock(48, 20, true, 3000), "0:04 · 1.6× (set 2×)");
+clock(48, 20, false, 3100);
+assert.equal(clock(48, 20, true, 20000), "0:04 · 2×");
+assert.equal(clock(108, 20, true, 23000), "0:10 · 2×");
+assert.equal(clock(620, 10, true, 24000), "1:02 · 1×");
+assert.equal(showRoute(3, 2, 1), true);
+assert.deepEqual(
+  Array.from({ length: 75 }, (_, i) => i).filter((id) => showRoute(75, id, 37)),
+  [37],
+);
+const { stateChecksum } = require("./public/lockstep.js");
+assert.notEqual(
+  stateChecksum({ ...win, winner: null }),
+  stateChecksum({ ...win, winner: -1 }),
 );

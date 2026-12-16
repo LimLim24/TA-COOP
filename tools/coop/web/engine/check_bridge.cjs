@@ -156,7 +156,7 @@ async function ghostSites() {
 // skirmish where no team has a commander left, as when the last two die
 // together, ends in a draw (-1) instead of running on with no winner. The
 // scene stands in for the skirmish's match: it has no commanders.
-async function drawWithoutCommanders() {
+async function drawWithoutCommanders(duel = false) {
   const host = require(path.join(ROOT, "tools/coop/web/public/engine_host.js"));
   const battle = require(path.join(ROOT, "tools/coop/web/public/battle.js"));
   Object.assign(globalThis, host, {
@@ -171,7 +171,7 @@ async function drawWithoutCommanders() {
     () => [],
     () =>
       new Response(bytes, { headers: { "content-type": "application/wasm" } }),
-    (reply) => engineSim.receive(reply),
+    (reply) => queueMicrotask(() => engineSim.receive(reply)),
   );
   const post = (request) =>
     handle(
@@ -200,8 +200,23 @@ async function drawWithoutCommanders() {
       los: 0,
     },
   };
+  if (duel) {
+    delete c.skirmish;
+    c.mode = "duel";
+    c.solo = false;
+  }
   const sim = engineSimulation(p, c, post);
   assert.equal(await sim.ready, true, "the engine simulation starts");
+  // Click while the ghost's probe is still in flight. The reply should
+  // reach both the pending placement and the cache for the next frame.
+  const factoryType = { name: "factory" };
+  const edge = { x: 512, y: 200 };
+  assert.equal(sim.placeable(factoryType, edge), undefined);
+  const answer = new Promise((resolve) => {
+    assert.equal(sim.placeable(factoryType, edge, resolve), undefined);
+  });
+  assert.equal(await answer, false);
+  assert.equal(sim.placeable(factoryType, edge), false);
   for (let t = 0; t < 3 && sim.winner === null; t++) {
     sim.step();
     await sim.whenSettled(sim.tick);
@@ -338,6 +353,7 @@ async function skirmish() {
   await scene();
   await ghostSites();
   await drawWithoutCommanders();
+  await drawWithoutCommanders(true);
   if (gameDir) {
     await mission();
     await skirmish();

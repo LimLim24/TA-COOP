@@ -358,27 +358,35 @@ function engineSimulation(p, c, post) {
   // units and claimed plots the viewer sees), asked of the worker as the
   // ghost moves. Answers are kept until the state moves on a second.
   const siteAnswers = new Map(),
-    siteAsked = new Set();
+    siteAsked = new Map();
   let siteTick = 0;
-  function placeable(t, s) {
-    if (viewer < 0 || fault || closed || !t?.name) return undefined;
+  function placeable(t, s, onAnswer) {
+    if (viewer < 0 || fault || closed || !t?.name) return false;
     if (settled - siteTick >= 10) {
       siteAnswers.clear();
       siteTick = settled;
     }
     const key = t.name + ":" + s.x + ":" + s.y;
     if (siteAnswers.has(key)) return siteAnswers.get(key);
-    const type = names.findIndex((n) => String(n).toLowerCase() === t.name);
-    if (type <= 0 || siteAsked.has(key) || siteAsked.size > 64)
+    // Attach a click to the pending hover probe for this exact plot.
+    if (siteAsked.has(key)) {
+      if (onAnswer) siteAsked.get(key).push(onAnswer);
       return undefined;
-    siteAsked.add(key);
+    }
+    const type = names.findIndex((n) => String(n).toLowerCase() === t.name);
+    if (type <= 0) return false;
+    if (!onAnswer && siteAsked.size >= 64) return undefined;
+    const callbacks = onAnswer ? [onAnswer] : [];
+    siteAsked.set(key, callbacks);
     engineSim.ask(
       post,
       { op: "site", player: viewer, type, x: s.x, z: s.y },
       (reply) => {
         siteAsked.delete(key);
-        if (reply.error || closed) return;
-        siteAnswers.set(key, !!reply.clear);
+        if (closed) return;
+        const clear = !reply.error && !!reply.clear;
+        siteAnswers.set(key, clear);
+        for (const answer of callbacks) answer(clear);
         sim.siteChanged?.();
       },
     );
@@ -506,28 +514,17 @@ function engineSimulation(p, c, post) {
     // A mission's own conditions decide it; a skirmish is decided as the
     // script decides it, by commanders or by every unit.
     if (winner === null) {
-      if (lineup) winner = lineupWinner();
+      if (!campaign) winner = skirmishWinner();
       else if (surrendered !== null) winner = 1 - surrendered;
-      else if (campaign) {
-        if (state.outcome === 1) winner = 0;
-        else if (state.outcome === 2) winner = 1;
-      } else
-        for (const t of [0, 1])
-          if (
-            !units.some(
-              (u) =>
-                team(u.i) === t &&
-                (c.victory === "annihilation" || u.t.commander),
-            )
-          )
-            winner = 1 - t;
+      else if (state.outcome === 1) winner = 0;
+      else if (state.outcome === 2) winner = 1;
     }
     for (const fn of observers) fn(events);
   }
-  // A skirmish of the setup screen ends when one team alone is left: the
+  // A skirmish or duel ends when one team alone is left: the
   // teams that still have a commander, or any unit when commanders do not
   // end the game.
-  function lineupWinner() {
+  function skirmishWinner() {
     const alive = new Set();
     for (const u of units)
       if (c.victory === "annihilation" || u.t.commander) alive.add(team(u.i));
@@ -723,7 +720,7 @@ function engineSimulation(p, c, post) {
       if (winner !== null || fault) return;
       if (order[2] === "surrender") {
         surrendered = team(owner(order[1]));
-        winner = lineup ? lineupWinner() : 1 - surrendered;
+        winner = lineup ? skirmishWinner() : 1 - surrendered;
         return;
       }
       pending.push(order);

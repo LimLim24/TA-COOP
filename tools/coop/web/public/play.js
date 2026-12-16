@@ -42,7 +42,38 @@ const ORDER_RETRY_MS = 120;
 const POSE_NEAR_SCALE = 1;
 const POSE_FAR_EVERY = 500;
 
+// A battle tick is a tenth of a game second. Measure completed work, as
+// the worker may still be processing a batch already sent by the page.
+function battleClock() {
+  let sample = null,
+    actual = null;
+  return (tick, rate, running, now) => {
+    if (!running || !sample || rate !== sample.rate || tick < sample.tick) {
+      actual = null;
+      sample = running ? { tick, rate, now } : null;
+    } else if (now - sample.now >= 3000) {
+      actual = Math.round(((tick - sample.tick) * 1000) / (now - sample.now));
+      sample = { tick, rate, now };
+    }
+    const minutes = Math.floor(tick / 600);
+    const seconds = String(Math.floor(tick / 10) % 60).padStart(2, "0");
+    const speed =
+      actual !== null && actual < rate - 1
+        ? actual / 10 + "× (set " + rate / 10 + "×)"
+        : rate / 10 + "×";
+    return minutes + ":" + seconds + " · " + speed;
+  };
+}
+
+// Keep the whole selection marked, but draw just one representative
+// path when a large group shares the screen.
+const MAX_ROUTES = 12;
+function showRoute(count, id, leader) {
+  return count <= MAX_ROUTES || id === leader;
+}
+
 function playBattle(p, c) {
+  const clock = battleClock();
   const sim = makeSimulation(p, c),
     i = sim.owner(seat),
     team = sim.team(i),
@@ -272,17 +303,39 @@ function playBattle(p, c) {
       // would refuse the site and the builder would stand idle.
       const t = sim.typeOf(placing),
         s = sim.site(t, at);
-      if (sim.blocked(s) || sim.placeable?.(t, s) === false) {
-        refused = "Cannot build " + t.title + " there";
+      const kind = placing,
+        builders = ids,
+        queue = e.shiftKey;
+      function place(clear) {
+        if (
+          game !== match ||
+          placing !== kind ||
+          ids !== builders ||
+          sim.winner !== null
+        )
+          return;
+        if (!clear || sim.blocked(s)) {
+          refused =
+            "Cannot build " +
+            t.title +
+            " there. Check terrain, explore the site and move units clear.";
+        } else {
+          refused = "";
+          order("build", at65535, { kind, queue });
+          if (!queue) placing = "";
+        }
         refresh();
-        return;
+        atlas.repaint();
       }
-      refused = "";
-      // A building placed with Shift keeps the next one ready to place.
-      order("build", at65535, { kind: placing, queue: e.shiftKey });
-      if (!e.shiftKey) placing = "";
-      refresh();
-      atlas.repaint();
+      const clear = sim.blocked(s)
+        ? false
+        : sim.placeable
+          ? sim.placeable(t, s, place)
+          : true;
+      if (clear === undefined) {
+        refused = "Checking site…";
+        refresh();
+      } else place(clear);
       return;
     }
     const target = unitAt(at, scale);
@@ -835,9 +888,9 @@ function playBattle(p, c) {
     try {
       const r = await link.sync();
       if (!r || game !== match) return;
-      if (sim.tick !== lastTick) {
-        lastTick = sim.tick;
-        if (sim.shots.length) lastShot = [sim.tick, sim.shots.slice()];
+      if ((sim.settled ?? sim.tick) !== lastTick) {
+        lastTick = sim.settled ?? sim.tick;
+        if (sim.shots.length) lastShot = [lastTick, sim.shots.slice()];
       }
       // Units that died leave the selection.
       if (ids.some((id) => !sim.live(id)))
@@ -858,6 +911,21 @@ function playBattle(p, c) {
               ? "Resync replays the battle from its start on both computers."
               : "Waiting for the host to resync.")
           : "");
+      const completed = sim.settled ?? sim.tick;
+      const catchingUp = link.lock.limit - completed > 50;
+      const time = clock(
+        completed,
+        r.rate ?? c.speed * 10,
+        !(
+          r.refused ||
+          r.waiting ||
+          paused ||
+          r.held ||
+          drift !== null ||
+          catchingUp
+        ),
+        performance.now(),
+      );
       el("result").textContent =
         sim.winner !== null
           ? sim.winner === team
@@ -877,17 +945,9 @@ function playBattle(p, c) {
                     ? "Waiting for " +
                       (lastState?.names?.[r.held] || r.held) +
                       "’s computer"
-                    : link.lock.limit - sim.tick > 50
+                    : catchingUp
                       ? "Catching up…"
-                      : Math.floor(sim.tick / 600) +
-                        ":" +
-                        String(Math.floor(sim.tick / 10) % 60).padStart(
-                          2,
-                          "0",
-                        ) +
-                        " · " +
-                        (r.rate ?? c.speed * 10) / 10 +
-                        "×";
+                      : time;
       refresh();
       atlas.repaint();
     } catch (e) {
@@ -1012,12 +1072,22 @@ function playBattle(p, c) {
             (a.t.flies ? 2 : 0) -
             ((b.speed ? 1 : 0) + (b.t.flies ? 2 : 0)) || a.y - b.y,
       );
+    const onScreen = (u) =>
+      Math.abs(u.x - v.x) <= halfW && Math.abs(u.y - v.y) <= halfH;
+    let routeLeader = primary;
+    if (chosenIds.size > MAX_ROUTES) {
+      const routed = (u) =>
+        chosenIds.has(u.id) && onScreen(u) && u.queue[0]?.x !== undefined;
+      routeLeader = (
+        order.find((u) => u.id === primary && routed(u)) ?? order.find(routed)
+      )?.id;
+    }
     for (const u of order) {
       const color =
         u.i === i ? "#75ffd6" : sim.team(u.i) === team ? "#80bfff" : "#ff786b";
       mini.fillStyle = color;
       mini.fillRect(u.x * v.u - 2, u.y * v.v - 2, 4, 4);
-      if (Math.abs(u.x - v.x) > halfW || Math.abs(u.y - v.y) > halfH) continue;
+      if (!onScreen(u)) continue;
       const chosen = chosenIds.has(u.id);
       const drawn = sprite(u, v.scale);
       const half = Math.max(
@@ -1088,7 +1158,7 @@ function playBattle(p, c) {
           ctx.lineTo(cx, cy - sy * arm);
         }
         ctx.stroke();
-        const next = u.queue[0];
+        const next = showRoute(chosenIds.size, u.id, routeLeader) && u.queue[0];
         if (next && next.x !== undefined) {
           ctx.strokeStyle = "#acebd595";
           ctx.beginPath();
@@ -1113,7 +1183,7 @@ function playBattle(p, c) {
       }
     }
     taHud.paintWorld(ctx, mini, v);
-    if (!field.effects && sim.tick - lastShot[0] < 3)
+    if (!field.effects && (sim.settled ?? sim.tick) - lastShot[0] < 3)
       for (const [a, b] of lastShot[1])
         if (sim.visible(a, i) && (b.id === undefined || sim.visible(b, i))) {
           ctx.beginPath();
@@ -1137,9 +1207,15 @@ function playBattle(p, c) {
       const u = lead();
       // The engine's own test where it has answered (engine_sim.js
       // placeable): slopes, water and features the script cannot see.
-      const fits = !sim.blocked(s) && sim.placeable?.(t, s) !== false;
-      ctx.fillStyle = fits ? "#3fd46a55" : "#ff505055";
-      ctx.strokeStyle = fits ? "#3fd46a" : "#ff5050";
+      const fits = sim.blocked(s)
+        ? false
+        : sim.placeable
+          ? sim.placeable(t, s)
+          : true;
+      ctx.fillStyle =
+        fits === undefined ? "#ffcd5955" : fits ? "#3fd46a55" : "#ff505055";
+      ctx.strokeStyle =
+        fits === undefined ? "#ffcd59" : fits ? "#3fd46a" : "#ff5050";
       const left = (s.left - v.x) * v.scale + ctx.canvas.width / 2,
         top = (s.top - v.y) * v.scale + ctx.canvas.height / 2;
       ctx.fillRect(
@@ -1229,3 +1305,5 @@ function playBattle(p, c) {
   }
   return match;
 }
+
+if (typeof module !== "undefined") module.exports = { battleClock, showRoute };

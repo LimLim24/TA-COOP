@@ -14,10 +14,6 @@
   display: grid;
   place-items: center;
 }
-#cinema canvas {
-  width: min(100vw, 177.7778dvh);
-  height: auto;
-}
 #cinema button {
   position: absolute;
   right: 2vw;
