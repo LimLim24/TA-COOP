@@ -508,6 +508,61 @@ void SearchWorker::publish_route() {
     );
 }
 
+SearchWorker::Progress SearchWorker::progress() const noexcept {
+    return {
+        turn_penalty_,
+        move_cost_,
+        start_,
+        finish_,
+        nearest_,
+        width_,
+        height_,
+        world_width_,
+        world_height_,
+        threshold_,
+        fan_,
+        budget_,
+        heuristic_scale_,
+        order_flags_,
+        mask_bit_
+    };
+}
+
+bool SearchWorker::resume(
+    SearchRecord record,
+    std::span<const uint16_t> sight_grid,
+    const Progress& progress,
+    std::span<const SearchMapCell> cells,
+    std::span<const uint32_t> dirty,
+    std::span<const RoutePoint> route
+) {
+    const auto count = static_cast<uint64_t>(progress.width) * progress.height;
+    if (!record.movement_map || record.movement_map->width() != progress.width ||
+        record.movement_map->height() != progress.height || cells.size() != count)
+        return false;
+    record_ = record;
+    sight_grid_ = sight_grid;
+    cells_.assign(cells.begin(), cells.end());
+    dirty_.assign(dirty.begin(), dirty.end());
+    route_.assign(route.begin(), route.end());
+    turn_penalty_ = progress.turn_penalty;
+    move_cost_ = progress.move_cost;
+    start_ = progress.start;
+    finish_ = progress.finish;
+    nearest_ = progress.nearest;
+    width_ = progress.width;
+    height_ = progress.height;
+    world_width_ = progress.world_width;
+    world_height_ = progress.world_height;
+    threshold_ = progress.threshold;
+    fan_ = progress.fan;
+    budget_ = progress.budget;
+    heuristic_scale_ = progress.heuristic_scale;
+    order_flags_ = progress.order_flags;
+    mask_bit_ = progress.mask_bit;
+    return true;
+}
+
 SearchAdvance SearchWorker::begin(
     SearchRecord record, const SearchBegin& begin, std::span<const uint16_t> sight_grid
 ) {

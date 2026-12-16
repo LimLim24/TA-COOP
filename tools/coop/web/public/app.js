@@ -304,7 +304,15 @@ async function run(clear) {
       if (d.map !== el("map").value) return;
       atlas.reset();
       el("hint").textContent = "Preview unavailable";
-      el("mapinfo").textContent = d.map + " · " + d.error;
+      el("mapinfo").textContent =
+        d.map +
+        " · " +
+        d.error +
+        (el("map").selectedOptions[0]?.dataset.missing
+          ? " · Add the archive containing maps/" +
+            d.map +
+            ".tnt and reopen the room."
+          : "");
       el("minimap").hidden = true;
       return;
     }
@@ -351,6 +359,8 @@ async function run(clear) {
 }
 // The maps the mounted archives hold, and the first one's stored minimap.
 function maps(d) {
+  const missing = new Set(d.missing);
+  const available = d.maps.filter((name) => !missing.has(name));
   el("order").textContent =
     "Mounted in the game's order: " +
     d.mounted.join(", ") +
@@ -358,14 +368,18 @@ function maps(d) {
   el("map").replaceChildren(
     ...d.maps.map((name) => {
       const option = document.createElement("option");
-      option.textContent = option.value = name;
+      option.value = name;
+      option.textContent = missing.has(name)
+        ? name + " · missing terrain"
+        : name;
+      if (missing.has(name)) option.dataset.missing = "true";
       return option;
     }),
   );
-  el("instruction").textContent = d.maps.length
+  el("instruction").textContent = available.length
     ? "Prepare your files to view the map."
     : "No maps found. Add archives containing matching OTA and TNT files to the server.";
-  if (!d.maps.length) {
+  if (!available.length) {
     el("prepareTitle").textContent = "No playable maps";
     return;
   }
@@ -378,10 +392,10 @@ function maps(d) {
     const desired = (singleKind || el("mode").value) === "campaign";
     const first =
       (desired
-        ? d.maps.find((n) => /^ac01$/i.test(n))
-        : d.maps.find((n) => /^metal heck$/i.test(n))) ||
-      d.maps.find((n) => MISSION.test(n) === desired);
-    if (first) el("map").value = first;
+        ? available.find((n) => /^ac01$/i.test(n))
+        : available.find((n) => /^metal heck$/i.test(n))) ||
+      available.find((n) => MISSION.test(n) === desired);
+    el("map").value = first || available[0];
   }
   if (seat === "guest" && !selection) {
     el("map").selectedIndex = -1;
@@ -414,14 +428,18 @@ function draw(p) {
     p.missionName || p.map,
     p.planet,
     p.mapSize,
-    "Scroll to zoom",
-    "Drag to pan",
+    p.generated ? "Overview rebuilt from terrain" : "",
+    !p.world ? "Preview only · " + (p.warning || "terrain unavailable") : "",
+    p.world && "Scroll to zoom",
+    p.world && "Drag to pan",
   ]
     .filter(Boolean)
     .join(" · ");
 }
 function readMap() {
   mapData = null;
+  el("battlePanel").hidden = true;
+  el("start").disabled = true;
   atlas.reset();
   el("title").textContent = el("map").value;
   el("mapinfo").textContent = "Reading…";
@@ -504,7 +522,9 @@ function single(kind) {
     return;
   }
   singleKind = null;
-  const names = Array.from(el("map").options, (o) => o.value),
+  const names = Array.from(el("map").options)
+      .filter((o) => !o.dataset.missing)
+      .map((o) => o.value),
     current = el("map").value,
     fits = (name) => MISSION.test(name) === (kind === "campaign");
   const map = fits(current)

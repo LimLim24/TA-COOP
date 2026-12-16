@@ -112,6 +112,13 @@ path = "src/app/automation/tests/vectors/**.bin"
 SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
 SPDX-License-Identifier = "GPL-3.0-only"
 
+# A saved game of the browser engine's made-up campaign, written before saves
+# held the Resume account (tools/coop/web/engine/check_campaign.cjs loads it).
+[[annotations]]
+path = "tools/coop/web/engine/testdata/fixture-mission1-200.sav"
+SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
+SPDX-License-Identifier = "GPL-3.0-only"
+
 # The changes the build makes to the pinned SDL release (tools/sdl-patches).
 # Each patch holds lines of the SDL file it changes, whose authors that file
 # names, and the change, which the project's authors offer to SDL under

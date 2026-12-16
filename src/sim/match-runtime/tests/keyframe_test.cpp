@@ -4,10 +4,14 @@
 // The bytes of a keyframe: the writer's sections and the reader that takes them back in order,
 // and what a match writes of itself. A match that holds orders or a unit steered on this machine is
 // refused (nothing in a playback holds either); one that holds neither comes back as it was.
+// A resume image, which a saved game keeps, holds them all: put back over a match that differs
+// only in what a save leaves out, the match plays on as the one it was written from, and an image
+// that does not fit is refused or its fault named.
 #include "combat_fixture.hpp"
 
 #include "oa/sim/match_runtime/keyframe.hpp"
 #include "oa/sim/match_runtime/keyframe_padding.hpp"
+#include "oa/sim/state_hash.hpp"
 
 #include <array>
 #include <cstddef>
@@ -256,6 +260,81 @@ void a_match_that_cannot_be_kept_is_refused() {
     CHECK(f.match->keyframe_census().orders != 0);
 }
 
+/// Makes a match with one unit walking to a point under its order, played `ticks` ticks.
+///
+/// @param f The fixture to play.
+/// @param ticks Ticks played after the order.
+void walk(Fixture& f, uint32_t ticks) {
+    auto& unit = f.spawn(0, 40, 40);
+    f.run(2);
+    (void)f.match->issue_ground_move(unit.unit_index, {200 * 65536, 0, 200 * 65536}, false);
+    f.run(ticks);
+}
+
+/// Digests a fixture's match as a save carries it.
+uint64_t digest_of(Fixture& f) {
+    return oa::sim::trace::match_state_hash(*f.match, {}, 0, 0, nullptr);
+}
+
+/// A resume image put back over a match that differs only in what a save leaves out (here the
+/// random streams) makes it play on as the match the image was written from.
+void a_resumed_match_plays_on_as_it_was() {
+    Fixture saved;
+    walk(saved, 30);
+    keyframe::Buffer image;
+    CHECK(saved.match->write_resume(&image) == nullptr);
+    CHECK(image.size() > 0);
+
+    Fixture loaded;
+    walk(loaded, 30);
+    for (uint32_t draw = 0; draw < 7; ++draw)
+        (void)loaded.match->random_bounded(1000);
+    CHECK(loaded.match->random_state() != saved.match->random_state());
+    CHECK(loaded.match->adopt_resume(image.bytes()));
+    CHECK(loaded.match->resume_fault() == nullptr);
+    loaded.match->finish_load();
+    saved.run(1);
+    loaded.run(1);
+    CHECK(loaded.match->resume_fault() == nullptr);
+    CHECK(loaded.match->random_state() == saved.match->random_state());
+    CHECK(loaded.match->lcg_state() == saved.match->lcg_state());
+    for (uint32_t tick = 0; tick < 60; ++tick) {
+        saved.run(1);
+        loaded.run(1);
+        CHECK(digest_of(loaded) == digest_of(saved));
+    }
+}
+
+/// An image too short for its regions, or written by a build of another layout, is refused; one
+/// whose sections are cut short is adopted, and the load's pass names what did not fit.
+void a_resume_image_that_does_not_fit_is_refused() {
+    Fixture saved;
+    walk(saved, 10);
+    keyframe::Buffer image;
+    CHECK(saved.match->write_resume(&image) == nullptr);
+    const std::vector<uint8_t> bytes(image.bytes().begin(), image.bytes().end());
+
+    Fixture loaded;
+    walk(loaded, 10);
+    CHECK(!loaded.match->adopt_resume(std::span(bytes).first(8)));
+    auto other_layout = bytes;
+    other_layout[12] ^= 0x01;
+    CHECK(!loaded.match->adopt_resume(other_layout));
+    auto too_long = bytes;
+    const uint32_t fixed_bytes = 0x7fff'ffff;
+    std::memcpy(too_long.data(), &fixed_bytes, sizeof fixed_bytes);
+    CHECK(!loaded.match->adopt_resume(too_long));
+
+    uint32_t fixed = 0;
+    std::memcpy(&fixed, bytes.data(), sizeof fixed);
+    const auto cut = std::span(bytes).first(20 + fixed + (bytes.size() - 20 - fixed) / 2);
+    CHECK(loaded.match->adopt_resume(cut));
+    loaded.match->finish_load();
+    ++loaded.match->simulation().tick;
+    loaded.match->tick();
+    CHECK(loaded.match->resume_fault() != nullptr);
+}
+
 } // namespace
 
 int main() {
@@ -266,6 +345,8 @@ int main() {
         a_reader_refuses_what_does_not_fit();
         a_match_comes_back_as_it_was();
         a_match_that_cannot_be_kept_is_refused();
+        a_resumed_match_plays_on_as_it_was();
+        a_resume_image_that_does_not_fit_is_refused();
     } catch (const std::exception& error) {
         std::cerr << "keyframe test failed: " << error.what() << '\n';
         return 1;

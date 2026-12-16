@@ -94,6 +94,15 @@ void Match::run_load_pass() {
     // The pass belongs to the load's tick, whatever tick the clock reached.
     const uint32_t clock_tick = simulation_.tick;
     simulation_.tick = load_tick_;
+    if (resume_.size() != 0) {
+        // A resumed match's pass ran before it was saved: the computer
+        // players are made, and the image puts back what they and the rest
+        // of the match held.
+        sim::ai::prepare_match_computer_players(*this);
+        apply_resume();
+        simulation_.tick = clock_tick;
+        return;
+    }
     auto& game = state().game;
     std::array<std::array<float, 2>, OA_PLAYER_COUNT> stores{};
     for (std::size_t player = 0; player < stores.size(); ++player)

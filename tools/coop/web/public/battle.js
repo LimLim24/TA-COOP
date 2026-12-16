@@ -365,9 +365,36 @@ function battleSimulation(p, c) {
     // Single player (c.solo) has no guest army: the computer takes the
     // second start, opposite the player, as the guest would in a duel.
     const pair = duel || c.solo;
-    const starts = schemas.find(
-      (s) => s.starts.length >= (pair ? 2 : 3),
-    )?.starts;
+    // Prefer the network layout for this player count. Some archives
+    // store the numbered markers out of order or repeat a marker.
+    const seats = pair ? 2 : 3;
+    const layouts = schemas
+      .map(({ type, starts }) => {
+        const points = new Map();
+        const occupied = new Set();
+        for (const a of starts || []) {
+          const slot = /^startpos(\d+)$/i.exec(a.specialwhat)?.[1];
+          const x = Number(a.xpos),
+            y = Number(a.zpos);
+          if (!Number.isFinite(x + y) || x < 0 || y < 0 || x >= w || y >= h)
+            continue;
+          const key = x + "," + y;
+          if (occupied.has(key)) continue;
+          const index = slot === undefined ? 100 + points.size : Number(slot);
+          if (points.has(index)) continue;
+          occupied.add(key);
+          points.set(index, a);
+        }
+        return {
+          network: /^network/i.test(type),
+          starts: [...points].sort(([a], [b]) => a - b).map(([, a]) => a),
+        };
+      })
+      .filter((s) => s.starts.length >= seats);
+    const starts =
+      layouts.find((s) => s.network && s.starts.length === seats)?.starts ||
+      layouts.find((s) => s.network)?.starts ||
+      layouts[0]?.starts;
     for (const i of duel ? [0, 1] : c.solo ? [0, 2] : [0, 1, 2]) {
       const slot = c.solo && i === 2 ? 1 : i;
       const [x, y] = (
@@ -383,8 +410,8 @@ function battleSimulation(p, c) {
             ]
       )[slot];
       const a = starts?.[slot];
-      const X = +a?.xpos || x * w,
-        Y = +a?.zpos || y * h;
+      const X = a ? +a.xpos : x * w,
+        Y = a ? +a.zpos : y * h;
       const plan = opening(i);
       spawn(i, plan.com, X, Y);
       // A player starts with the commander alone, as in a skirmish; the
