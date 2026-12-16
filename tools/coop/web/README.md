@@ -1,11 +1,15 @@
-# TA-COOP browser campaign • Fable handoff
+# TA-COOP browser room
 
-Two brothers want to open a private URL, sign in, pick a campaign together and
-play with independent controls. Each desktop browser downloads the files it
-needs and runs the game on its own CPU and GPU. The Tohyee machine should host
-a separate service for distribution, sessions, orders and eventually saves.
-Keep Tohyee ERP accounts, databases, ports and deployments independent.
-There is no video stream or remote desktop in this design.
+## Play together
+
+1. Start the Windows room on the server, choose your installed game folder and select **Host online**. Leave the window running. Only the server needs Tailscale and Funnel.
+2. Open your private link. Send the guest link and the password separately to your teammate. Anyone with both can download and keep the game archives.
+3. In Chrome or Edge, enter a name and the password and choose **Join and load game**. Wait for both seats to show verified.
+4. The host chooses **Multi → Co-op**, selects a campaign and starts from the mission briefing. Both players can command the same army. The host advances to the next mission after victory.
+5. For separate bases, choose **Allied** or **Deathmatch** and a multiplayer map. The battle panel identifies simplified rules when the engine cannot run a setup. In that mode a missing faction may use the other side’s commander.
+6. Choose **Options → Audio** on each computer for your own music. End the room on the server after playing.
+
+Run `python tools/coop/web/check_coop_campaign.py` after building the native fixtures, browser reader and WebAssembly simulation. It verifies a guest-issued winning order, matching checksums and both players entering mission two.
 
 ## What runs today
 

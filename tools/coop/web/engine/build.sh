@@ -40,7 +40,7 @@ fi
 [ "$mode" = "--native-only" ] && exit 0
 
 emcc=${EMCC:-$(command -v emcc || true)}
-if [ -n "$emcc" ] && "$emcc" --version 2>/dev/null | head -1 | grep -q " $emscripten_version "; then
+if [ -n "$emcc" ] && "$emcc" --version 2>/dev/null | head -1 | grep -Fq -e " $emscripten_version " -e " $emscripten_version-git "; then
   emscripten=$(dirname "$(readlink -f "$emcc")")
 else
   emscripten=$root/$deps/emscripten-$emscripten_version

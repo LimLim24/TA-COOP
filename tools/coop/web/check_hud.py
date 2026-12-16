@@ -555,7 +555,9 @@ def check_real(folder, wasm, chromium, shots):
             close_menu(page)
             page.wait_for_selector("#room", timeout=8000)
             prepare(page)
-            listed = page.locator("#map option").all_text_contents()
+            listed = page.locator("#map option").evaluate_all(
+                "opts=>opts.map(o=>o.value)"
+            )
             # A map with four starts or more.
             chosen = None
             for name in ["Lava Run", "Painted Desert", "Great Divide", *listed]:

@@ -92,7 +92,11 @@ async function api(path, data) {
     busy(false);
     el("room").hidden = true;
     el("login").hidden = false;
-    el("intro").textContent = "Enter your name and the room password.";
+    if (invite) {
+      el("intro").textContent =
+        "Enter your name and password. Joining downloads game files and keeps them in this browser. Use a trusted computer.";
+      el("login").querySelector("button").textContent = "Join and load game →";
+    }
     if (response.status === 403) {
       el("login").hidden = true;
       error(Error("Access denied. Check your room address."));
@@ -177,7 +181,7 @@ function soloView(on) {
       "Prepare your files to explore the terrain and start a battle.";
   modeInfo();
 }
-async function enter() {
+async function enter(joining = false) {
   if (launch) {
     // Spend the one-time token before anything else asks for a session.
     if (!(await api("/launch", { launch }))) return;
@@ -208,6 +212,9 @@ async function enter() {
   }
   clearInterval(timer);
   timer = setInterval(() => api("/state").then(show).catch(error), 1500);
+  // An invited player has opted in at login. A reload in a live game
+  // restores the archived data and rejoins the synchronized turn stream.
+  if ((joining && invite) || s.battle) await run(false);
 }
 el("login").onsubmit = async (e) => {
   e.preventDefault();
@@ -220,7 +227,7 @@ el("login").onsubmit = async (e) => {
       );
     await api("/login", { name, code: el("code").value.trim() });
     el("code").value = "";
-    await enter();
+    await enter(true);
   } catch (err) {
     error(err);
   }
@@ -251,6 +258,8 @@ async function run(clear) {
     }
     show(state);
     // A new worker for every check: ending the last one releases its files.
+    // Release the menu's read handles before taking exclusive cache access.
+    TaMenu.art(null);
     worker?.terminate();
     loaded = false;
     mapData = null;
@@ -371,7 +380,11 @@ function maps(d) {
   if (selection && d.maps.includes(selection)) el("map").value = selection;
   else if (seat === "host") {
     const desired = (singleKind || el("mode").value) === "campaign";
-    const first = d.maps.find((n) => MISSION.test(n) === desired);
+    const first =
+      (desired
+        ? d.maps.find((n) => /^ac01$/i.test(n))
+        : d.maps.find((n) => /^metal heck$/i.test(n))) ||
+      d.maps.find((n) => MISSION.test(n) === desired);
     if (first) el("map").value = first;
   }
   if (seat === "guest" && !selection) {
@@ -459,13 +472,13 @@ function modeInfo() {
     mission = mode === "campaign";
   el("modeNote").textContent = mission
     ? solo
-      ? "Command the mission's army. Select a mission with starting units. Only basic objectives are supported."
-      : "Share one army. Select a mission with starting units. Only basic objectives are supported."
+      ? "Pick a campaign mission or a scenario with starting units."
+      : "You both control the same army. Choose a mission and start from its briefing."
     : mode === "duel"
       ? "Two opposing armies. Each player controls their own base."
       : solo
-        ? "Your base against one computer army."
-        : "Two allied bases against one computer army.";
+        ? "Choose the computer players and their teams below."
+        : "Team up against the computer. Set the enemy teams below.";
   for (const k of ["sideA", "sideB", "victory"])
     el(k).parentElement.hidden = mission || (solo && k === "sideB");
   el("difficulty").parentElement.hidden = mode === "duel";
@@ -598,7 +611,6 @@ function battleState(s) {
   if (!on) el("nextMission").hidden = true;
   el("field").classList.toggle("battling", on);
   if (!on) {
-    rulesNote(false);
     simplifiedFor = null;
     if (el("engineRefused").open) el("engineRefused").close();
     window.TaMusic?.setScene("menu");
@@ -627,6 +639,7 @@ function battleState(s) {
     if (simplifiedFor === battleKey(s)) settings.engine = false;
     const started = playBattle(mapData, settings);
     game = started;
+    el("simulation").textContent = "Starting battle…";
     started.sim.ready.then((ok) => {
       if (game !== started) return;
       try {
@@ -636,7 +649,10 @@ function battleState(s) {
         if (!ok && why && !why.missing)
           return engineRefused(started, why, settings);
         if (!ok) game = playBattle(mapData, { ...settings, engine: false });
-        rulesNote(game.sim.kind === "script");
+        el("simulation").textContent =
+          game.sim.kind === "engine"
+            ? "Full simulation"
+            : "Simplified rules · engine unavailable for this setup";
         game.begin();
       } catch (e) {
         error(e);
@@ -651,14 +667,6 @@ let simplifiedFor = null;
 // The engine refuses a map whatever the seed, so the choice holds for the
 // map until the battle ends.
 const battleKey = (s) => s.selection;
-// Says, while a battle lasts, that it plays the simplified script rules
-// because the engine's simulation is not available here.
-function rulesNote(on) {
-  el("rulesNote").hidden = !on;
-  el("rulesNote").textContent = on
-    ? "This battle plays the simplified rules: the original engine's simulation is not available here."
-    : "";
-}
 // The engine could not start the battle's map. The host may end the battle
 // and choose another map, and either seat may play the map with the
 // simplified script rules instead.
@@ -705,7 +713,8 @@ function engineRefused(started, why, settings) {
     try {
       if (lastState?.battle) simplifiedFor = battleKey(lastState);
       game = playBattle(mapData, { ...settings, engine: false });
-      rulesNote(true);
+      el("simulation").textContent =
+        "Simplified rules · the original engine cannot start this map";
       game.begin();
     } catch (e) {
       error(e);

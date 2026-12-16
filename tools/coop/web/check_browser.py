@@ -257,7 +257,7 @@ def simplified_if_refused(page):
     """
     page.wait_for_function(
         """() => document.getElementById("engineRefused").open ||
-          !document.getElementById("rulesNote").hidden ||
+          /^Simplified/.test(document.getElementById("simulation").textContent) ||
           (game && game.sim && game.sim.kind === "engine" && game.sim.tick > 0)""",
         timeout=60000,
     )
@@ -265,7 +265,7 @@ def simplified_if_refused(page):
         expect(page.locator("#engineRefusedText")).to_contain_text("did not start")
         page.click("#scriptRules")
         expect(page.locator("#engineRefused")).to_be_hidden()
-        expect(page.locator("#rulesNote")).to_contain_text("simplified rules")
+        expect(page.locator("#simulation")).to_contain_text("Simplified rules")
 
 
 def place_first_structure(page):
@@ -510,7 +510,6 @@ def check(folder, wasm, chromium, native, synthetic=False):
                         # The host meets the main menu first; Escape leaves it.
                         expect(page.locator("#taMenu")).to_be_visible()
                         page.keyboard.press("Escape")
-                    page.click("#sync")
                     expect(page.locator("#sync")).to_be_enabled(timeout=120000)
                     print(
                         page.inner_text("#report"),
