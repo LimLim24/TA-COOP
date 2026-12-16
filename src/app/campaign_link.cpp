@@ -4,10 +4,12 @@
 #include "campaign_link.hpp"
 #include "oa/core/unit.h"
 #include "oa/data/mission_types.hpp"
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace oa::app::campaign_link {
@@ -231,7 +233,18 @@ void begin(GameMatch& match, std::string_view mission) {
     session.match = nullptr;
     if (mission.empty())
         return;
-#ifdef _WIN32
+#if defined(_MSC_VER)
+    // The folder's name in UTF-16, as Windows keeps it. Visual Studio's C
+    // library marks _wgetenv unsafe; _wdupenv_s gives a copy of the same
+    // value.
+    wchar_t* copied = nullptr;
+    std::size_t length = 0;
+    if (_wdupenv_s(&copied, &length, L"TA_COOP_SESSION") != 0 || copied == nullptr)
+        return;
+    const std::wstring value(copied);
+    std::free(copied);
+    const wchar_t* path = value.c_str();
+#elif defined(_WIN32)
     const auto* path = _wgetenv(L"TA_COOP_SESSION");
 #else
     const auto* path = std::getenv("TA_COOP_SESSION");
