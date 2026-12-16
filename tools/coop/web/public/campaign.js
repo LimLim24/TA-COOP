@@ -603,6 +603,8 @@ const campaignScreen = (() => {
       delete settingsNow.solo;
       delete settingsNow.save;
       delete settingsNow.engine;
+      // The battle's seed is the room's to choose for each battle.
+      delete settingsNow.seed;
       await campaignSaves.put({
         name,
         bytes: reply.save.buffer,
