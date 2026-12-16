@@ -8,7 +8,7 @@ Every document in the repository, by what you want to do.
   what the revision changes, the skirmish setup's switch, how a battle
   room decides, and what a save and a recording keep.
 
-- [README.md](../README.md): what Open Annihilation is, multiplayer and
+- [open-annihilation.md](open-annihilation.md): what Open Annihilation is, multiplayer and
   playing the free demo.
 - Installation guides, step by step: downloading the release, getting the
   game data from your copy of Total Annihilation, and starting the game.
@@ -133,8 +133,8 @@ Every document in the repository, by what you want to do.
   the game data translates in German, French, Italian and Spanish,
   language packs and where to get them, Simplified Chinese, the engine's
   own words, and adding a language.
-- [Network games from the command line](../README.md#network-games-from-the-command-line)
-  in the README: the OA badge and player card in the battle room and the
+- [Network games from the command line](open-annihilation.md#network-games-from-the-command-line)
+  in the engine overview: the OA badge and player card in the battle room and the
   presence record behind them, hosting a TCP/IP game with `--host` or
   joining one with `--join ADDRESS`, with `--player-name`, `--game-name`
   and `--game-password`, and what the game prints as it goes.
@@ -149,7 +149,7 @@ Every document in the repository, by what you want to do.
 - [multiplayer/status.md](multiplayer/status.md): what a game reports on
   its standard output for a launcher, with `--status-stdout`,
   `--status-file` and `--quit-after-game`.
-- [Demo Recorder](../README.md#demo-recorder) in the README: playing back a
+- [Demo Recorder](open-annihilation.md#demo-recorder) in the engine overview: playing back a
   recorded game (`.tad`) from the command line with `--play-demo`, what a
   recording needs to play, and recording network games.
 - [capture.md](capture.md): capturing the game as an MP4 video with
