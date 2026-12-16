@@ -109,6 +109,7 @@ async function sync({ version, clear }) {
       .map((file) => file.name),
     maps,
     skirmishMaps: skirmishMaps(maps),
+    missing: maps.filter((name) => reader.find("maps/" + name + ".tnt") < 64),
   };
 }
 
@@ -139,11 +140,47 @@ let terrain;
 function picture(map) {
   terrain = null;
   if (!reader) throw Error("Prepare this computer first.");
-  const p = reader.picture(map);
+  let p;
   try {
-    terrain = openTerrain(map);
-    p.world = { width: terrain.width, height: terrain.height };
+    p = reader.picture(map);
+  } catch (error) {
+    // Only a missing radar picture is recoverable. Require a valid
+    // description and a complete, bounded terrain grid.
+    if (!error.message.includes("no minimap")) throw error;
+    try {
+      terrain = openTerrain(map);
+      const { width, height } = terrain;
+      const scale = Math.min(1, 256 / Math.max(width, height));
+      const w = Math.ceil(width * scale),
+        h = Math.ceil(height * scale);
+      const rgba = new Uint8Array(
+        terrain.render(
+          {
+            w,
+            h,
+            x: width / 2,
+            y: height / 2,
+            scale,
+          },
+          true,
+        ).buffer,
+      );
+      p = {
+        width: w,
+        height: h,
+        rgba,
+        indices: new Uint8Array(),
+        generated: true,
+      };
+    } catch (failure) {
+      if (failure instanceof WebAssembly.RuntimeError) throw failure;
+      throw Error(error.message + " · " + failure.message);
+    }
+  }
+  try {
+    terrain ??= openTerrain(map);
     p.scenario = scenario(map);
+    p.world = { width: terrain.width, height: terrain.height };
     p.battlefield = battlefield(map);
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) throw error;
@@ -289,7 +326,7 @@ function openTerrain(map) {
       }
     return out;
   }
-  function render({ w, h, x, y, scale, id }) {
+  function render({ w, h, x, y, scale, id }, preview = false) {
     if (
       !Number.isInteger(w) ||
       !Number.isInteger(h) ||
@@ -326,6 +363,7 @@ function openTerrain(map) {
         }
       }
     }
+    if (preview) return frame;
     postMessage({ frame: { map, w, h, id, bytes: frame.buffer } }, [
       frame.buffer,
     ]);

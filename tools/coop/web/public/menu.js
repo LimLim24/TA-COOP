@@ -98,6 +98,8 @@ const TaMenu = (() => {
       "Options",
       [
         ["SINGLE", "audio", "AUDIO", "A", "Audio: music and sound volume"],
+        ["INTRO", "cinema", "CINEMA", "C", "Watch the opening short"],
+        ["MULTI", "movie", "LOCAL FILM", "L", "Play a cinematic from this computer"],
         ["EXIT", "back", "BACK", "B", "Back to the main menu"],
       ],
     ],
@@ -450,6 +452,10 @@ const TaMenu = (() => {
         return hooks.single
           ? (close(), hooks.single(action))
           : unavailable("Single player");
+      case "movie":
+        return hooks.movie ? hooks.movie() : unavailable("Local film");
+      case "cinema":
+        return hooks.cinema ? hooks.cinema() : unavailable("Cinema");
       case "audio":
         return hooks.audio ? hooks.audio() : unavailable("Audio options");
       default:

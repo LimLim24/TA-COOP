@@ -420,7 +420,8 @@ std::string_view Runtime::issue_selection_orders(
                     );
                     issued = "Attack";
                 } else if (ground) {
-                    std::ignore = campaign_link::Input{*match_}.issue_attack_ground(source, *ground, queue);
+                    std::ignore =
+                        campaign_link::Input{*match_}.issue_attack_ground(source, *ground, queue);
                     issued = "Attack ground";
                 }
                 break;
@@ -428,7 +429,8 @@ std::string_view Runtime::issue_selection_orders(
                 // The ground under the pointer, as for every other order;
                 // the unit there is not followed.
                 if (const auto& at = ground ? ground : target_point) {
-                    std::ignore = campaign_link::Input{*match_}.issue_attack_ground(source, *at, queue);
+                    std::ignore =
+                        campaign_link::Input{*match_}.issue_attack_ground(source, *at, queue);
                     issued = "Attack ground";
                 }
                 break;

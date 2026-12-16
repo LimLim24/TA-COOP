@@ -1059,6 +1059,73 @@ body.solo #room:has(#live:not([hidden])) div.players {
   display: none;
 }
 
+#guide {
+  width: min(720px, 94vw);
+  max-height: 90dvh;
+  padding: 20px;
+  background: #121d22;
+  border: 1px solid #68777c;
+  color: #edf2f3;
+}
+#guide::backdrop {
+  background: #03090dc9;
+}
+.guideHeading,
+.guideFilters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+#guide :is(h2, p, input, select, button) {
+  margin: 0;
+}
+#guide h2 {
+  color: var(--gold);
+  font-size: 22px;
+}
+#guide p {
+  margin: 10px 0;
+  font-size: 13px;
+  color: #bdcacc;
+}
+#guide select {
+  width: auto;
+  max-width: 40%;
+}
+#guide input {
+  min-width: 0;
+  flex: 1;
+}
+#guideList {
+  height: min(52dvh, 510px);
+  overflow: auto;
+}
+#guideList article {
+  padding: 12px 8px;
+  border-top: 1px solid var(--edge);
+  font-size: 14px;
+}
+#guideList strong {
+  color: var(--gold);
+}
+#guideList span {
+  display: block;
+  color: #aabac0;
+  font-size: 13px;
+}
+#guideList small {
+  float: right;
+  white-space: pre-wrap;
+  letter-spacing: 0;
+  color: #cbd6d7;
+}
+#guideList button {
+  margin-top: 6px;
+  font-size: 13px;
+  padding: 5px 10px;
+}
+
 /* The engine refused the battle's map (app.js engineRefused). */
 #engineRefused {
   max-width: 34rem;

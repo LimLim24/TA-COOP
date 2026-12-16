@@ -275,15 +275,16 @@ const skirmishSetup = (() => {
       (o) => o.dataset.skirmish,
     );
     for (const option of el("map").options)
-      maps.append(
-        make("option", {
-          value: option.value,
-          textContent:
-            marked && !option.dataset.skirmish
-              ? option.value + "  (mission map)"
-              : option.value,
-        }),
-      );
+      if (!option.dataset.missing)
+        maps.append(
+          make("option", {
+            value: option.value,
+            textContent:
+              marked && !option.dataset.skirmish
+                ? option.value + "  (mission map)"
+                : option.value,
+          }),
+        );
     maps.value = el("map").value;
     maps.onchange = async () => {
       el("map").value = maps.value;

@@ -569,7 +569,12 @@ function engineSimulation(p, c, post) {
       }
       names = reply.started.names;
       // A campaign's catalogue holds only the types its mission allows.
-      if (chosen) allowed = new Set(names.slice(1).map((n) => n.toLowerCase()));
+      allowed = new Set(
+        names
+          .slice(1)
+          .filter(Boolean)
+          .map((n) => n.toLowerCase()),
+      );
       conditions = reply.started.conditions;
       note = reply.started.note || "";
       featureTypes = reply.started.featureTypes;
