@@ -612,6 +612,8 @@ function battleState(s) {
   el("field").classList.toggle("battling", on);
   if (!on) {
     simplifiedFor = null;
+    // The next battle says again which simulation plays it.
+    el("simulation").textContent = "";
     if (el("engineRefused").open) el("engineRefused").close();
     window.TaMusic?.setScene("menu");
     // The engine's match ends with the battle.
@@ -665,8 +667,10 @@ function battleState(s) {
 // The battle the player chose the simplified rules for (engineRefused).
 let simplifiedFor = null;
 // The engine refuses a map whatever the seed, so the choice holds for the
-// map until the battle ends.
-const battleKey = (s) => s.selection;
+// same map and settings (a restart or a resync makes the battle again with
+// a new seed); other settings ask again.
+const battleKey = (s) =>
+  s.selection + "\n" + JSON.stringify(s.battle?.settings ?? null);
 // The engine could not start the battle's map. The host may end the battle
 // and choose another map, and either seat may play the map with the
 // simplified script rules instead.
