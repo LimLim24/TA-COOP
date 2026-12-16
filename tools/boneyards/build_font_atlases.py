@@ -87,16 +87,60 @@ def freetype_prefix(engine):
     return found[-1][1], found[-1][2]
 
 
-def host_compiler():
-    """The compiler for this machine: CXX when it is set, otherwise c++, otherwise cl."""
+def visual_studio_environment():
+    """The environment Visual Studio's x64 command prompt sets, found with vswhere; None without it."""
+    if os.name != "nt":
+        return None
+    installer = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+    vswhere = installer / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    if not vswhere.is_file():
+        return None
+    found = subprocess.run(
+        [str(vswhere), "-latest", "-products", "*", "-requires",
+         "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+        capture_output=True, text=True, check=False)
+    installation = found.stdout.strip().splitlines()
+    if found.returncode != 0 or not installation:
+        return None
+    vcvars = pathlib.Path(installation[0]) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+    if not vcvars.is_file():
+        return None
+    listed = subprocess.run(f'"{vcvars}" >nul && set', shell=True, capture_output=True,
+                            text=True, check=False)
+    if listed.returncode != 0:
+        return None
+    environment = {}
+    for line in listed.stdout.splitlines():
+        name, equals, value = line.partition("=")
+        if equals and name:
+            environment[name] = value
+    return environment
+
+
+def host_compiler(library):
+    """The compiler for this machine and the environment it runs in.
+
+    CXX when it is set. A FreeType Visual Studio built (freetype.lib) links
+    only with Visual Studio's cl, which runs in the environment of its
+    command prompt where cl is not already on the PATH. Otherwise c++, then
+    cl.
+    """
     chosen = os.environ.get("CXX")
     if chosen:
-        return chosen
+        return chosen, None
+    if library.suffix.lower() == ".lib":
+        if shutil.which("cl"):
+            return "cl", None
+        environment = visual_studio_environment()
+        if environment is None:
+            raise Missing("build_font_atlases: FreeType was built by Visual Studio, "
+                          "whose compiler cl was not found")
+        return "cl", environment
     if shutil.which("c++"):
-        return "c++"
+        return "c++", None
     if shutil.which("cl"):
-        return "cl"
-    return "c++"
+        return "cl", None
+    return "c++", None
 
 
 def cl_compiler(compiler):
@@ -106,8 +150,9 @@ def cl_compiler(compiler):
 def compile_rasterizer(engine, cache):
     include, library = freetype_prefix(engine)
     source = ROOT / "tools" / "boneyards" / "rasterize_font_atlas.cpp"
-    compiler = host_compiler()
-    if shutil.which(compiler) is None:
+    compiler, environment = host_compiler(library)
+    search_path = None if environment is None else environment.get("PATH", environment.get("Path"))
+    if shutil.which(compiler, path=search_path) is None:
         raise Missing(f"build_font_atlases: compiler {compiler} was not found")
     binary = cache / ("rasterize_font_atlas.exe" if cl_compiler(compiler) or os.name == "nt"
                       else "rasterize_font_atlas")
@@ -123,7 +168,10 @@ def compile_rasterizer(engine, cache):
     else:
         command = [compiler, "-std=c++17", "-O2", "-o", str(binary), str(source),
                    f"-I{include}", str(library)]
-    subprocess.run(command, check=True)
+    if environment is not None:
+        # The command prompt's PATH finds cl; subprocess looks a bare name up in this one.
+        command[0] = shutil.which(compiler, path=search_path)
+    subprocess.run(command, check=True, env=environment)
     return binary
 
 
