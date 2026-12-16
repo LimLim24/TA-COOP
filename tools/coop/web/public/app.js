@@ -277,6 +277,7 @@ async function run(clear) {
     }
     if (d.frame) return atlas.receive(d.frame);
     if (d.art) return unitArt.receive(d.art);
+    if (d.poses) return unitArt.receivePoses(d.poses);
     if (d.picture) {
       if (d.picture.map === el("map").value) draw(d.picture);
       return;

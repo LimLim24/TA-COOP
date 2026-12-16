@@ -329,6 +329,37 @@ int32_t reader_unit_model(
     );
 }
 
+/// Draws a model in one pose as the image (ModelPainter::paint_posed).
+///
+/// @param pieces piece_count records of oa::coop::web::pose_piece_words words
+/// @return 0, or the oa::base::bytes::DecodeCode of what was wrong
+OA_WEB_EXPORT("unit_pose")
+
+int32_t reader_unit_pose(
+    const char* object,
+    uint32_t object_length,
+    uint32_t team,
+    uint32_t samples,
+    int32_t bank,
+    int32_t heading,
+    int32_t pitch,
+    const int32_t* pieces,
+    uint32_t piece_count
+) {
+    const auto named = text(object, object_length);
+    if (!mounts || !named || team > 9 || piece_count > oa::coop::web::pose_piece_limit ||
+        (pieces == nullptr && piece_count != 0))
+        return static_cast<int32_t>(oa::base::bytes::DecodeCode::not_found);
+    return keep_image(painter.paint_posed(
+        *mounts,
+        *named,
+        static_cast<uint8_t>(team),
+        samples,
+        {static_cast<int16_t>(bank), static_cast<int16_t>(heading), static_cast<int16_t>(pitch)},
+        std::span<const int32_t>(pieces, piece_count * oa::coop::web::pose_piece_words)
+    ));
+}
+
 /// Draws one of the game's pointers as the image.
 ///
 /// @return 0, or the oa::base::bytes::DecodeCode of what was wrong

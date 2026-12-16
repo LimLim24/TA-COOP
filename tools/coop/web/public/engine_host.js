@@ -132,6 +132,13 @@ function decodeEngineSnapshot(words) {
       order: words[at + 15],
       orderTarget: words[at + 16],
       orderParameter: words[at + 36],
+      // The model's root turn, 65536 a turn: bank, heading and pitch.
+      root: [words[at + 38], words[at + 6], words[at + 39]],
+      // The pieces' words as the snapshot holds them, for units.js.
+      poseWords: words.subarray(
+        piecesAt + words[at + 34] * PIECE,
+        piecesAt + (words[at + 34] + words[at + 35]) * PIECE,
+      ),
       route,
       factory,
       pieces,
@@ -166,6 +173,9 @@ function engineInterface(module) {
   const api = {
     open: call("oa_web_open", "number", ["string"]),
     startScene: call("oa_web_start_scene", "number", []),
+    startAnimationScene: call("oa_web_start_animation_scene", "number", [
+      "number",
+    ]),
     sceneSpawn: call("oa_web_scene_spawn", "number", [
       "number",
       "number",
@@ -227,6 +237,9 @@ function engineInterface(module) {
     // The folder the archives are in, as the module's file system sees it.
     open: (folder) => api.open(folder),
     startScene: () => check(api.startScene()),
+    // The scene with walkers whose script animates them (bridge.cpp).
+    startAnimationScene: (walkers = 2) =>
+      check(api.startAnimationScene(walkers)),
     sceneSpawn: (player, type, x, z) => api.sceneSpawn(player, type, x, z),
     startMission: ({ campaign, mission = "", difficulty = 1, seed, flags }) =>
       check(api.startMission(campaign, mission, difficulty, seed >>> 0, flags)),
@@ -490,10 +503,12 @@ function engineWorker(archives, get, reply) {
         host = null;
         const engine = await load();
         const setup = request.setup;
-        if (setup.kind !== "scene")
+        if (setup.kind !== "scene" && setup.kind !== "animation")
           engine.open(mountEngineArchives(engine.module, archives()));
         if (setup.kind === "mission") engine.startMission(setup);
         else if (setup.kind === "skirmish") engine.startSkirmish(setup);
+        else if (setup.kind === "animation")
+          engine.startAnimationScene(setup.walkers);
         else engine.startScene();
         host = engine;
         const names = engine.typeNames();

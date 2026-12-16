@@ -24,6 +24,8 @@ includes="-I$web/reader -Isrc/base/bytes/include -Isrc/formats/hpi/include -Isrc
 # and PCX pictures.
 includes="$includes -Isrc/formats/tdf/include -Isrc/formats/gaf/include -Isrc/formats/objects3d/include
   -Isrc/present/include -Isrc/core/include -Isrc/base/game-math/include -Isrc/base/text/include"
+# The posed models' transforms: the engine's model instance.
+includes="$includes -Isrc/sim/model-runtime/include"
 # The reader and the engine sources it is made of: the archive reader, its
 # two decoders, and the map and description parsers.
 reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
@@ -31,7 +33,8 @@ reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
   src/formats/tnt/src/tnt.cpp src/formats/ota/src/ota.cpp
   $web/reader/units.cpp src/formats/tdf/src/tdf.cpp src/formats/tdf/src/number.cpp
   src/formats/gaf/src/gaf.cpp src/formats/objects3d/src/three_do.cpp src/present/src/pcx.cpp
-  src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp"
+  src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp
+  src/sim/model-runtime/src/instance.cpp"
 inflate="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c
   $zlib/zutil.c $zlib/uncompr.c"
 
@@ -54,13 +57,16 @@ compile_c() { # folder, compiler arguments..., then the sources after --
 compile_c "$out/zlib-wasm" -target wasm32-wasi -Oz -- $inflate
 # $web/single stands in for the engine's lock, which one worker never
 # contends for; it is on no native build's include path.
-"$python" -m ziglang c++ -target wasm32-wasi -mexec-model=reactor -std=c++20 -Oz -Wl,--strip-all \
+# No product and sum is fused, so that every build places and draws a posed
+# model's points alike.
+"$python" -m ziglang c++ -target wasm32-wasi -mexec-model=reactor -std=c++20 -Oz -ffp-contract=off \
+  -Wl,--strip-all \
   -I"$web/single" $includes "$web/reader/wasm.cpp" $reader "$out"/zlib-wasm/*.o -o "$out/reader.wasm"
 
 if [ "${1:-}" = "--native" ]; then
   compile_c "$out/zlib-native" -O2 -- $inflate $zlib/deflate.c $zlib/trees.c $zlib/compress.c
   # The native programs take the engine's own lock.
-  native="-std=c++20 -O2 -pthread -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
+  native="-std=c++20 -O2 -ffp-contract=off -pthread -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
   threads="src/base/threads/src/threads.cpp src/base/float-precision/src/float_precision.cpp"
   "$python" -m ziglang c++ $native "$web/reader/native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-native"
@@ -70,6 +76,9 @@ if [ "${1:-}" = "--native" ]; then
   # The units reader for this machine, for tools/coop/web/check_units.py.
   "$python" -m ziglang c++ $native "$web/reader/units_native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-units"
+  # The posed models for this machine, for tools/coop/web/check_animation.py.
+  "$python" -m ziglang c++ $native "$web/reader/poses_native.cpp" $reader $threads \
+    "$out"/zlib-native/*.o -o "$out/reader-poses"
   "$python" -m ziglang c++ $native "$web/reader/units_fixture.cpp" src/formats/hpi/archive.cpp \
     src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
     src/base/bytes/src/bytes.cpp src/present/src/pcx.cpp src/present/src/surface.cpp $threads \

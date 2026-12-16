@@ -54,6 +54,8 @@
 #include "oa/test/match_services.hpp"
 #include "oa/ui/hud/player_records.hpp"
 
+#include "animation_scene.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -934,10 +936,16 @@ constexpr uint16_t scene_factory_type = 2; // 2x2 structure that builds tanks
 constexpr uint16_t scene_tank_type = 3;    // mobile unit
 constexpr std::size_t scene_type_count = 4;
 constexpr uint32_t scene_first_tick = 100;
+// The animation scene's walkers: most placed, a row's count and the map
+// pixels between two.
+constexpr int32_t animation_walker_limit = 400;
+constexpr int32_t animation_row_walkers = 20;
+constexpr int32_t animation_walker_spacing = 24;
 
 /// match.cpp's scene, field for field: a builder, a tank and a factory type
 /// on a flat 32 by 32 cell map with no game data. Its digests are the ones
-/// oa-web-match prints for the same orders on the same ticks.
+/// oa-web-match prints for the same orders on the same ticks. The animation
+/// scene is the same with the tank made the walker of animation_scene.hpp.
 struct Scene {
     formats::tnt::Map map;
     std::vector<sim::visibility_state::TerrainCell> terrain =
@@ -963,9 +971,11 @@ struct Scene {
     oa::test::QuietServices services;
     oa::test::EmptyScenario scenario;
     std::vector<std::string> type_names{"", "BUILDER", "FACTORY", "TANK"};
+    std::shared_ptr<formats::objects3d::Model> walker;
+    std::shared_ptr<formats::cob::CobProgram> walker_script;
     std::unique_ptr<sim::match_runtime::Match> match;
 
-    Scene() {
+    explicit Scene(bool animated = false) {
         map.attribute_width = map.attribute_height = map_cells;
         map.attributes.resize(map_cells * map_cells);
         masks[0].width = masks[0].height = 1;
@@ -1034,6 +1044,16 @@ struct Scene {
         loaded[scene_factory_type].script = factory_script;
         types[scene_factory_type].cob = reinterpret_cast<uintptr_t>(factory_script.get());
         fields[scene_factory_type].yard_mask = factory_yard;
+        if (animated) {
+            walker = coop::web::animation_scene::walker_model();
+            walker_script = coop::web::animation_scene::walker_script();
+            if (walker != nullptr) {
+                loaded[scene_tank_type].model = walker;
+                loaded[scene_tank_type].script = walker_script;
+                types[scene_tank_type].model = reinterpret_cast<uintptr_t>(walker.get());
+                types[scene_tank_type].cob = reinterpret_cast<uintptr_t>(walker_script.get());
+            }
+        }
         types[scene_tank_type].simulation.abilities =
             OA_UNIT_DEF_ABILITY_CAN_MOVE | OA_UNIT_DEF_ABILITY_CAN_PATROL;
         for (const auto mobile : {scene_builder_type, scene_tank_type})
@@ -1054,7 +1074,7 @@ struct Scene {
             masks,
             16,
             16,
-            12,
+            static_cast<uint16_t>(animated ? animation_walker_limit : 12),
             2,
             0,
             30,
@@ -1214,6 +1234,35 @@ OA_WEB_EXPORT int32_t oa_web_scene_spawn(int32_t player, int32_t type, int32_t x
     );
     session.refresh_digest();
     return slot != nullptr && slot->unit != nullptr ? slot->unit_index : 0;
+}
+
+/// Starts the animation scene: match.cpp's scene with its tank made the
+/// walker of animation_scene.hpp, whose script moves, turns, hides and shows
+/// its pieces, and walkers standing for player 0 in rows of
+/// animation_row_walkers, animation_walker_spacing map pixels apart.
+///
+/// @param walkers how many walkers stand, 1 to animation_walker_limit
+/// @return 0, or -1 with oa_web_error set
+OA_WEB_EXPORT int32_t oa_web_start_animation_scene(int32_t walkers) {
+    session.clear();
+    session.error.clear();
+    session.scene = std::make_unique<Scene>(true);
+    if (session.scene->walker == nullptr)
+        return fail("the walker's model does not load");
+    if (const char* fault = session.scene->match->fault())
+        return fail(fault);
+    session.types = session.scene->types;
+    session.begin(*session.scene->match, session.scene->type_names);
+    walkers = std::clamp<int32_t>(walkers, 1, animation_walker_limit);
+    for (int32_t walker = 0; walker < walkers; ++walker)
+        if (oa_web_scene_spawn(
+                0,
+                scene_tank_type,
+                animation_walker_spacing * (1 + walker % animation_row_walkers),
+                animation_walker_spacing * (1 + walker / animation_row_walkers)
+            ) == 0)
+            return fail("cannot place a walker");
+    return 0;
 }
 
 /// Starts a campaign mission from the open folder.
@@ -1568,8 +1617,10 @@ OA_WEB_EXPORT int32_t oa_web_map_height() {
 /// standing move order, the factory building it (0 none), its self-destruct
 /// count, the head order's kind and target, route points, up to
 /// route_points (x, z), factory queue entries, up to queue_entries (type,
-/// count), pieces, the first piece's index and their count, and the head
-/// order's first parameter (the type a builder builds) and phase.
+/// count), pieces, the first piece's index and their count, the head
+/// order's first parameter (the type a builder builds) and phase, and the
+/// unit's bank and pitch (65536 a turn), which with the heading turn its
+/// model's root piece (update_model_transforms of src/present/model).
 /// Then per shot (projectile_words): x, y, z, velocity x and z (16.16 a
 /// tick), owner, target x and z.
 /// Then per feature (feature_words): cell x, cell z, feature type.
@@ -1704,6 +1755,8 @@ OA_WEB_EXPORT const int32_t* oa_web_snapshot(int32_t flags) {
                 ++points;
             }
         }
+        word[38] = unit.bank;
+        word[39] = unit.pitch;
         word[17] = points;
         word[25] = entries;
         word[34] = 0;

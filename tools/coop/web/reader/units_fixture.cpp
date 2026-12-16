@@ -5,14 +5,15 @@
 // (tools/coop/web/check_units.py) and the browser battle checks: two sides,
 // each with a commander, a factory, a builder, a fighter, a turret and
 // economy buildings; their weapons; build menus with a download entry;
-// build pictures; two models with textures and a team texture; and the
-// pointer pictures. It holds no game data: every number, text, model and
+// build pictures; two models with textures and a team texture, and the
+// animation checks' walker (animation_fixture.hpp); and the pointer pictures. It holds no game data: every number, text, model and
 // picture is invented here, and the PCX pictures are written with the
 // engine's own PCX writer. The palette is reader-fixture's, so the archive
 // can join its folder without changing a colour.
 //
 //   reader-units-fixture <folder>
 
+#include "animation_fixture.hpp"
 #include "oa/base/bytes.hpp"
 #include "oa/formats/gaf.hpp"
 #include "oa/formats/hpi.hpp"
@@ -366,6 +367,8 @@ int main(int argc, char** argv) {
         v[2] += 12;
     add("objects3d/FXBOT.3DO", model({box("base", 8, 14, "fxplate", "fxside"), flash}));
     add("objects3d/FXBOX.3DO", model({box("base", 20, 10, "fxteam", "fxplate")}));
+    add(std::string("objects3d/") + oa::coop::web::animation_fixture::walker_object + ".3DO",
+        oa::coop::web::animation_fixture::walker_model());
     add("textures/FIXTURE.GAF",
         gaf(
             {{"fxplate", {pattern(16, 16, 70)}, 16, 16, 0, 0},

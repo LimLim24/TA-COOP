@@ -16,6 +16,8 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -35,6 +37,16 @@ inline constexpr uint32_t page_limit = 64;
 inline constexpr uint32_t heading_limit = 32;
 /// Most samples a map pixel a model is drawn with.
 inline constexpr uint32_t sample_limit = 4;
+/// Words of one piece of a posed model, as the engine's snapshot gives them
+/// (oa_web_snapshot of engine/bridge.cpp): translation x, y, z (16.16),
+/// rotations xy, xz and yz (65536 a turn), flags, the model object's index.
+inline constexpr uint32_t pose_piece_words = 8;
+/// Most pieces of a posed model read.
+inline constexpr uint32_t pose_piece_limit = 256;
+/// Most posed models kept loaded between calls.
+inline constexpr uint32_t posed_model_limit = 256;
+/// Most map pixels a posed model's picture may reach from its anchor.
+inline constexpr int32_t posed_reach_limit = 512;
 
 /// An image in RGBA, with the point that stands over its place on the map.
 struct Rgba {
@@ -124,10 +136,46 @@ class ModelPainter {
         uint32_t samples
     );
 
-    /// Forgets the textures, for the next mount.
+    /// Draws a model in one pose: its pieces placed, turned, shown and
+    /// hidden as a unit's script left them in the engine, and the whole model
+    /// turned by the unit's heading, bank and pitch. Each piece's points are
+    /// worked out by the engine's own transform rebuild
+    /// (sim::model_runtime::Instance::rebuild_transforms, as
+    /// update_model_transforms of src/present/model gives it the unit's
+    /// bank, heading and pitch) and projected as the engine's model drawing
+    /// projects them (project_image_vertices of src/present/model): a point
+    /// x, y, z of the model's space at column x and row -z - y / 2. Only
+    /// pieces whose visible flag is set are drawn, as there. The model and
+    /// its faces are read once and kept.
+    ///
+    /// @param mounts the mounted archives
+    /// @param object the model's name, objects3d/<object>.3do
+    /// @param team the frame of the ten-frame team textures, 0 to 9
+    /// @param samples image pixels a map pixel, 1 to sample_limit
+    /// @param root the unit's bank, heading and pitch: the root piece's xy,
+    ///        xz and yz turns, 65536 a turn
+    /// @param pieces pose_piece_words words a piece; a piece of an object the
+    ///        model lacks is skipped, and an object no piece names keeps the
+    ///        pose the model file gives it
+    /// @return the picture, anchored at the model's origin; not_found for a
+    ///         missing model, malformed for one the engine's loader or
+    ///         instance refuses, limit_exceeded for one that reaches too far
+    [[nodiscard]] base::bytes::Decoded<Rgba> paint_posed(
+        const Mounts& mounts,
+        std::string_view object,
+        uint8_t team,
+        uint32_t samples,
+        std::array<int16_t, 3> root,
+        std::span<const int32_t> pieces
+    );
+
+    /// Forgets the textures and the posed models, for the next mount.
     void forget() noexcept;
 
   private:
+
+    /// A model loaded for paint_posed: its instance and its faces.
+    struct Posed;
 
     struct Texture {
         uint16_t width{};
@@ -141,11 +189,16 @@ class ModelPainter {
         bool team{}; ///< ten frames in logos.gaf, one for each team colour
     };
 
+    /// Reads the palette and the texture archives' sequences of a mount.
+    ///
+    /// @param mounts the mounted archives
     void load(const Mounts& mounts);
 
     bool loaded_{};
     std::array<uint8_t, 1024> palette_{};
     std::unordered_map<std::string, Sequence> sequences_; ///< by lower-case name
+    /// by lower-case name; null for a model that cannot be drawn
+    std::unordered_map<std::string, std::shared_ptr<Posed>> posed_;
 };
 
 } // namespace oa::coop::web
