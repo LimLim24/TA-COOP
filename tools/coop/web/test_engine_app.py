@@ -10,6 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "engine-app"))
 import serve  # noqa: E402
 
@@ -91,6 +92,59 @@ class EngineAppServeTests(unittest.TestCase):
         with TemporaryDirectory() as empty:
             with self.assertRaises(ValueError):
                 serve.start(self.game, Path(empty), port=0)
+
+
+class RoomEngineChoiceTests(unittest.TestCase):
+    """The room's "engine" mode (room.py) serves the page with the folder."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        self.site = base / "site"
+        self.site.mkdir()
+        (self.site / "index.html").write_text("<!doctype html>page")
+        (self.site / "open-annihilation.wasm").write_bytes(b"\0asm")
+        self.game = base / "Total Annihilation"
+        self.game.mkdir()
+        (self.game / "TOTALA1.HPI").write_bytes(b"HAPI fixture")
+
+    def test_engine_mode_serves_the_page_isolated_on_loopback(self):
+        import room
+
+        said = []
+        host = room.Room(engine_app=self.site)
+        shown = host.start(str(self.game), "engine", said.append)
+        try:
+            self.assertTrue(shown["solo"])
+            self.assertEqual(shown["seats"](), {})
+            self.assertTrue(shown["open"].startswith("http://127.0.0.1:"))
+            self.assertEqual(host.http.server_address[0], "127.0.0.1")
+            connection = HTTPConnection("127.0.0.1", host.http.server_address[1])
+            connection.request("GET", "/game-files.json")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(
+                response.getheader("Cross-Origin-Embedder-Policy"), "require-corp"
+            )
+            self.assertEqual(
+                response.getheader("Cross-Origin-Opener-Policy"), "same-origin"
+            )
+            self.assertIn("totala1.hpi", response.read().decode())
+            connection.close()
+        finally:
+            host.stop()
+        self.assertIsNone(host.http)
+        self.assertTrue(any("original engine" in line for line in said))
+
+    def test_engine_mode_without_a_build_says_so(self):
+        import room
+
+        (self.site / "open-annihilation.wasm").unlink()
+        host = room.Room(engine_app=self.site)
+        with self.assertRaisesRegex(ValueError, "has not been built"):
+            host.start(str(self.game), "engine", lambda line: None)
+        host.stop()
 
 
 if __name__ == "__main__":

@@ -1125,3 +1125,21 @@ body.solo #room:has(#live:not([hidden])) div.players {
   font-size: 13px;
   padding: 5px 10px;
 }
+
+/* The engine refused the battle's map (app.js engineRefused). */
+#engineRefused {
+  max-width: 34rem;
+  border: 1px solid var(--line, #444);
+  background: #14181c;
+  color: #e8e8e8;
+  padding: 1.2rem 1.4rem;
+}
+#engineRefused::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+#engineRefused .actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+}

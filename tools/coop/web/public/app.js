@@ -367,6 +367,9 @@ function maps(d) {
     "Mounted in the game's order: " +
     d.mounted.join(", ") +
     (d.unused.length ? " · not mounted: " + d.unused.join(", ") : "");
+  // A map the engine cannot start a skirmish on (worker.js skirmishMaps)
+  // is marked, so a skirmish never picks it first.
+  const skirmish = new Set(d.skirmishMaps || []);
   el("map").replaceChildren(
     ...d.maps.map((name) => {
       const option = document.createElement("option");
@@ -375,6 +378,7 @@ function maps(d) {
         ? name + " · missing terrain"
         : name;
       if (missing.has(name)) option.dataset.missing = "true";
+      if (skirmish.has(name)) option.dataset.skirmish = "1";
       return option;
     }),
   );
@@ -527,18 +531,28 @@ function single(kind) {
     return;
   }
   singleKind = null;
-  const names = Array.from(el("map").options)
-      .filter((o) => !o.dataset.missing)
-      .map((o) => o.value),
+  const options = Array.from(el("map").options).filter(
+      (o) => !o.dataset.missing,
+    ),
+    names = options.map((o) => o.value),
     current = el("map").value,
-    fits = (name) => MISSION.test(name) === (kind === "campaign");
+    // A skirmish takes a map with a multiplayer schema, which the engine
+    // can start (worker.js skirmishMaps); a mission map is never its first
+    // pick.
+    startable = new Set(
+      options.filter((o) => o.dataset.skirmish).map((o) => o.value),
+    ),
+    fits = (name) =>
+      kind === "campaign"
+        ? MISSION.test(name)
+        : !MISSION.test(name) && (!startable.size || startable.has(name));
   const map = fits(current)
     ? current
     : kind === "campaign"
       ? names.find((name) => /^ac0?1$/i.test(name)) ||
         names.find((name) => fits(name) && /01$/.test(name)) ||
         names.find(fits)
-      : names.find(fits);
+      : names.find(fits) || names.find((name) => !MISSION.test(name));
   if (map && map !== current && !game && seat === "host") {
     el("map").value = map;
     chooseMap();
@@ -623,6 +637,10 @@ function battleState(s) {
   if (!on) el("nextMission").hidden = true;
   el("field").classList.toggle("battling", on);
   if (!on) {
+    simplifiedFor = null;
+    // The next battle says again which simulation plays it.
+    el("simulation").textContent = "";
+    if (el("engineRefused").open) el("engineRefused").close();
     window.TaMusic?.setScene("menu");
     // The engine's match ends with the battle.
     game?.sim?.close?.();
@@ -642,14 +660,23 @@ function battleState(s) {
     // made again (a resync or a restart) ends the last one's engine match
     // first, so none of its steps reach the new one.
     game?.sim?.close?.();
-    const settings = { ...s.battle.settings, seed: s.battle.seed, solo },
-      started = playBattle(mapData, settings);
+    const settings = { ...s.battle.settings, seed: s.battle.seed, solo };
+    // A battle the player chose to play with the simplified rules, after
+    // the engine refused its map, stays with them when it is made again
+    // (a resync or a restart).
+    if (simplifiedFor === battleKey(s)) settings.engine = false;
+    const started = playBattle(mapData, settings);
     el("guide").close();
     game = started;
     el("simulation").textContent = "Starting battle…";
     started.sim.ready.then((ok) => {
       if (game !== started) return;
       try {
+        const why = started.sim.failure;
+        // A map the engine refuses is never swapped for the simplified
+        // rules silently: the player is told and chooses.
+        if (!ok && why && !why.missing)
+          return engineRefused(started, why, settings);
         if (!ok) game = playBattle(mapData, { ...settings, engine: false });
         el("simulation").textContent =
           game.sim.kind === "engine"
@@ -663,6 +690,69 @@ function battleState(s) {
   } catch (e) {
     error(e);
   }
+}
+// The battle the player chose the simplified rules for (engineRefused).
+let simplifiedFor = null;
+// The engine refuses a map whatever the seed, so the choice holds for the
+// same map and settings (a restart or a resync makes the battle again with
+// a new seed); other settings ask again.
+const battleKey = (s) =>
+  s.selection + "\n" + JSON.stringify(s.battle?.settings ?? null);
+// The engine could not start the battle's map. The host may end the battle
+// and choose another map, and either seat may play the map with the
+// simplified script rules instead.
+function engineRefused(started, why, settings) {
+  const box = el("engineRefused"),
+    name = mapData?.missionName || mapData?.map || settings.map || "This map",
+    option = Array.from(el("map").options).find(
+      (o) => o.value === mapData?.map,
+    ),
+    marked = Array.from(el("map").options).some((o) => o.dataset.skirmish),
+    mission =
+      settings.mode !== "campaign" &&
+      marked &&
+      option &&
+      !option.dataset.skirmish;
+  el("engineRefusedText").textContent =
+    `“${name}” did not start in the original engine (${why.reason}). ` +
+    (mission
+      ? "It is a single-player mission map with no multiplayer layout, so the engine cannot play a skirmish on it. "
+      : "") +
+    (seat === "host"
+      ? "Choose another map, or play this one with the simplified rules."
+      : "The host can choose another map, or you can play this one with the simplified rules.");
+  el("otherMap").hidden = seat !== "host";
+  el("otherMap").onclick = async () => {
+    box.close();
+    started.sim.close?.();
+    if (game === started) game = null;
+    await send("/end", {});
+    // The skirmish setup screen's map list (setup.js), or the map choice,
+    // once the ended battle's setup is drawn again.
+    let tries = 20;
+    const focus = () => {
+      const list = el("setupMaps") || el("map");
+      if (list.offsetParent) list.focus();
+      if (document.activeElement !== list && --tries > 0)
+        setTimeout(focus, 150);
+    };
+    setTimeout(focus, 150);
+  };
+  el("scriptRules").onclick = () => {
+    box.close();
+    if (game !== started) return;
+    try {
+      if (lastState?.battle) simplifiedFor = battleKey(lastState);
+      game = playBattle(mapData, { ...settings, engine: false });
+      el("simulation").textContent =
+        "Simplified rules · the original engine cannot start this map";
+      game.begin();
+    } catch (e) {
+      error(e);
+    }
+  };
+  box.oncancel = (e) => e.preventDefault();
+  box.showModal();
 }
 window.addEventListener("keydown", (e) => {
   if (

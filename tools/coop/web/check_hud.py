@@ -52,7 +52,12 @@ sys.path.insert(0, str(WEB))
 
 import room  # noqa: E402
 import server  # noqa: E402
-from check_browser import SCREEN, mission_map, write_hpi  # noqa: E402
+from check_browser import (  # noqa: E402
+    SCREEN,
+    mission_map,
+    simplified_if_refused,
+    write_hpi,
+)
 from check_engine import close_menu  # noqa: E402
 
 OWN = "game.sim.units.filter((u) => u.i === game.sim.owner(seat))"
@@ -196,6 +201,10 @@ def choose(page, name):
 
 def started(page, kind=None):
     expect(page.locator("#live")).to_be_visible(timeout=10000)
+    # A made-up map the engine refuses is played with the simplified rules
+    # once the page has said so, unless the engine itself is checked.
+    if kind != "engine":
+        simplified_if_refused(page)
     page.wait_for_function(
         "k => game && game.hud && (!k || game.sim.kind === k) && game.sim.tick > 0 && game.sim.units.length",
         arg=kind,
