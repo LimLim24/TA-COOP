@@ -84,8 +84,12 @@ the left-click interface, which the engine starts with.
 - Build menu: 1 to 9 or comma and full stop change page, B and O switch
   build and orders. A factory's picture adds one (Shift five), its right
   click takes one off; a builder's picture places the building, Shift for
-  more. Browsers may keep Ctrl or Alt with a number for their own tabs;
-  full screen asks the browser to pass them on.
+  more. On the engine's simulation the building's ghost asks the engine
+  whether the site is clear, as the game's build cursor does: it is red,
+  and takes no click, on a slope, in water, over a blocking feature, where
+  units stand or on ground not yet explored. Browsers may keep Ctrl or Alt
+  with a number for their own tabs; full screen asks the browser to pass
+  them on.
 
 **Battlefield.** The map's features (trees, rocks, metal deposits and
 wrecks) stand where the engine's map loader places them from the map
