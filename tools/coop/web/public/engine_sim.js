@@ -56,7 +56,7 @@
 //                   public/fx.js draws and sounds the battle from it.
 //   banks           Per army { m, e, mCap, eCap }; the engine's also mIncome,
 //                   eIncome, mUse and eUse per second.
-//   winner          null, or the winning team (0 the host's).
+//   winner          null, or the winning team (0 the host's); -1 a draw.
 //   orders          The ops apply() takes beyond the script's.
 //   owner(seat), team(army), point([x, y] 0..65535), visible(u, army),
 //   dist(a, b), live(id), typeOf(name), site(type, at), blocked(site),
@@ -531,6 +531,9 @@ function engineSimulation(p, c, post) {
     // A concession ends the battle for every team, as the room's does.
     if (surrendered !== null)
       return [...alive].find((t) => t !== surrendered) ?? -1;
+    // No team left (the last commanders died together, one's blast taking
+    // the other): a draw, -1, rather than a battle that never ends.
+    if (!alive.size) return -1;
     return alive.size === 1 ? [...alive][0] : null;
   }
   function settle(to) {

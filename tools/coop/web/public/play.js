@@ -862,7 +862,9 @@ function playBattle(p, c) {
         sim.winner !== null
           ? sim.winner === team
             ? "Victory"
-            : "Defeat"
+            : sim.winner === -1
+              ? "Draw"
+              : "Defeat"
           : r.refused
             ? "Cannot start"
             : drift !== null
