@@ -27,6 +27,16 @@ RUNTIME = (
     "README.md",
 )
 
+# The engine app's build (engine-app/build.sh) and the page files its build
+# copies beside them, where engine-app/serve.py serves them.
+ENGINE_APP = ROOT / "build-web/engine-app/site"
+ENGINE_APP_BUILT = (
+    "open-annihilation.js",
+    "open-annihilation.wasm",
+    "open-annihilation.data",
+)
+ENGINE_APP_PAGE = ("index.html", "app.js")
+
 # pythonw has no console, so the host sees the room's window and nothing
 # else; the command window this file opens closes at once. room_window.py
 # finds the Tcl and Tk scripts beside the portable Python.
@@ -48,6 +58,17 @@ def build(with_engine=True):
             "Build the engine first (bash tools/coop/web/engine/build.sh --wasm-only): "
             + ", ".join(missing)
         )
+    # The original engine's own game for the browser (engine-app/build.sh),
+    # which the room's "engine" choice serves (engine-app/serve.py): its
+    # page from the sources and its build's script, module and packed files
+    # (fonts and licences, no game data).
+    app = [ENGINE_APP / name for name in ENGINE_APP_BUILT] if with_engine else []
+    missing = [str(path) for path in app if not path.is_file()]
+    if missing:
+        raise SystemExit(
+            "Build the engine app first (bash tools/coop/web/engine-app/build.sh): "
+            + ", ".join(missing)
+        )
     runtime = obtain(
         "runtime.tar.gz",
         PYTHON,
@@ -60,6 +81,14 @@ def build(with_engine=True):
             out.write(ROOT / name, name)
         for path in engine:
             out.write(path, path.relative_to(ROOT))
+        for path in app:
+            out.write(path, path.relative_to(ROOT))
+        if app:
+            for name in ENGINE_APP_PAGE:
+                out.write(
+                    WEB / "engine-app" / name, (ENGINE_APP / name).relative_to(ROOT)
+                )
+            out.write(WEB / "engine-app/serve.py", "tools/coop/web/engine-app/serve.py")
         for name in RUNTIME + tuple("public/" + file for file, _ in STATIC.values()):
             path = WEB / name
             out.write(path, path.relative_to(ROOT))
@@ -78,6 +107,12 @@ Choose the folder of game archives, then how to play.
 Single player: play against the computer on this computer. Click Play and
 the game opens in your browser, already signed in. No password, no
 Tailscale, nothing shared. Open game in the window opens it again.
+
+Experimental, the original engine in your browser: the game's own engine
+with its own menus, skirmish and campaign, in Chrome or Edge 137 or newer
+(not Firefox or Safari). Choose it and click Play. The first start copies
+your archives into the browser, which takes a minute; later starts reuse
+them. It runs on this computer only.
 
 Host online: choose a folder both players may download and keep. Only the
 server needs Tailscale. If Tailscale needs first-time Funnel approval, the

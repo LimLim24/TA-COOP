@@ -133,10 +133,13 @@ MODES = ("solo", "online", "local", "engine")
 class Room:
     """One room's server and, for an invitation, its Tailscale link."""
 
-    def __init__(self, wasm=None, engine=None):
+    def __init__(self, wasm=None, engine=None, engine_app=None):
         self.wasm = wasm or server.ROOT.parents[2] / "build-web/reader.wasm"
         # The engine's simulation for battles, when it is built.
         self.engine = engine or server.ENGINE
+        # The original engine's game for the browser (engine-app/build.sh),
+        # which the "engine" mode serves; None takes engine-app/serve.py's.
+        self.engine_app = engine_app
         self.http = None
         self.proc = None
         self.lock = threading.Lock()
@@ -240,7 +243,9 @@ class Room:
         sys.path.insert(0, str(Path(__file__).resolve().parent / "engine-app"))
         import serve as engine_app
 
-        http, origin = engine_app.start(Path(folder))
+        site = self.engine_app or engine_app.SITE
+        say("Starting the original engine over " + folder)
+        http, origin = engine_app.start(Path(folder), site)
         http.service = "engine-app"  # so stop() shuts it down
         with self.lock:
             self.http = http
