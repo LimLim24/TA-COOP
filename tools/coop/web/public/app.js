@@ -659,8 +659,16 @@ function engineRefused(started, why, settings) {
     started.sim.close?.();
     if (game === started) game = null;
     await send("/end", {});
-    // The skirmish setup screen's map list (setup.js), or the map choice.
-    setTimeout(() => (el("setupMaps") || el("map")).focus(), 100);
+    // The skirmish setup screen's map list (setup.js), or the map choice,
+    // once the ended battle's setup is drawn again.
+    let tries = 20;
+    const focus = () => {
+      const list = el("setupMaps") || el("map");
+      if (list.offsetParent) list.focus();
+      if (document.activeElement !== list && --tries > 0)
+        setTimeout(focus, 150);
+    };
+    setTimeout(focus, 150);
   };
   el("scriptRules").onclick = () => {
     box.close();
