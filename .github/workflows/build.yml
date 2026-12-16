@@ -14,6 +14,9 @@ env:
   # src/app/demo_installer.cpp recognises by this SHA-256.
   DEMO_INSTALLER_URL: https://archive.org/download/TotalAnnihilation_201405/Total%20Annihilation.exe
   DEMO_INSTALLER_SHA256: 5e41cf05226c274b4ac9e4398f74f6b321506bd7a4317ee1744ff7aceba34c49
+# The Linux jobs name Ubuntu 24.04 and not ubuntu-latest: with warnings as
+# errors, the engine's sources and tests do not yet compile under the GCC 15
+# that Ubuntu 26.04 brings.
 jobs:
   # Every platform in two build types: Debug, and Check, which is optimised
   # but keeps assertions and must compute the same results bit for bit, so
@@ -26,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, windows-latest, ubuntu-24.04]
         build_type: [Debug, Check]
     name: build (${{ matrix.os }}, ${{ matrix.build_type }})
     runs-on: ${{ matrix.os }}
@@ -59,6 +62,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure Unix
         if: runner.os != 'Windows'
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install"
@@ -94,6 +105,32 @@ jobs:
             game=build/${{ matrix.build_type }}/open-annihilation.exe
           fi
           "$game" --help | grep "usage: open-annihilation"
+      # The Windows Check build's game folder, for playing a build of this
+      # commit: the programs and every file the build put beside them,
+      # without the tests and the linker's own files. It is not a release
+      # package (docs/development/releasing.md): it is unsigned, keeps its
+      # assertions, and needs the Visual C++ runtime installed. The folder is
+      # staged outside the checkout, where the licensing check reads every
+      # file.
+      - name: Stage the Windows game folder
+        if: runner.os == 'Windows' && matrix.build_type == 'Check'
+        shell: bash
+        run: |
+          folder="$RUNNER_TEMP/package/open-annihilation-windows-x64-check"
+          mkdir -p "$folder"
+          cp -R build/Check/. "$folder/"
+          find "$folder" -type f \( -name '*-test.exe' -o -name '*-test-*.exe' -o -name '*.pdb' \
+            -o -name '*.ilk' -o -name '*.exp' -o -name '*.lib' \) -delete
+          cp LICENSE ATTRIBUTIONS.md "$folder/"
+          find "$folder" -maxdepth 2 | sort
+          du -sh "$folder"
+      - name: Keep the Windows game folder
+        if: runner.os == 'Windows' && matrix.build_type == 'Check'
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-annihilation-windows-x64-check
+          path: ${{ runner.temp }}/package
+          retention-days: 14
       # Without a game installation the checks that start the game on game
       # data are not registered and the game-data tests skip.
       - name: Synthetic conformance and platform smoke tests
@@ -110,7 +147,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, windows-latest, ubuntu-24.04]
     name: SDL 3.2.0 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:
@@ -130,6 +167,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure Unix
         if: runner.os != 'Windows'
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install-3.2.0"
@@ -158,7 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-24.04]
     name: demo (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     env:
@@ -201,6 +246,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure
         run: >-
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Check -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON
@@ -223,8 +276,8 @@ jobs:
   # other hook, skips here and runs only where OA_GAME_DIR names an
   # installation. The rest of the suite runs as in the build job.
   extension-recorder:
-    name: extension recorder (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: extension recorder (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -238,6 +291,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DOA_RECORD_EXTENSION_HOOKS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install"
       - name: Build
@@ -246,8 +307,8 @@ jobs:
         run: ctest --test-dir build --output-on-failure --no-tests=error
 
   sanitizers:
-    name: sanitizers (ubuntu-latest, clang)
-    runs-on: ubuntu-latest
+    name: sanitizers (ubuntu-24.04, clang)
+    runs-on: ubuntu-24.04
     env:
       CC: clang
       CXX: clang++
@@ -269,6 +330,14 @@ jobs:
       # with, pinned (tools/bootstrap_text_fonts.py).
       - name: Build pinned FreeType and text fonts
         run: python tools/bootstrap_text_fonts.py
+      # The fonts the pages' text is drawn with (cmake/OaBoneyards.cmake)
+      # and AccessKit's C bindings for screen readers
+      # (cmake/OaAccessKit.cmake), pinned; the configuration stops without
+      # either.
+      - name: Fetch pinned page fonts
+        run: python tools/bootstrap_page_fonts.py --deps local/deps
+      - name: Fetch pinned AccessKit
+        run: python tools/bootstrap_accesskit.py
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DOA_SANITIZERS=ON -DOA_REQUIRE_GAME=ON -DOA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$PWD/local/deps/sdl-install"
       - name: Build

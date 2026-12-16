@@ -144,13 +144,13 @@ def run(command, cwd):
 def target_names(help_text):
     """The build targets named by `cmake --build --target help`.
 
-    Ninja prints `name: phony`. Make prints a bare name, after a header.
+    Ninja prints `name: phony`. Make prints `... name`, after a header.
     A name is one word, so a header line is not a target. The match is the
     whole name: oa-update-core is not oa-update.
     """
     names = set()
     for line in help_text.splitlines():
-        text = line.strip()
+        text = line.strip().removeprefix("... ")
         if not text or text.startswith(".") or text.startswith("#"):
             continue
         name = text.split(":", 1)[0].strip()

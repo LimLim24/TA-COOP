@@ -2524,19 +2524,32 @@ void Runtime::run_battle_benchmark() {
         );
         std::fflush(stdout);
         for (std::size_t tick = 0; tick < report.measured_ticks; ++tick) {
-            const auto cpu_started = sample_thread_cpu ? benchmark_timing::thread_cpu_nanoseconds()
-                                                       : std::optional<uint64_t>{};
+            // The thread's processor time before and after the tick, each a
+            // number with one flag telling whether both were read: GCC 13 in
+            // an optimised build reports reading them from two optionals as
+            // maybe uninitialised.
+            bool cpu_read = sample_thread_cpu;
+            uint64_t cpu_started = 0;
+            if (cpu_read) {
+                const std::optional<uint64_t> cpu = benchmark_timing::thread_cpu_nanoseconds();
+                cpu_read = cpu.has_value();
+                cpu_started = cpu.value_or(0);
+            }
             const auto started = BenchClock::now();
             tick_profile.begin();
             step_match_simulation();
             tick_profile.mark(OA_PROFILE_MISC);
             const auto wall_elapsed = static_cast<uint64_t>(elapsed_ns(started));
-            const auto cpu_finished = sample_thread_cpu ? benchmark_timing::thread_cpu_nanoseconds()
-                                                        : std::optional<uint64_t>{};
+            uint64_t cpu_finished = 0;
+            if (cpu_read) {
+                const std::optional<uint64_t> cpu = benchmark_timing::thread_cpu_nanoseconds();
+                cpu_read = cpu.has_value();
+                cpu_finished = cpu.value_or(0);
+            }
             samples.push_back(wall_elapsed);
             if (sample_thread_cpu) {
-                if (cpu_started && cpu_finished && *cpu_finished >= *cpu_started) {
-                    thread_cpu_samples.push_back(*cpu_finished - *cpu_started);
+                if (cpu_read && cpu_finished >= cpu_started) {
+                    thread_cpu_samples.push_back(cpu_finished - cpu_started);
                 } else {
                     sample_thread_cpu = false;
                     thread_cpu_samples.clear();
