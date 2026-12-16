@@ -44,6 +44,13 @@ class SetupSettings(unittest.TestCase):
     def test_settings_without_the_block_still_start(self):
         Battle(dict(BASE), 0)
 
+    def test_opponent_style(self):
+        for enabled in (True, False):
+            battle = Battle(dict(BASE, skirmish=block(adaptive=enabled)), 0)
+            self.assertIs(battle.settings["skirmish"]["adaptive"], enabled)
+        with self.assertRaises(ValueError):
+            Battle(dict(BASE, mode="duel", skirmish=block(adaptive=True)), 0)
+
     def test_refused_blocks(self):
         for bad in (
             block(players=[]),
@@ -55,6 +62,8 @@ class SetupSettings(unittest.TestCase):
             block(metal=1234),
             block(los=3),
             block(mapping=True),
+            block(adaptive="false"),
+            block(adaptive=1),
             block(ai=[["CORE", 1, 9]]),
             dict(block(), extra=1),
             "skirmish",

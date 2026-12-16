@@ -296,6 +296,14 @@ class RoomLockstepTests(unittest.TestCase):
 
 class BrowserLockstepTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node is not installed")
+    def test_adaptive_opponent(self):
+        subprocess.run(
+            ["node", str(Path(__file__).with_name("check_opponent.cjs"))],
+            check=True,
+            timeout=60,
+        )
+
+    @unittest.skipUnless(shutil.which("node"), "Node is not installed")
     def test_lockstep_js(self):
         subprocess.run(
             ["node", str(Path(__file__).with_name("check_lockstep.cjs"))],

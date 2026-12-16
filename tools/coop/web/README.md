@@ -11,6 +11,14 @@
 
 Run `python tools/coop/web/check_coop_campaign.py` after building the native fixtures, browser reader and WebAssembly simulation. It verifies a guest-issued winning order, matching checksums and both players entering mission two.
 
+## Computer opponents
+
+In **Single → Skirmish** or **Multi → Allied**, the host chooses **Computer style**. New skirmishes default to **Adaptive**. Pick **Classic** for the previous behaviour. Difficulty still controls the underlying game and how often the adaptive controller makes decisions. Campaigns and deathmatches keep their existing rules.
+
+Adaptive sends out scouts, follows up on sighted bases, splits off fast raiders and recalls troops when a base is threatened. When fog is on, the controller uses the computer player’s visible contacts and remembered positions. On the engine it adds orders to the built-in AI, leaving construction and pathfinding to the engine. It fills idle factories using the unit menus from your archives. In simplified battles the computer pays for reinforcements and builds resource structures. The simplified rules still run one computer army.
+
+The controller runs on simulation ticks so a guest can replay the match. Run `node tools/coop/web/check_opponent.cjs` for synthetic scenarios and repeatability checks. Loading a native save uses its native AI. Adaptive scouting memory is local to the running skirmish.
+
 ## Unit guide
 
 After a map loads, open **Units** to search the definitions from your game folder by name, builder or side. A build chain begins with a commander. A missing build menu entry can mean a unit appears only in missions. During an engine battle, the list shows which definitions the current match loaded. Select a builder before opening the guide to jump to a product’s build page. The battle continues while the guide is open.

@@ -602,6 +602,72 @@ function battleSimulation(p, c) {
   }
   const hasCommander = units.some((u) => !u.i && u.t.commander);
   const interval = { Easy: 180, Medium: 120, Hard: 80 }[c.difficulty];
+  const opponent =
+    c.mode === "skirmish" && c.skirmish?.adaptive
+      ? adaptiveOpponent(w, h, c.difficulty, c.limit)
+      : null;
+  function directComputer(own, foes) {
+    const bank = banks[ai];
+    const commander = own.find((u) => u.t.commander);
+    // On the simplified rules, pay for production instead of receiving
+    // periodic free units. Add generation before the opening stock runs out.
+    if (commander && !commander.queue.length && own.length < c.limit) {
+      const menu = flatMenu(commander.name).map(typeOf);
+      const needPower =
+        bank.e < 600 && own.filter((u) => u.t.energyMake > 0).length < 5;
+      const needMetal =
+        bank.m < 600 && own.filter((u) => u.t.extracts > 0).length < 5;
+      const build = !own.some((u) => u.name === plans[ai].factory)
+        ? typeOf(plans[ai].factory)
+        : (needPower && menu.find((t) => !t.speed && t.energyMake > 0)) ||
+          (needMetal && menu.find((t) => !t.speed && t.extracts > 0));
+      if (build?.known) {
+        let best = null;
+        for (const radius of [96, 176, 256, 352])
+          for (const dx of [-1, 0, 1])
+            for (const dy of [-1, 0, 1]) {
+              if (!dx && !dy) continue;
+              const s = site(build, {
+                x: commander.x + dx * radius,
+                y: commander.y + dy * radius,
+              });
+              if (
+                s.left < 0 ||
+                s.top < 0 ||
+                s.right > w ||
+                s.bottom > h ||
+                blocked(s)
+              )
+                continue;
+              const score = extraction(build, s.x, s.y) - radius / 10000;
+              if (!best || score > best.score) best = { ...s, score };
+            }
+        if (best)
+          commander.queue.push({
+            op: "build",
+            kind: build.name,
+            x: best.x,
+            y: best.y,
+          });
+      }
+    }
+    opponent.decide(
+      tick,
+      ai,
+      own.map((u) => ({ ...u, busy: !!u.builds.length })),
+      foes.filter((u) => visible(u, ai)),
+      { metal: bank.m, energy: bank.e },
+      typeOf,
+      (u, op, to) => {
+        const unit = live(u.id);
+        if (op === "factoryadd") unit.builds.push(to.name);
+        else
+          unit.queue = [
+            op === "move" ? { op, x: to.x, y: to.y } : { op, target: to.id },
+          ];
+      },
+    );
+  }
   function produce(u, b) {
     // A factory works on its first build; the cost is paid as it goes.
     if (!u.making && u.builds.length)
@@ -666,7 +732,8 @@ function battleSimulation(p, c) {
       alive.filter((u) => !team(u.i)),
       alive.filter((u) => team(u.i)),
     ];
-    if (ai !== -1 && tick % interval === 0) {
+    if (opponent?.due(tick)) directComputer(forces[1], forces[0]);
+    if (!opponent && ai !== -1 && tick % interval === 0) {
       const plan = plans[ai];
       const factory = units.find(
         (u) => u.i === ai && u.done && u.name === plan.factory,
@@ -710,7 +777,13 @@ function battleSimulation(p, c) {
       for (let k = 0; k < u.cool.length; k++) if (u.cool[k] > 0) u.cool[k]--;
       const enemies = forces[1 - team(u.i)];
       // The computer's armed units go for the nearest enemy.
-      if (u.i === ai && u.speed && u.t.canAttack && tick % 10 === 1) {
+      if (
+        !opponent &&
+        u.i === ai &&
+        u.speed &&
+        u.t.canAttack &&
+        tick % 10 === 1
+      ) {
         const foe = nearest(u, enemies, 1e6);
         if (
           foe &&

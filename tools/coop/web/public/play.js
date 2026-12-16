@@ -100,6 +100,9 @@ function playBattle(p, c) {
       engine:
         String(battleSimulation) +
         String(unitType) +
+        (c.skirmish?.adaptive
+          ? String(adaptiveOpponent) + String(engineOpponent)
+          : "") +
         (sim.kind === "engine"
           ? String(engineSimulation) + String(engineOrdersFor)
           : ""),
