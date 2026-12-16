@@ -70,6 +70,13 @@ def play(folder, chromium):
                             timeout=60000,
                         )
                         assert page.evaluate("game.sim.owner(seat)") == 0
+                    host.click("#guideOpen")
+                    host.fill("#guideQuery", "armlab")
+                    expect(host.locator('#guideList [data-unit="armlab"]')).to_contain_text(
+                        "Unavailable in this match"
+                    )
+                    host.keyboard.press("Escape")
+                    expect(host.locator("#guide")).to_be_hidden()
                     if mission == 1:
                         break
                     # The guest gives the winning order for their shared army.

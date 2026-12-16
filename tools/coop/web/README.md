@@ -11,6 +11,12 @@
 
 Run `python tools/coop/web/check_coop_campaign.py` after building the native fixtures, browser reader and WebAssembly simulation. It verifies a guest-issued winning order, matching checksums and both players entering mission two.
 
+## Unit guide
+
+After a map loads, open **Units** to search the definitions from your game folder by name, builder or side. A build chain begins with a commander. A missing build menu entry can mean a unit appears only in missions. During an engine battle, the list shows which definitions the current match loaded. Select a builder before opening the guide to jump to a product’s build page. The battle continues while the guide is open.
+
+To compare every unit’s artwork and catalog between the native and browser readers, run `python tools/coop/web/check_units.py --all-units --no-build "/path/to/game"` after building both readers.
+
 ## What runs today
 
 The host selects a map and both browsers display the same terrain from

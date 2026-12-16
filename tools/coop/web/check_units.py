@@ -17,6 +17,7 @@ it in place of the made-up one, for each model given with --unit.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -97,7 +98,7 @@ def check_fixture(out):
     assert (width, height, x, y) == (12, 12, 6, 6)
 
 
-def check(folder, units, build):
+def check(folder, units, build, all_units=False):
     if build:
         subprocess.run(
             ["bash", str(WEB / "build.sh"), "--native"],
@@ -112,6 +113,13 @@ def check(folder, units, build):
             folder = scratch / "archives"
             run(BUILD / "reader-units-fixture", folder)
             units = FIXTURE_UNITS
+        if all_units:
+            listing = scratch / "listing"
+            run(BUILD / "reader-units", folder, listing)
+            records = json.loads((listing / "catalog.json").read_text(encoding="utf8"))
+            units = sorted(records["units"])
+            if not units or any(not re.fullmatch(r"[a-zA-Z0-9_. -]+", unit) for unit in units):
+                raise ValueError("Missing roster or unsafe unit name")
         wasm, native = scratch / "wasm", scratch / "native"
         run(
             "node", WEB / "check_units.cjs", BUILD / "reader.wasm", folder, wasm, *units
@@ -130,6 +138,16 @@ def check(folder, units, build):
         if made_up:
             check_fixture(native)
         catalog = json.loads((native / "catalog.json").read_text(encoding="utf8"))
+        if all_units:
+            missing = []
+            for path in wasm.glob("*.rgba"):
+                if path.name.startswith("pointer-"):
+                    continue
+                with path.open("rb") as stream:
+                    if stream.read(6) == b"error\n":
+                        missing.append(path.name)
+            if missing:
+                raise ValueError("Missing artwork " + ", ".join(sorted(missing)))
         print(
             f"{len(catalog['units'])} units, {len(catalog['weapons'])} weapons, "
             f"{len(catalog['menus'])} build menus and {len(units)} pictures and models "
@@ -151,5 +169,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--no-build", action="store_true", help="use what build.sh --native last built"
     )
+    parser.add_argument(
+        "--all-units", action="store_true", help="Compare the whole archive roster"
+    )
     opts = parser.parse_args()
-    check(opts.folder, opts.unit, not opts.no_build)
+    check(opts.folder, opts.unit, not opts.no_build, opts.all_units)

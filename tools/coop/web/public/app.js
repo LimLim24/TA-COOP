@@ -73,6 +73,7 @@ async function api(path, data) {
         "Check your invitation and password, or wait a minute and retry.",
       );
     const refusal = await response.json().catch(() => ({}));
+    hideGuide();
     resetBattle();
     clearInterval(timer);
     worker?.terminate();
@@ -259,6 +260,7 @@ async function run(clear) {
     show(state);
     // A new worker for every check: ending the last one releases its files.
     // Release the menu's read handles before taking exclusive cache access.
+    hideGuide();
     TaMenu.art(null);
     worker?.terminate();
     loaded = false;
@@ -421,6 +423,8 @@ function draw(p) {
   if (option && p.missionName && option.value !== p.missionName)
     option.textContent = p.map + " · " + p.missionName;
   mapData = p;
+  el("guideOpen").hidden = !Object.keys(p.scenario?.catalog?.units || {})
+    .length;
   atlas.start(p);
   if (lastState) battleState(lastState);
   canvas.dataset.map = p.map;
@@ -437,6 +441,7 @@ function draw(p) {
     .join(" · ");
 }
 function readMap() {
+  hideGuide();
   mapData = null;
   el("battlePanel").hidden = true;
   el("start").disabled = true;
@@ -609,6 +614,7 @@ function battleState(s) {
       ? "Prepare this computer first"
       : "Waiting for both players"
     : "Start battle";
+  if (on === el("live").hidden) el("guide").close();
   el("live").hidden = !on;
   el("waiting").hidden = host || on;
   el("unmark").hidden = on;
@@ -638,6 +644,7 @@ function battleState(s) {
     game?.sim?.close?.();
     const settings = { ...s.battle.settings, seed: s.battle.seed, solo },
       started = playBattle(mapData, settings);
+    el("guide").close();
     game = started;
     el("simulation").textContent = "Starting battle…";
     started.sim.ready.then((ok) => {
@@ -665,3 +672,143 @@ window.addEventListener("keydown", (e) => {
     game?.shortcut(e);
 });
 enter().catch(error);
+
+// Look up the build chain in the mounted menus. A unit in the archives
+// may be mission-only, unavailable on this map, or outside the build tree.
+function hideGuide() {
+  el("guide").close();
+  el("guideOpen").hidden = true;
+}
+function unitRoutes(catalog, available) {
+  const routes = new Map(),
+    producers = new Map();
+  const existing = (key) => Object.hasOwn(catalog.units, key) && available(key);
+  for (const side of catalog.sides) {
+    const key = side.commander?.toLowerCase();
+    if (existing(key)) routes.set(key, []);
+  }
+  for (const [builder, pages] of Object.entries(catalog.menus)) {
+    if (!existing(builder)) continue;
+    for (const key of pages.flat()) {
+      if (!producers.has(key)) producers.set(key, new Set());
+      producers.get(key).add(builder);
+    }
+  }
+  // Map iteration visits newly added entries in breadth-first order.
+  for (const [builder, path] of routes) {
+    for (const key of (catalog.menus[builder] || []).flat()) {
+      if (existing(key) && !routes.has(key))
+        routes.set(key, [...path, builder]);
+    }
+  }
+  return { routes, producers };
+}
+function showGuide() {
+  const catalog = mapData?.scenario?.catalog;
+  if (!catalog) return;
+  const match = game;
+  const available = (key) => match?.sim.buildable?.(key) ?? true;
+  const { routes, producers } = unitRoutes(catalog, available);
+  const title = (key) => catalog.units[key]?.name || key.toUpperCase();
+  const keys = Object.keys(catalog.units).sort((a, b) =>
+    title(a).localeCompare(title(b)),
+  );
+  const side = el("guideSide"),
+    search = el("guideQuery");
+  const sides = [
+    ...new Set(keys.map((k) => catalog.units[k].side).filter(Boolean)),
+  ].sort();
+  side.replaceChildren(
+    new Option("All sides", ""),
+    ...sides.map((s) => new Option(s, s)),
+  );
+  search.value = "";
+  el("guideInfo").textContent =
+    keys.length +
+    " unit definitions in your files · " +
+    (match
+      ? (match.sim.kind === "engine"
+          ? keys.filter(available).length + " in this match"
+          : "Simplified rules") + " · Battle continues while open"
+      : "Mission restrictions apply after launch");
+  function render() {
+    const query = search.value.trim().toLowerCase();
+    const rows = document.createDocumentFragment();
+    for (const key of keys) {
+      const unit = catalog.units[key];
+      if (side.value && side.value !== unit.side) continue;
+      const builders = [...(producers.get(key) || [])];
+      const path = routes.get(key);
+      const label = !available(key)
+        ? "Unavailable in this match"
+        : path
+          ? path.length
+            ? path.map(title).join(" → ")
+            : "Starting commander"
+          : builders.length
+            ? "Built by " + builders.map(title).join(", ")
+            : "No build menu entry";
+      if (
+        ![key, title(key), unit.description, label, ...builders.map(title)]
+          .join(" ")
+          .toLowerCase()
+          .includes(query)
+      )
+        continue;
+      const row = document.createElement("article");
+      row.dataset.unit = key;
+      const name = document.createElement("strong"),
+        detail = document.createElement("span"),
+        chain = document.createElement("div"),
+        cost = document.createElement("small");
+      name.textContent = title(key);
+      detail.textContent = [unit.side, unit.description]
+        .filter(Boolean)
+        .join(" · ");
+      chain.textContent = label;
+      cost.textContent =
+        "Metal " +
+        (unit.buildcostmetal ?? "–") +
+        "   Energy " +
+        (unit.buildcostenergy ?? "–");
+      row.append(name, cost, detail, chain);
+      const hud = match?.hud;
+      if (hud && hud.selected().length === 1) {
+        const page = hud
+          .menuOf(hud.lead())
+          .findIndex((names) => names.includes(key));
+        if (page >= 0) {
+          const button = document.createElement("button");
+          button.textContent = "Show build page " + (page + 1);
+          button.onclick = () => {
+            el("guide").close();
+            if (game === match) hud.showPage(page);
+          };
+          row.append(button);
+        }
+      }
+      rows.append(row);
+    }
+    el("guideCount").textContent =
+      rows.childElementCount + " of " + keys.length + " units";
+    el("guideList").replaceChildren(rows);
+    el("guideList").scrollTop = 0;
+  }
+  search.oninput = side.onchange = render;
+  render();
+  el("guide").showModal();
+  search.focus();
+}
+el("guideOpen").onclick = showGuide;
+el("guideClose").onclick = () => el("guide").close();
+el("guide").onkeydown = (e) => {
+  e.stopPropagation();
+  if (e.key === "Escape") {
+    e.preventDefault();
+    el("guide").close();
+  }
+};
+el("guide").onclose = () => {
+  el("guideList").replaceChildren();
+  el("guideQuery").oninput = el("guideSide").onchange = null;
+};
