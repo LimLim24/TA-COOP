@@ -247,6 +247,10 @@ the chosen difficulty, with Next mission after a victory. Pause, Restart
 and End battle work with the one seat. Deathmatch, the guest seat and
 markers are hidden.
 
+The launcher remembers the last working game folder on this computer.
+Solo play tries port 47816 first so the browser can reuse cached files.
+If another program holds that port, the launcher picks a free one.
+
 The window makes a fresh launch link each time it opens the browser:
 `http://127.0.0.1:PORT/#launch=TOKEN`. The page exchanges the token once
 for a session cookie within two minutes and removes it from the address.

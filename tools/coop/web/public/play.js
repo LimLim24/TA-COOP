@@ -87,8 +87,6 @@ function playBattle(p, c) {
     refused = "",
     page = 0,
     tab = "build",
-    cursor = 0,
-    queue = [],
     lastMenu = null,
     lastShot = [],
     lastTick = 0,
@@ -709,17 +707,18 @@ function playBattle(p, c) {
     const a = selected(),
       u = lead(),
       b = sim.banks[i];
-    el("stock").textContent =
-      "Metal " +
-      fmt(b.m) +
-      (b.mCap ? "/" + fmt(b.mCap) : "") +
-      "   ·   Energy " +
-      fmt(b.e) +
-      (b.eCap ? "/" + fmt(b.eCap) : "") +
-      "   ·   " +
-      own().length +
-      "/" +
-      c.limit;
+    for (const [name, value, cap] of [
+      ["metal", b.m, b.mCap],
+      ["energy", b.e, b.eCap],
+      ["population", own().length, c.limit],
+    ]) {
+      const label = el(name),
+        meter = el(name + "Fill");
+      label.textContent = fmt(value) + (name === "population" ? "/" + cap : "");
+      label.title = cap ? fmt(value) + " / " + fmt(cap) : fmt(value);
+      meter.max = cap || Math.max(1, value);
+      meter.value = value;
+    }
     const making = u?.making
       ? " · building " +
         sim.typeOf(u.making.kind).title +
