@@ -24,6 +24,7 @@
 //   read PATH FILE                writes a file of the archives to FILE
 //   save [FILE]                   saves the match, and writes it to FILE
 //   load SEED FLAGS [FILE]        starts from the last save, or FILE's
+//   image FILE                    writes the match's state image to FILE
 //
 // A unit is a slot number, or @PLAYER.N for the player's Nth live unit in
 // slot order (from 0), or @PLAYER:NAME for its first unit of a type, or
@@ -97,6 +98,8 @@ int32_t oa_web_load(const uint8_t* bytes, int32_t size, uint32_t seed, int32_t f
 int32_t oa_web_read(const char* path);
 int32_t oa_web_outcome();
 const uint8_t* oa_web_read_data();
+int32_t oa_web_state_image();
+const uint8_t* oa_web_state_image_data();
 }
 
 namespace {
@@ -308,6 +311,18 @@ int main(int argc, char** argv) {
                     oa_web_save_summary(saved.data(), size)
                 );
             }
+        } else if (command == "image" && words.size() == 2) {
+            const int32_t size = oa_web_state_image();
+            std::FILE* file = size > 0 ? std::fopen(words[1].c_str(), "wb") : nullptr;
+            status = file != nullptr &&
+                             std::fwrite(
+                                 oa_web_state_image_data(), 1, static_cast<std::size_t>(size), file
+                             ) == static_cast<std::size_t>(size)
+                         ? 0
+                         : -1;
+            if (file != nullptr)
+                std::fclose(file);
+            std::printf("image %" PRId32 " bytes at %" PRId32 "\n", size, played);
         } else if (command == "load" && (words.size() == 3 || words.size() == 4)) {
             if (words.size() == 4) {
                 saved.clear();

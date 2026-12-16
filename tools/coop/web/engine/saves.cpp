@@ -15,12 +15,18 @@
 // brains are written, Enhanced Mode is off (its account is not written),
 // the radar picture is left out, and the meteor storm, which the bridge
 // never starts, is written disabled.
+//
+// Beside the 3.1c sections each save holds the engine's Resume account, the
+// match's resume image, as the game's saves do, so that a loaded match
+// plays on as the one never saved; a save without it loads from its 3.1c
+// sections alone.
 
 #include "bridge.hpp"
 
 #include "oa/base/bytes.hpp"
 #include "oa/data/persist/hapibank.hpp"
 #include "oa/data/persist/save_enhanced_mode.hpp"
+#include "oa/data/persist/save_resume.hpp"
 #include "oa/data/persist/save_sections.hpp"
 #include "oa/formats/cob.hpp"
 #include "oa/sim/feature_runtime.hpp"
@@ -100,6 +106,13 @@ struct SaveState {
     std::size_t restore_failures{};
     persist::Bank* bank{};
 };
+
+/// The digest a resume image is checked against: the match-state digest
+/// without the clock, the camera and the meteor storm, which the load sets
+/// apart.
+uint64_t resume_digest(sim::match_runtime::Match& match) {
+    return sim::trace::match_state_hash(match, base::game_loop::Timing{}, 0, 0, nullptr);
+}
 
 /// The Game block fields the sections read that the bridge keeps elsewhere:
 /// the map size, the camera, the player count and the in-match mode, put
@@ -542,6 +555,13 @@ void restore_session(SaveState& state, persist::Bank* bank) {
         std::copy_n(world.game.players[player].alliance, allies.size(), allies.begin());
         match.configure_player_alliances(static_cast<uint8_t>(player), allies);
     }
+    // The engine's resume image, which a save written before it or by 3.1c
+    // lacks: the match then plays on from what the 3.1c sections hold. It is
+    // put back only over the match it was written from.
+    persist::SavedResume resume;
+    if (persist::save_read_resume(bank, resume) == persist::ResumeRead::read &&
+        resume.digest == resume_digest(match) && !match.adopt_resume(resume.image))
+        ++state.restore_failures;
     match.finish_load();
 }
 
@@ -595,6 +615,7 @@ bool read_bank(BankGuard& guard, const uint8_t* bytes, int32_t size, std::string
 }
 
 std::vector<uint8_t> written_save;
+std::vector<uint8_t> state_image;
 std::string summary_text;
 // The campaign and mission the running match was started from, which a
 // campaign save names.
@@ -665,6 +686,14 @@ OA_WEB_EXPORT int32_t oa_web_save(const char* description, int32_t game_id) {
         ui::hud::save_players_section(
             static_cast<Summaries*>(context)->game->match->state(), *bank
         );
+    };
+    summary.save_profile = [](void* context, persist::Bank* bank) {
+        auto* game = static_cast<Summaries*>(context)->game;
+        sim::match_runtime::keyframe::Buffer image;
+        if (const char* why = game->match->write_resume(&image))
+            throw Failure(std::string("the match cannot be saved to resume: ") + why);
+        if (!persist::save_write_resume(bank, image.bytes(), resume_digest(*game->match)))
+            throw Failure("the match's resume image cannot be saved");
     };
     summary.save_conditions = [](void* context, persist::Bank* bank) {
         auto* game = static_cast<Summaries*>(context)->game;
@@ -859,7 +888,61 @@ oa_web_load(const uint8_t* bytes, int32_t size, uint32_t seed, int32_t flags) {
         });
     } else
         return fail("the save is neither a campaign mission nor a skirmish");
+    // The save holds the match after its tick; the next tick is the one after.
+    if (status == 0)
+        session.clock = session.match->state().game.tick + 1;
     if (status == 0 && failures != 0)
         session.error = std::to_string(failures) + " parts of the save were not restored";
     return status;
+}
+
+/// Writes the running match's state image (Match::write_state_image), for a
+/// check that compares a loaded match with the one never saved: each section
+/// as its name's length (one byte), its name, its size (four bytes, little
+/// endian) and its bytes, in the order the match writes them.
+///
+/// @return the image's size in bytes, its bytes at oa_web_state_image_data
+///     until the next call; or -1 with oa_web_error set
+OA_WEB_EXPORT int32_t oa_web_state_image() {
+    if (session.match == nullptr)
+        return fail("there is no match to compare");
+    sim::match_runtime::keyframe::Writer writer;
+    if (const char* why = session.match->write_state_image(&writer))
+        return fail(std::string("the match's state cannot be written: ") + why);
+    writer.finish();
+    // The varying region marks every section: the name's length and bytes,
+    // whether it holds bytes, whether they are in the fixed region, and
+    // their count; a varying section's bytes follow its mark.
+    constexpr std::size_t mark_tail = 1 + 1 + 4;
+    const auto fixed = writer.fixed();
+    const auto varying = writer.varying();
+    state_image.clear();
+    std::size_t fixed_at = 0;
+    std::size_t at = 0;
+    while (at < varying.size()) {
+        const std::size_t length = varying[at];
+        const std::size_t mark = at + 1 + length;
+        if (mark + mark_tail > varying.size())
+            return fail("the state image is cut short");
+        const bool held = varying[mark] != 0;
+        const bool in_fixed = varying[mark + 1] != 0;
+        const uint32_t size = held ? load_le32(varying.data() + mark + 2) : 0;
+        const uint8_t* data = varying.data() + mark + mark_tail;
+        if (in_fixed) {
+            data = fixed.data() + fixed_at;
+            fixed_at += size;
+        }
+        state_image.insert(state_image.end(), varying.begin() + at, varying.begin() + mark);
+        uint8_t count[4];
+        store_le32(count, size);
+        state_image.insert(state_image.end(), count, count + sizeof count);
+        state_image.insert(state_image.end(), data, data + size);
+        at = mark + mark_tail + (in_fixed ? 0 : size);
+    }
+    return static_cast<int32_t>(state_image.size());
+}
+
+/// The bytes the last oa_web_state_image wrote.
+OA_WEB_EXPORT const uint8_t* oa_web_state_image_data() {
+    return state_image.data();
 }

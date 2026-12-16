@@ -6,20 +6,26 @@
 #include "oa/core/world_image.hpp"
 #include "oa/formats/cob.hpp"
 #include "oa/sim/match_runtime.hpp"
+#include "aim_result.hpp"
+#include "oa/sim/ai.hpp"
 #include "oa/sim/match_runtime/keyframe_padding.hpp"
 #include "oa/sim/match_runtime/spawn_bridge.hpp"
 #include "oa/sim/script_state.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -186,10 +192,18 @@ class KeyframeAccess {
 
     /// Counts what a match holds.
     static keyframe::Census census(const Match& match);
-    /// Writes a match's sections.
-    static const char* write(const Match& match, keyframe::Writer* out);
-    /// Reads a match's sections.
-    static bool read(Match& match, keyframe::Reader* in);
+    /// Writes a match's sections; with `refuse` set, refuses a match that
+    /// holds what a keyframe cannot carry.
+    static const char* write(const Match& match, keyframe::Writer* out, bool refuse = true);
+    /// Reads a match's sections; with `refuse` set, refuses a match that
+    /// holds what a keyframe cannot carry.
+    static bool read(Match& match, keyframe::Reader* in, bool refuse = true);
+    /// Puts back the resume image the match adopted, and empties it.
+    static void resume(Match& match);
+    /// Writes what a resume image holds beyond a keyframe's sections.
+    static void write_resume_state(const Match& match, keyframe::Writer* out);
+    /// Reads what write_resume_state wrote.
+    static bool read_resume_state(Match& match, keyframe::Reader* in);
 
   private:
 
@@ -510,8 +524,8 @@ keyframe::Census KeyframeAccess::census(const Match& match) {
     return census;
 }
 
-const char* KeyframeAccess::write(const Match& match, keyframe::Writer* out) {
-    if (const char* why = unsupported(match))
+const char* KeyframeAccess::write(const Match& match, keyframe::Writer* out, bool refuse) {
+    if (const char* why = refuse ? unsupported(match) : nullptr)
         return why;
     auto& self = const_cast<Match&>(match);
     auto& world = self.state();
@@ -552,13 +566,15 @@ const char* KeyframeAccess::write(const Match& match, keyframe::Writer* out) {
         );
         out->value(flags);
         if (ground != nullptr) {
-            const GroundRecord record{
+            GroundRecord record{
                 ground->geometry,
                 ground->movement,
                 ground->mirrored_navigation,
                 ground->previous_vector,
                 ground->occupancy_changed_tick
             };
+            // The goal is an order's, which the reader's match holds already.
+            record.mirrored_navigation.goal = nullptr;
             out->value(record);
         }
         if (scripted) {
@@ -698,8 +714,8 @@ const char* KeyframeAccess::write(const Match& match, keyframe::Writer* out) {
     return nullptr;
 }
 
-bool KeyframeAccess::read(Match& match, keyframe::Reader* in) {
-    if (const char* why = unsupported(match))
+bool KeyframeAccess::read(Match& match, keyframe::Reader* in, bool refuse) {
+    if (const char* why = refuse ? unsupported(match) : nullptr)
         return in->fail(why);
     auto& world = match.state();
     const auto slots = static_cast<std::size_t>(world.unit_slot_count);
@@ -771,7 +787,9 @@ bool KeyframeAccess::read(Match& match, keyframe::Reader* in) {
                     return in->fail("a unit's movement object cannot be made");
                 ground->geometry = record.geometry;
                 ground->movement = record.movement;
+                auto* const goal = ground->mirrored_navigation.goal;
                 ground->mirrored_navigation = record.mirrored_navigation;
+                ground->mirrored_navigation.goal = goal;
                 ground->previous_vector = record.previous_vector;
                 ground->occupancy_changed_tick = record.occupancy_changed_tick;
             } else if (match.movement_[slot] != nullptr) {
@@ -1008,6 +1026,1020 @@ keyframe::Census Match::keyframe_census() const {
 
 const char* Match::write_keyframe(keyframe::Writer* out) const {
     return KeyframeAccess::write(*this, out);
+}
+
+namespace {
+
+/// Tells whether a resume image leaves a section out: the type tables, which
+/// a match never changes; the sight grid, which the match keeps elsewhere;
+/// and the records that hold addresses, which the load makes again or the
+/// resume image's own sections put back field by field.
+bool resume_omits(void*, std::string_view section) {
+    constexpr std::array<std::string_view, 16> omitted{
+        "world.unit_types",
+        "world.feature_types",
+        "world.extra_weapons",
+        "world.extra_sides",
+        "world.sight_grid",
+        "match.air_drivers",
+        "match.air_goals",
+        "match.weapons",
+        "match.spatial_units",
+        "match.fx_trail",
+        "match.fx_flame",
+        "match.fx_wake",
+        "match.fx_smoke",
+        "match.fx_explosions",
+        "match.fx_debris",
+        "match.fx_fragments",
+    };
+    return std::find(omitted.begin(), omitted.end(), section) != omitted.end();
+}
+
+/// Bytes of a resume image before its regions: the fixed region's length,
+/// the map's width and height in plots as the image's tables have them, and
+/// the layout the image's records have (resume_layout).
+constexpr std::size_t resume_header_bytes = 3 * sizeof(uint32_t) + sizeof(uint64_t);
+
+/// Folds sizes into a digest of the layout the image's records have in this
+/// build, with the host's byte order: a build whose records differ (another
+/// word size, another version of a record) reads no image of this one.
+constexpr uint64_t resume_layout_of(std::initializer_list<std::size_t> sizes) {
+    uint64_t hash = 0xcbf2'9ce4'8422'2325;
+    for (const auto size : sizes) {
+        hash ^= size;
+        hash *= 0x0000'0100'0000'01b3;
+    }
+    return hash;
+}
+
+} // namespace
+
+namespace {
+
+/// What a resume image keeps of one order: its record and the state the
+/// match keeps beside it, without the links between records, which the
+/// load makes again from the save's orders.
+struct OrderRecord {
+    sim::simulation_state::Order order{};
+    sim::ground_orders::Point destination{};
+    int32_t tolerance{};
+    int16_t anchor_x{};
+    int16_t anchor_z{};
+    uint8_t command_flags{};
+    uint8_t has_goal{};
+    uint8_t path_failure_reported{};
+    uint16_t attack_target{};       ///< the unit the order observes, 0 for none
+    uint16_t construction_target{}; ///< the unit the order builds, 0 for none
+    uint16_t air_target{};          ///< the unit the aircraft goal links, 0 for none
+    sim::ground_orders::Goal goal{};
+    sim::air::AirGoal air_goal{};
+    AttackOrderState attack{};
+    ConstructionOrderState construction{};
+};
+
+static_assert(std::is_trivially_copyable_v<OrderRecord>);
+
+/// What a resume image keeps of a ground unit's own navigator, without its
+/// goal, which belongs to the unit's order.
+struct NavigationRecord {
+    std::array<sim::ground_orders::RoutePoint, sim::ground_orders::navigation_capacity> points{};
+    uint32_t count{};
+    uint32_t last_search_tick{};
+    uint8_t flags{};
+    uint8_t has_goal{}; ///< the navigator follows a goal, its order's
+};
+
+static_assert(std::is_trivially_copyable_v<NavigationRecord>);
+
+/// What a resume image keeps of an aircraft's driver: its steering, whether
+/// it follows a goal, and the goal it dropped on arriving, without the
+/// links to units and orders the load makes again.
+struct AirRecord {
+    FixedVec3 position{};
+    FixedVec3 velocity{};
+    uint16_t heading{};
+    uint8_t flags{};
+    uint8_t has_goal{};
+    sim::air::AirGoal arrived{};
+};
+
+static_assert(std::is_trivially_copyable_v<AirRecord>);
+static_assert(std::is_trivially_copyable_v<sim::ground_orders::SearchPlayerJobState>);
+
+/// What a resume image keeps of one weapon slot of a unit.
+struct WeaponRecord {
+    int32_t muzzle_offset{};
+    uint8_t stockpile{};
+    uint8_t flags{};
+};
+
+/// The scalar state of one computer player's controller and knowledge.
+struct ComputerRecord {
+    uint8_t present{};
+    uint8_t player{};
+    int32_t sort_countdown{};
+    uint32_t commander_build_tick{};
+    std::array<sim::ai::ComputerTask, sim::ai::squad_count> tasks{};
+    int32_t builder_count{};
+    FixedVec3 base_position{};
+    int32_t placement_radius{};
+    sim::ai::PlacementGrid land_grid{};
+    sim::ai::PlacementGrid water_grid{};
+    uint32_t metal_spot_count{};
+};
+
+static_assert(std::is_trivially_copyable_v<ComputerRecord>);
+
+/// Most entries a list of a resume image may hold.
+constexpr std::size_t most_resume_entries = std::size_t{1} << 24;
+
+/// Writes a run of values as a count and the values.
+template <class T>
+void put_run(Writer* out, const T* values, std::size_t count) {
+    out->value(static_cast<uint32_t>(values != nullptr ? count : 0));
+    if (values != nullptr)
+        out->bytes(values, count * sizeof(T));
+}
+
+/// Reads a run put_run wrote over a run of `count` values.
+template <class T>
+bool get_run(Reader* in, T* values, std::size_t count) {
+    uint32_t stored = 0;
+    if (!in->list_count(&stored, most_resume_entries))
+        return false;
+    if (stored == 0 && values == nullptr)
+        return true;
+    if (values == nullptr || stored != count)
+        return in->fail("a table of the resume image does not fit the match");
+    return in->bytes(values, count * sizeof(T));
+}
+
+/// The things effect records point at, numbered the same way in every match
+/// of the same game: GAF sequences (the effect entries, the explosion flash
+/// tiers and every weapon's explosions) and unit models (each loaded type's).
+/// A resume image holds a pointer as its number plus one, and null as zero.
+class EffectLinks {
+  public:
+
+    /// Lists what a match's effects can point at.
+    ///
+    /// @param world The match's effects.
+    /// @param weapons The match's weapon registry.
+    /// @param types The match's loaded unit types.
+    /// @param sequence Resolves a weapon's explosion sequence.
+    template <class Resolve>
+    EffectLinks(
+        const particles::EffectWorld& world,
+        const sim::combat_state::WeaponRegistry& weapons,
+        std::span<const sim::unit_spawn::LoadedType> types,
+        Resolve&& sequence
+    ) {
+        const std::size_t room = std::size(world.fx) + std::size(world.flash_tiers) +
+                                 2 * weapons.capacity() + types.size();
+        links_ = std::make_unique<const void*[]>(room);
+        sorted_ = std::make_unique<Number[]>(room);
+        for (const auto* fx : world.fx)
+            add(fx);
+        for (const auto* tier : world.flash_tiers)
+            add(tier);
+        for (std::size_t index = 0; index < weapons.capacity(); ++index) {
+            const auto& weapon = weapons.definition(static_cast<uint16_t>(index));
+            add(sequence(weapon.explosion_gaf, weapon.explosion_art));
+            add(sequence(weapon.water_explosion_gaf, weapon.water_explosion_art));
+        }
+        for (const auto& type : types)
+            add(type.model.get());
+        // The first number a pointer has stands for it.
+        std::stable_sort(sorted_.get(), sorted_.get() + sorted_count_, [](auto a, auto b) {
+            return std::less<const void*>{}(a.link, b.link);
+        });
+    }
+
+    /// Returns the number that stands for a pointer: 0 for null, or for one
+    /// the list does not hold.
+    template <class T>
+    [[nodiscard]] T* encode(T* link) const {
+        const Number* begin = sorted_.get();
+        const Number* end = begin + sorted_count_;
+        const Number* found = std::lower_bound(
+            begin, end, static_cast<const void*>(link), [](Number a, const void* b) {
+                return std::less<const void*>{}(a.link, b);
+            }
+        );
+        const uintptr_t number =
+            link != nullptr && found != end && found->link == link ? found->number : 0;
+        return reinterpret_cast<T*>(number);
+    }
+
+    /// Returns the pointer a number stands for: null for 0 or a number past
+    /// the list.
+    template <class T>
+    [[nodiscard]] T* decode(T* number) const {
+        const auto index = reinterpret_cast<uintptr_t>(number);
+        return index != 0 && index <= count_ ? static_cast<T*>(const_cast<void*>(links_[index - 1]))
+                                             : nullptr;
+    }
+
+  private:
+
+    struct Number {
+        const void* link{};
+        uintptr_t number{};
+    };
+
+    void add(const void* link) {
+        links_[count_++] = link;
+        if (link != nullptr)
+            sorted_[sorted_count_++] = {link, count_};
+    }
+
+    std::unique_ptr<const void*[]> links_;
+    std::unique_ptr<Number[]> sorted_;
+    std::size_t count_{};
+    std::size_t sorted_count_{};
+};
+
+/// Rewrites the links of a pool's records, the sequence of each.
+template <class Pool, class Rewrite>
+void rewrite_sequences(Pool& pool, Rewrite&& rewrite) {
+    for (auto& record : pool.records)
+        record.sequence = rewrite(record.sequence);
+}
+
+/// Rewrites every link of the effects that resume images carry.
+template <class Rewrite>
+void rewrite_effect_links(particles::EffectWorld& effects, Rewrite&& rewrite) {
+    rewrite_sequences(effects.trail, rewrite);
+    rewrite_sequences(effects.flame, rewrite);
+    rewrite_sequences(effects.wake, rewrite);
+    rewrite_sequences(effects.smoke, rewrite);
+    for (auto& explosion : effects.explosions) {
+        explosion.sprite.sequence = rewrite(explosion.sprite.sequence);
+        explosion.flash.sequence = rewrite(explosion.flash.sequence);
+    }
+    for (auto& piece : effects.debris)
+        piece.model = rewrite(piece.model);
+    for (auto& fragment : effects.fragments)
+        fragment.look.model = rewrite(fragment.look.model);
+}
+
+/// Calls `visit` for each order of a unit's two queues, primary first.
+template <class Visit>
+void each_order(const sim::simulation_state::OrderQueue& queue, Visit&& visit) {
+    for (auto* head : {queue.primary, queue.secondary})
+        for (auto* order = head; order != nullptr; order = order->next)
+            visit(order);
+}
+
+} // namespace
+
+void KeyframeAccess::write_resume_state(const Match& match, keyframe::Writer* out) {
+    auto& self = const_cast<Match&>(match);
+    const auto& world = match.state();
+    const auto slots = static_cast<std::size_t>(world.unit_slot_count);
+
+    // Each ground unit's own navigator.
+    out->begin("resume.navigation");
+    for (std::size_t slot = 1; slot < slots; ++slot) {
+        const auto* ground = match.movement_[slot].get();
+        if (world.units[slot].type_index == 0 || ground == nullptr)
+            continue;
+        NavigationRecord record{};
+        record.points = ground->navigation.points;
+        record.count = ground->navigation.count;
+        record.last_search_tick = ground->navigation.last_search_tick;
+        record.flags = ground->navigation.flags;
+        record.has_goal = ground->navigation.goal != nullptr ? 1 : 0;
+        out->value(static_cast<uint16_t>(slot));
+        out->value(record);
+    }
+
+    // Each unit's orders, in queue order.
+    out->begin("resume.orders");
+    for (std::size_t slot = 1; slot < slots; ++slot) {
+        if (world.units[slot].type_index == 0)
+            continue;
+        uint32_t count = 0;
+        each_order(match.state_.orders[slot], [&](const auto*) { ++count; });
+        if (count == 0)
+            continue;
+        out->value(static_cast<uint16_t>(slot));
+        out->value(count);
+        each_order(match.state_.orders[slot], [&](const sim::simulation_state::Order* order) {
+            OrderRecord record{};
+            record.order = *order;
+            record.order.next = nullptr;
+            if (const auto* entry = match.runtime_order(order)) {
+                record.destination = entry->extra.destination;
+                record.tolerance = entry->extra.tolerance;
+                record.anchor_x = entry->extra.anchor_x;
+                record.anchor_z = entry->extra.anchor_z;
+                record.command_flags = entry->extra.command_flags;
+                record.path_failure_reported = entry->path_failure_reported ? 1 : 0;
+                if (entry->extra.goal != nullptr) {
+                    record.has_goal = 1;
+                    record.goal = *entry->extra.goal;
+                    record.goal.order = nullptr;
+                }
+                const auto id_of = [](const auto* unit) -> uint16_t {
+                    return unit != nullptr ? static_cast<uint16_t>(unit->record.id) : 0;
+                };
+                record.attack_target = id_of(entry->attack.target);
+                record.construction_target = id_of(entry->construction.target);
+                record.air_target = entry->air_goal.target != nullptr
+                                        ? static_cast<uint16_t>(entry->air_goal.target->id)
+                                        : uint16_t{0};
+                record.air_goal = entry->air_goal;
+                record.air_goal.order_events = nullptr;
+                record.air_goal.unit = nullptr;
+                record.air_goal.target = nullptr;
+                record.attack = entry->attack;
+                record.attack.target = nullptr;
+                record.construction = entry->construction;
+                record.construction.target = nullptr;
+            }
+            out->value(record);
+        });
+    }
+
+    // The Aim scripts still running for a weapon slot: a load clears the
+    // scripts' return callbacks, and each is the slot's aim answer.
+    out->begin("resume.script_returns");
+    for (std::size_t slot = 1; slot < slots; ++slot) {
+        if (world.units[slot].type_index == 0)
+            continue;
+        auto* instance = self.instance(static_cast<uint16_t>(slot));
+        auto* script = instance != nullptr ? instance->script() : nullptr;
+        if (script == nullptr)
+            continue;
+        for (std::size_t context = 0; context < sim::script_vm::context_count; ++context) {
+            const auto* aim = script->vm().return_callback(context).target<AimResult>();
+            if (aim == nullptr)
+                continue;
+            const auto* weapons = world.units[slot].weapons;
+            const auto weapon = aim->weapon - weapons;
+            if (weapon < 0 || weapon >= static_cast<std::ptrdiff_t>(OA_UNIT_WEAPON_COUNT))
+                continue;
+            out->value(static_cast<uint16_t>(slot));
+            out->value(static_cast<uint8_t>(context));
+            out->value(static_cast<uint8_t>(weapon));
+        }
+    }
+
+    // Each aircraft's driver.
+    out->begin("resume.air");
+    for (std::size_t slot = 1; slot < slots && slot < match.air_drivers_.size(); ++slot) {
+        const auto& driver = match.air_drivers_[slot];
+        if (world.units[slot].type_index == 0 || driver.unit == nullptr)
+            continue;
+        AirRecord record{};
+        record.position = driver.position;
+        record.velocity = driver.velocity;
+        record.heading = driver.heading;
+        record.flags = driver.flags;
+        record.has_goal = driver.goal != nullptr ? 1 : 0;
+        record.arrived = driver.arrived;
+        record.arrived.order_events = nullptr;
+        record.arrived.unit = nullptr;
+        record.arrived.target = nullptr;
+        out->value(static_cast<uint16_t>(slot));
+        out->value(record);
+    }
+
+    // Each unit's weapon slots.
+    out->begin("resume.weapons");
+    for (std::size_t slot = 1; slot < slots && slot < match.weapons_.size(); ++slot) {
+        if (world.units[slot].type_index == 0)
+            continue;
+        out->value(static_cast<uint16_t>(slot));
+        for (const auto& weapon : match.weapons_[slot].slots)
+            out->value(WeaponRecord{weapon.muzzle_offset, weapon.stockpile, weapon.flags});
+    }
+
+    // The computer players' controllers and knowledge.
+    out->begin("resume.computer");
+    const auto* computers =
+        static_cast<const sim::ai::ComputerPlayers*>(match.computer_player_state_.get());
+    out->value(static_cast<uint8_t>(computers != nullptr ? 1 : 0));
+    if (computers != nullptr) {
+        out->value(static_cast<uint8_t>(computers->plan_matches ? 1 : 0));
+        out->value(computers->type_count);
+        for (const auto& ai : computers->players) {
+            const auto& knowledge = ai.knowledge;
+            ComputerRecord record{};
+            record.present = ai.present;
+            record.player = ai.player;
+            record.sort_countdown = ai.sort_countdown;
+            record.commander_build_tick = ai.commander_build_tick;
+            std::copy(std::begin(ai.tasks), std::end(ai.tasks), record.tasks.begin());
+            record.builder_count = knowledge.builder_count;
+            record.base_position = knowledge.base_position;
+            record.placement_radius = knowledge.placement_radius;
+            record.land_grid = knowledge.land_grid;
+            record.water_grid = knowledge.water_grid;
+            record.metal_spot_count = knowledge.metal_spot_count;
+            out->value(record);
+            const std::size_t types = computers->type_count;
+            put_run(out, knowledge.owned_counts, types);
+            put_run(out, knowledge.base_weights, types);
+            put_run(out, knowledge.weight_percent, types);
+            put_run(out, knowledge.weight_locked, types);
+            put_run(out, knowledge.limits, types);
+            put_run(out, knowledge.limit_locked, types);
+            put_run(out, knowledge.metal_spots, knowledge.metal_spot_count);
+        }
+    }
+
+    // The effects whose records point at sequences and models, with each
+    // link as its number in the list both matches share.
+    out->begin("resume.effects");
+    {
+        const auto& effects = *match.effects_;
+        const EffectLinks links(
+            effects,
+            match.input_.weapons,
+            match.input_.loaded,
+            [&](std::string_view archive, std::string_view entry) {
+                return match.weapon_effect_sequence(archive, entry);
+            }
+        );
+        auto copy = std::make_unique<particles::EffectWorld>();
+        copy->trail = effects.trail;
+        copy->flame = effects.flame;
+        copy->wake = effects.wake;
+        copy->smoke = effects.smoke;
+        std::copy(std::begin(effects.explosions), std::end(effects.explosions), copy->explosions);
+        std::copy(std::begin(effects.debris), std::end(effects.debris), copy->debris);
+        std::copy(std::begin(effects.fragments), std::end(effects.fragments), copy->fragments);
+        rewrite_effect_links(*copy, [&](auto* link) { return links.encode(link); });
+        out->value(copy->trail);
+        out->value(copy->flame);
+        out->value(copy->wake);
+        out->value(copy->smoke);
+        out->value(copy->explosions);
+        out->value(copy->debris);
+        out->value(copy->fragments);
+    }
+
+    // Each movement class's grid and the tick its occupancy projection
+    // stands at, which the path searches read.
+    out->begin("resume.movement_maps");
+    for (const auto& klass : match.movement_classes_) {
+        out->value(static_cast<uint8_t>(klass.map.has_value() ? 1 : 0));
+        if (!klass.map)
+            continue;
+        out->value(klass.handle);
+        out->value(klass.map->projection_tick());
+        out->list(klass.map->words());
+    }
+
+    // The path search's budgets and cursors.
+    out->begin("resume.search");
+    out->value(match.search_.jobs);
+    out->value(match.search_.preferred_pick_phase);
+    const auto& active = match.search_.controller.active();
+    const auto& worker = match.search_.worker;
+    out->value(static_cast<uint16_t>(active.unit != nullptr ? active.unit->record.id : 0));
+    if (active.unit != nullptr) {
+        // The job's navigator, goal and map are its unit's own.
+        out->value(worker.progress());
+        out->list(worker.cells());
+        out->list(worker.dirty());
+        out->list(std::span<const sim::ground_orders::RoutePoint>(worker.route()));
+    }
+    const auto& heap = worker.heap();
+    out->list(heap.node_bytes());
+    out->list(std::span<const sim::ground_orders::SearchHeap::Handle>(heap.heap_order()));
+    out->value(heap.free_head());
+    out->value(static_cast<uint8_t>(heap.deferred_pop() ? 1 : 0));
+    out->value(static_cast<uint64_t>(heap.capacity()));
+
+    // The units' spatial projection, without the yard masks, which are the
+    // types' own.
+    out->begin("resume.spatial_units");
+    out->value(static_cast<uint32_t>(match.spatial_units_.size()));
+    for (const auto& unit : match.spatial_units_) {
+        auto record = unit;
+        record.yard_mask = {};
+        out->value(record);
+    }
+
+    // The players' last settlements and their strategic refreshes.
+    out->begin("resume.players");
+    out->value(match.settled_spending_);
+    for (const auto& strategic : match.strategic_states_) {
+        out->list(std::span<const uint8_t>(strategic.classifications));
+        out->list(std::span<const std::array<uint8_t, 3>>(strategic.strengths));
+        out->list(std::span<const int16_t>(strategic.owned_counts));
+    }
+    std::ignore = self;
+}
+
+bool KeyframeAccess::read_resume_state(Match& match, keyframe::Reader* in) {
+    auto& world = match.state();
+    const auto slots = static_cast<std::size_t>(world.unit_slot_count);
+    const auto slot_of = [&](uint16_t slot) {
+        return slot != 0 && slot < slots && world.units[slot].type_index != 0;
+    };
+    const auto unit_at = [&](uint16_t id) -> sim::simulation_state::Unit* {
+        return slot_of(id) && id < match.units_.size() ? &match.units_[id] : nullptr;
+    };
+
+    if (in->begin("resume.navigation")) {
+        while (in->ok() && !in->section_done()) {
+            uint16_t slot = 0;
+            NavigationRecord record{};
+            if (!in->value(&slot) || !in->value(&record))
+                return false;
+            auto* ground = slot_of(slot) ? match.movement_[slot].get() : nullptr;
+            if (ground == nullptr)
+                return in->fail("the resume image steers a unit that does not move");
+            ground->navigation.points = record.points;
+            ground->navigation.count = record.count;
+            ground->navigation.last_search_tick = record.last_search_tick;
+            ground->navigation.flags = record.flags;
+            // The load gives every unit its head order's goal; a navigator
+            // that had arrived and dropped it drops it again.
+            if (record.has_goal == 0)
+                ground->navigation.goal = nullptr;
+            else if (ground->navigation.goal == nullptr)
+                return in->fail("the resume image steers a unit to a goal it has no order for");
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.orders")) {
+        while (in->ok() && !in->section_done()) {
+            uint16_t slot = 0;
+            uint32_t count = 0;
+            if (!in->value(&slot) || !in->value(&count))
+                return false;
+            if (!slot_of(slot))
+                return in->fail("the resume image gives orders to a unit that is gone");
+            uint32_t held = 0;
+            each_order(match.state_.orders[slot], [&](const auto*) { ++held; });
+            if (held != count)
+                return in->fail("a unit's orders differ from the resume image's");
+            bool read = true;
+            each_order(match.state_.orders[slot], [&](sim::simulation_state::Order* order) {
+                OrderRecord record{};
+                if (!read || !in->value(&record)) {
+                    read = false;
+                    return;
+                }
+                auto* const next = order->next;
+                *order = record.order;
+                order->next = next;
+                auto* entry = match.runtime_order(order);
+                if (entry == nullptr)
+                    return;
+                entry->extra.destination = record.destination;
+                entry->extra.tolerance = record.tolerance;
+                entry->extra.anchor_x = record.anchor_x;
+                entry->extra.anchor_z = record.anchor_z;
+                entry->extra.command_flags = record.command_flags;
+                entry->path_failure_reported = record.path_failure_reported != 0;
+                if (record.has_goal != 0 && entry->extra.goal != nullptr) {
+                    auto* const owner = entry->extra.goal->order;
+                    *entry->extra.goal = record.goal;
+                    entry->extra.goal->order = owner;
+                }
+                auto& air = entry->air_goal;
+                const auto air_links = std::tuple{air.order_events, air.unit};
+                air = record.air_goal;
+                std::tie(air.order_events, air.unit) = air_links;
+                air.target = record.air_target != 0 && slot_of(record.air_target)
+                                 ? &world.units[record.air_target]
+                                 : nullptr;
+                // The load linked the saved target as the order's observed
+                // one whatever the order is; the image says which it observes.
+                auto* const observed = entry->attack.target;
+                entry->attack = record.attack;
+                entry->attack.target = observed;
+                auto* const wanted = unit_at(record.attack_target);
+                if (wanted != observed)
+                    match.link_target_observer(*entry, wanted);
+                entry->construction = record.construction;
+                entry->construction.target = unit_at(record.construction_target);
+            });
+            if (!read)
+                return false;
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.script_returns")) {
+        while (in->ok() && !in->section_done()) {
+            uint16_t slot = 0;
+            uint8_t context = 0;
+            uint8_t weapon = 0;
+            if (!in->value(&slot) || !in->value(&context) || !in->value(&weapon))
+                return false;
+            auto* instance = slot_of(slot) ? match.instance(slot) : nullptr;
+            auto* script = instance != nullptr ? instance->script() : nullptr;
+            if (script == nullptr || context >= sim::script_vm::context_count ||
+                weapon >= OA_UNIT_WEAPON_COUNT)
+                return in->fail("the resume image answers a script that is not running");
+            script->vm().set_return_callback(
+                context, AimResult{&world.units[slot].weapons[weapon]}
+            );
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.air")) {
+        while (in->ok() && !in->section_done()) {
+            uint16_t slot = 0;
+            AirRecord record{};
+            if (!in->value(&slot) || !in->value(&record))
+                return false;
+            auto* driver = slot_of(slot) && slot < match.air_drivers_.size()
+                               ? &match.air_drivers_[slot]
+                               : nullptr;
+            if (driver == nullptr || driver->unit == nullptr)
+                return in->fail("the resume image flies a unit that does not fly");
+            driver->position = record.position;
+            driver->velocity = record.velocity;
+            driver->heading = record.heading;
+            driver->flags = record.flags;
+            if (record.has_goal == 0)
+                driver->goal = nullptr;
+            else if (driver->goal == nullptr)
+                return in->fail("the resume image flies a unit to a goal it has no order for");
+            auto& arrived = driver->arrived;
+            const auto links = std::tuple{arrived.order_events, arrived.unit, arrived.target};
+            arrived = record.arrived;
+            std::tie(arrived.order_events, arrived.unit, arrived.target) = links;
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.weapons")) {
+        while (in->ok() && !in->section_done()) {
+            uint16_t slot = 0;
+            if (!in->value(&slot))
+                return false;
+            if (!slot_of(slot) || slot >= match.weapons_.size())
+                return in->fail("the resume image arms a unit that is gone");
+            for (auto& weapon : match.weapons_[slot].slots) {
+                WeaponRecord record{};
+                if (!in->value(&record))
+                    return false;
+                weapon.muzzle_offset = record.muzzle_offset;
+                weapon.stockpile = record.stockpile;
+                weapon.flags = record.flags;
+            }
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.computer")) {
+        uint8_t present = 0;
+        if (!in->value(&present))
+            return false;
+        auto* computers =
+            static_cast<sim::ai::ComputerPlayers*>(match.computer_player_state_.get());
+        if ((present != 0) != (computers != nullptr))
+            return in->fail("the resume image's computer players differ from the match's");
+        if (computers != nullptr) {
+            uint8_t plan = 0;
+            uint32_t types = 0;
+            if (!in->value(&plan) || !in->value(&types))
+                return false;
+            if (types != computers->type_count)
+                return in->fail("the resume image's computer players know other unit types");
+            computers->plan_matches = plan != 0;
+            for (auto& ai : computers->players) {
+                ComputerRecord record{};
+                if (!in->value(&record))
+                    return false;
+                auto& knowledge = ai.knowledge;
+                ai.present = record.present;
+                ai.player = record.player;
+                ai.sort_countdown = record.sort_countdown;
+                ai.commander_build_tick = record.commander_build_tick;
+                std::copy(record.tasks.begin(), record.tasks.end(), std::begin(ai.tasks));
+                knowledge.builder_count = record.builder_count;
+                knowledge.base_position = record.base_position;
+                knowledge.placement_radius = record.placement_radius;
+                knowledge.land_grid = record.land_grid;
+                knowledge.water_grid = record.water_grid;
+                if (record.metal_spot_count != knowledge.metal_spot_count)
+                    return in->fail("the resume image's metal spots differ from the match's");
+                if (!get_run(in, knowledge.owned_counts, types) ||
+                    !get_run(in, knowledge.base_weights, types) ||
+                    !get_run(in, knowledge.weight_percent, types) ||
+                    !get_run(in, knowledge.weight_locked, types) ||
+                    !get_run(in, knowledge.limits, types) ||
+                    !get_run(in, knowledge.limit_locked, types) ||
+                    !get_run(in, knowledge.metal_spots, knowledge.metal_spot_count))
+                    return false;
+            }
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.effects")) {
+        auto& effects = *match.effects_;
+        const EffectLinks links(
+            effects,
+            match.input_.weapons,
+            match.input_.loaded,
+            [&](std::string_view archive, std::string_view entry) {
+                return match.weapon_effect_sequence(archive, entry);
+            }
+        );
+        if (!in->value(&effects.trail) || !in->value(&effects.flame) || !in->value(&effects.wake) ||
+            !in->value(&effects.smoke) || !in->value(&effects.explosions) ||
+            !in->value(&effects.debris) || !in->value(&effects.fragments))
+            return false;
+        rewrite_effect_links(effects, [&](auto* number) { return links.decode(number); });
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.movement_maps")) {
+        for (auto& klass : match.movement_classes_) {
+            uint8_t present = 0;
+            if (!in->value(&present))
+                return false;
+            if ((present != 0) != klass.map.has_value())
+                return in->fail("the resume image's movement classes differ from the match's");
+            if (!klass.map)
+                continue;
+            sim::unit_spawn::AssetHandle handle{};
+            uint32_t projection = 0;
+            uint32_t count = 0;
+            if (!in->value(&handle) || !in->value(&projection) ||
+                !in->list_count(&count, klass.map->words().size()))
+                return false;
+            if (handle != klass.handle || count != klass.map->words().size())
+                return in->fail("a movement class's grid differs from the resume image's");
+            auto words = std::make_unique<uint32_t[]>(count);
+            if (!in->bytes(words.get(), count * sizeof(uint32_t)))
+                return false;
+            std::ignore = klass.map->restore(projection, std::span(words.get(), count));
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.search")) {
+        uint16_t searching = 0;
+        if (!in->value(&match.search_.jobs) || !in->value(&match.search_.preferred_pick_phase) ||
+            !in->value(&searching))
+            return false;
+        auto& worker = match.search_.worker;
+        if (searching != 0) {
+            auto* ground = slot_of(searching) ? match.movement_[searching].get() : nullptr;
+            auto* klass =
+                ground != nullptr ? match.movement_class_map(ground->movement_class) : nullptr;
+            if (klass == nullptr || ground->navigation.goal == nullptr)
+                return in->fail("the resume image searches a path for a unit that has no goal");
+            sim::ground_orders::SearchWorker::Progress progress{};
+            if (!in->value(&progress))
+                return false;
+            // Reads a list into a new array: its count, then the array.
+            const auto read_list = [&](auto& list, uint32_t& count, std::size_t most) {
+                using Item = typename std::remove_reference_t<decltype(list)>::element_type;
+                if (!in->list_count(&count, most))
+                    return false;
+                list = std::make_unique<Item[]>(count);
+                return in->bytes(list.get(), count * sizeof(Item));
+            };
+            const std::size_t cells = klass->map->width() * std::size_t{klass->map->height()};
+            std::unique_ptr<sim::ground_orders::SearchMapCell[]> cell_list;
+            std::unique_ptr<uint32_t[]> dirty_list;
+            std::unique_ptr<sim::ground_orders::RoutePoint[]> route_list;
+            uint32_t cell_count = 0;
+            uint32_t dirty_count = 0;
+            uint32_t route_count = 0;
+            if (!read_list(cell_list, cell_count, cells) ||
+                !read_list(dirty_list, dirty_count, cells) ||
+                !read_list(route_list, route_count, most_resume_entries))
+                return false;
+            const sim::ground_orders::SearchRecord record{
+                &match.units_[searching], &ground->navigation, ground->navigation.goal, &*klass->map
+            };
+            if (!worker.resume(
+                    record,
+                    match.sight_.player_bits,
+                    progress,
+                    std::span(cell_list.get(), cell_count),
+                    std::span(dirty_list.get(), dirty_count),
+                    std::span(route_list.get(), route_count)
+                ))
+                return in->fail("the resume image's path search does not fit its map");
+            match.search_.controller.resume(record);
+        }
+        uint32_t node_bytes = 0;
+        if (!in->list_count(&node_bytes, most_resume_entries))
+            return false;
+        auto nodes = std::make_unique<std::byte[]>(node_bytes);
+        uint32_t order_count = 0;
+        if (!in->bytes(nodes.get(), node_bytes) ||
+            !in->list_count(&order_count, most_resume_entries))
+            return false;
+        auto order = std::make_unique<sim::ground_orders::SearchHeap::Handle[]>(order_count);
+        int32_t free_head = -1;
+        uint8_t deferred = 0;
+        uint64_t capacity = 0;
+        if (!in->bytes(order.get(), order_count * sizeof(order[0])) || !in->value(&free_head) ||
+            !in->value(&deferred) || !in->value(&capacity))
+            return false;
+        if (!worker.open_set().restore(
+                std::span(nodes.get(), node_bytes),
+                std::span(order.get(), order_count),
+                free_head,
+                deferred != 0,
+                static_cast<std::size_t>(std::min<uint64_t>(capacity, most_resume_entries))
+            ))
+            return in->fail("the resume image's open set does not fit together");
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.spatial_units")) {
+        uint32_t count = 0;
+        if (!in->value(&count))
+            return false;
+        if (count != match.spatial_units_.size())
+            return in->fail("the resume image's spatial units do not fit the match");
+        for (auto& unit : match.spatial_units_) {
+            const auto mask = unit.yard_mask;
+            if (!in->value(&unit))
+                return false;
+            unit.yard_mask = mask;
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+
+    if (in->begin("resume.players")) {
+        if (!in->value(&match.settled_spending_))
+            return false;
+        for (auto& strategic : match.strategic_states_) {
+            uint32_t count = 0;
+            if (!in->list_count(&count, most_resume_entries))
+                return false;
+            strategic.classifications.resize(count);
+            if (!in->bytes(strategic.classifications.data(), count))
+                return false;
+            if (!in->list_count(&count, most_resume_entries))
+                return false;
+            strategic.strengths.resize(count);
+            if (!in->bytes(strategic.strengths.data(), count * 3))
+                return false;
+            if (!in->list_count(&count, most_resume_entries))
+                return false;
+            strategic.owned_counts.resize(count);
+            if (!in->bytes(strategic.owned_counts.data(), count * sizeof(int16_t)))
+                return false;
+        }
+    } else if (!in->ok()) {
+        return false;
+    }
+    return in->ok();
+}
+
+namespace {
+
+/// The layout of a resume image's records in this build.
+constexpr uint64_t resume_layout = resume_layout_of({
+    std::endian::native == std::endian::little ? 1u : 2u,
+    sizeof(void*),
+    sizeof(std::size_t),
+    sizeof(Game),
+    sizeof(Unit),
+    sizeof(Projectile),
+    sizeof(MapPlot),
+    sizeof(GroundRecord),
+    sizeof(SightingCounts),
+    sizeof(SightedUnit),
+    sizeof(Wreck),
+    sizeof(sim::scenario::Controller),
+    sizeof(sim::scenario::OutcomeState),
+    sizeof(sim::world_environment::WindState),
+    sizeof(sim::visibility_state::EyeballMemory),
+    sizeof(sim::spatial_state::Unit),
+    sizeof(sim::spatial_state::Bucket),
+    sizeof(particles::Emitter),
+    sizeof(particles::TrailParticle),
+    sizeof(particles::FlameParticle),
+    sizeof(particles::WakeParticle),
+    sizeof(particles::SmokeParticle),
+    sizeof(particles::ExplosionRecord),
+    sizeof(particles::DebrisPiece),
+    sizeof(particles::ShatterFragment),
+    sizeof(OrderRecord),
+    sizeof(NavigationRecord),
+    sizeof(AirRecord),
+    sizeof(WeaponRecord),
+    sizeof(ComputerRecord),
+    sizeof(sim::ai::MetalSpot),
+    sizeof(sim::ground_orders::SearchPlayerJobState),
+    sizeof(sim::ground_orders::SearchWorker::Progress),
+    sizeof(sim::ground_orders::SearchMapCell),
+    sizeof(SettledSpending),
+});
+
+} // namespace
+
+void KeyframeAccess::resume(Match& match) {
+    const auto image = match.resume_.bytes();
+    uint32_t fixed_bytes = 0;
+    std::array<int32_t, 2> map_size{};
+    std::memcpy(&fixed_bytes, image.data(), sizeof fixed_bytes);
+    std::memcpy(map_size.data(), image.data() + sizeof fixed_bytes, sizeof map_size);
+    const auto regions = image.subspan(resume_header_bytes);
+    keyframe::Reader in(regions.first(fixed_bytes), regions.subspan(fixed_bytes));
+    // What the load sets of the game record stays as it set it: the pause
+    // bit (a loaded game starts running), the local player, the viewpoint and
+    // the camera, and the mode and mission the save's writer bound for its
+    // sections.
+    auto& game = match.state().game;
+    const auto run_flags = game.sim_run_flags;
+    const auto local_player = game.local_player_index;
+    const auto viewpoint = game.viewpoint_player;
+    const auto camera_x = game.camera_x;
+    const auto camera_y = game.camera_y;
+    const auto mode = game.mode;
+    const auto mission = game.mission_index;
+    const auto map_width = game.map_width;
+    const auto map_height = game.map_height;
+    const auto player_count = game.player_count;
+    // The tables are read at the map size they were written at.
+    game.map_width = map_size[0];
+    game.map_height = map_size[1];
+    const bool read = KeyframeAccess::read(match, &in, false) &&
+                      KeyframeAccess::read_resume_state(match, &in) && in.finish();
+    game.map_width = map_width;
+    game.map_height = map_height;
+    game.player_count = player_count;
+    game.sim_run_flags = run_flags;
+    game.local_player_index = local_player;
+    game.viewpoint_player = viewpoint;
+    game.camera_x = camera_x;
+    game.camera_y = camera_y;
+    game.mode = mode;
+    game.mission_index = mission;
+    std::snprintf(
+        match.resume_fault_.data(), match.resume_fault_.size(), "%s", read ? "" : in.error()
+    );
+    match.resume_.clear();
+}
+
+const char* Match::write_resume(keyframe::Buffer* out) const {
+    out->clear();
+    keyframe::Writer writer({nullptr, resume_omits});
+    if (const char* why = KeyframeAccess::write(*this, &writer, false))
+        return why;
+    KeyframeAccess::write_resume_state(*this, &writer);
+    writer.finish();
+    const auto fixed = writer.fixed();
+    const auto varying = writer.varying();
+    const auto fixed_bytes = static_cast<uint32_t>(fixed.size());
+    const std::array<int32_t, 2> map_size{state().game.map_width, state().game.map_height};
+    out->reserve(resume_header_bytes + fixed.size() + varying.size());
+    out->append(&fixed_bytes, sizeof fixed_bytes);
+    out->append(map_size.data(), sizeof map_size);
+    out->append(&resume_layout, sizeof resume_layout);
+    out->append(fixed.data(), fixed.size());
+    out->append(varying.data(), varying.size());
+    return nullptr;
+}
+
+bool Match::adopt_resume(std::span<const uint8_t> image) {
+    resume_.clear();
+    resume_fault_[0] = '\0';
+    if (image.size() < resume_header_bytes)
+        return false;
+    uint32_t fixed_bytes = 0;
+    uint64_t layout = 0;
+    std::memcpy(&fixed_bytes, image.data(), sizeof fixed_bytes);
+    std::memcpy(&layout, image.data() + resume_header_bytes - sizeof layout, sizeof layout);
+    if (fixed_bytes > image.size() - resume_header_bytes || layout != resume_layout)
+        return false;
+    resume_.append(image.data(), image.size());
+    return true;
+}
+
+void Match::apply_resume() {
+    KeyframeAccess::resume(*this);
+}
+
+const char* Match::write_state_image(keyframe::Writer* out) const {
+    if (const char* why = KeyframeAccess::write(*this, out, false))
+        return why;
+    KeyframeAccess::write_resume_state(*this, out);
+    return nullptr;
 }
 
 bool Match::read_keyframe(keyframe::Reader* in) {

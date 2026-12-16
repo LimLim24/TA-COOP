@@ -1118,6 +1118,7 @@ struct Session {
     std::span<const sim::unit_spawn::Type> types;
     uint32_t clock{};
     uint64_t digest{};
+    bool resume_reported{}; ///< the match's resume fault was reported
     std::string error;
     std::string text;
     std::vector<int32_t> snapshot;
@@ -1133,12 +1134,14 @@ struct Session {
         scene.reset();
         digest = 0;
         clock = 0;
+        resume_reported = false;
     }
 
     void begin(sim::match_runtime::Match& started, const std::vector<std::string>& names) {
         match = &started;
         type_names = &names;
         clock = started.state().game.tick;
+        resume_reported = false;
         building_build_kind = data::mission_types::index_for_name("BUILDINGBUILD");
         fire_order_kind = data::mission_types::index_for_name("STANDING_FIREORDER");
         move_order_kind = data::mission_types::index_for_name("STANDING_MOVEORDER");

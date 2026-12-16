@@ -238,6 +238,59 @@ class SearchWorker {
     /// Returns the open-set heap.
     [[nodiscard]] const SearchHeap& heap() const noexcept { return heap_; }
 
+    /// The scalars of a search under way, which a saved match keeps with
+    /// the cells, the dirty marks, the route and the open set.
+    struct Progress {
+        std::array<uint8_t, 8> turn_penalty{};
+        std::array<uint8_t, 8> move_cost{};
+        std::array<int16_t, 2> start{};
+        std::array<int16_t, 2> finish{};
+        std::array<int32_t, 2> nearest{};
+        uint32_t width{};
+        uint32_t height{};
+        uint32_t world_width{};
+        uint32_t world_height{};
+        int32_t threshold{};
+        int32_t fan{};
+        int32_t budget{};
+        int32_t heuristic_scale{};
+        uint32_t order_flags{};
+        uint8_t mask_bit{};
+    };
+
+    /// Returns the scalars of the search under way.
+    [[nodiscard]] Progress progress() const noexcept;
+
+    /// Returns the search's cells.
+    [[nodiscard]] std::span<const SearchMapCell> cells() const noexcept { return cells_; }
+
+    /// Returns the search's dirty marks, one bit for each group of cells.
+    [[nodiscard]] std::span<const uint32_t> dirty() const noexcept { return dirty_; }
+
+    /// Returns the open set, for a saved search to be put back into.
+    [[nodiscard]] SearchHeap& open_set() noexcept { return heap_; }
+
+    /// Puts back a search under way that a saved match kept, for the record
+    /// and sight grid the loaded match has.
+    ///
+    /// The open set is put back apart, through open_set().
+    ///
+    /// @param record the job: its unit, navigator, goal and movement map
+    /// @param sight_grid the sight words the search reads
+    /// @param progress progress() of the kept search
+    /// @param cells cells() of the kept search, width times height of them
+    /// @param dirty dirty() of the kept search
+    /// @param route route() of the kept search
+    /// @return false, changing nothing, when the parts do not fit the map
+    bool resume(
+        SearchRecord record,
+        std::span<const uint16_t> sight_grid,
+        const Progress& progress,
+        std::span<const SearchMapCell> cells,
+        std::span<const uint32_t> dirty,
+        std::span<const RoutePoint> route
+    );
+
     /// Returns a search-map cell.
     ///
     /// @param x cell column

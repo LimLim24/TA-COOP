@@ -782,6 +782,19 @@ class Match final : private SpawnSubsystems, private UnitValueHost {
     ///         keyframe cannot carry, and nothing is to be used from `out`.
     [[nodiscard]] const char* write_keyframe(keyframe::Writer* out) const;
 
+    /// Writes a keyframe's sections whatever the match holds, so that a check
+    /// can compare two matches section by section.
+    ///
+    /// What write_keyframe refuses (orders, computer players, radar pictures,
+    /// units steered on this machine) is written as far as its sections reach;
+    /// sections that hold addresses differ between two matches that are the
+    /// same. The image is for comparing, never for read_keyframe.
+    ///
+    /// @param[out] out The writer the sections go to.
+    /// @return Null when the match was written; else a sentence that says
+    ///         what could not be written.
+    [[nodiscard]] const char* write_state_image(keyframe::Writer* out) const;
+
     /// Puts the match back to the state a keyframe holds.
     ///
     /// The match must be the one the keyframe was written from, bound the same way: same
@@ -1211,7 +1224,49 @@ class Match final : private SpawnSubsystems, private UnitValueHost {
     /// reloads do. A tick driver runs it before it advances the clock for the
     /// match's first tick, and tick() runs it first if it is still waiting,
     /// so a loaded match stands as it loaded until it first ticks.
+    ///
+    /// A match given a resume image (adopt_resume) runs no players' pass:
+    /// the computer players are prepared, then the image puts back the
+    /// state the saved match held, so the match plays on as the saved one
+    /// would have.
     void run_load_pass();
+    /// Writes the resume image of the match: what the next tick reads that a
+    /// 3.1c save leaves out or that a load sets otherwise, so that a saved
+    /// match loaded again plays on as the match that was never saved.
+    ///
+    /// The image is a keyframe's sections (write_keyframe) less the tables a
+    /// match never changes and the records that hold addresses, with the
+    /// computer players' and the orders' own state, as the length of the
+    /// fixed region and the map's width and height in plots (four bytes
+    /// each), a digest of the layout of the records it holds (eight bytes),
+    /// all in the host's byte order, then the fixed region and the varying
+    /// region. Records are held as this build lays them out, so only a build
+    /// with the same layout takes the image back (adopt_resume), into a match
+    /// built for the same save: same map, unit types, limits and players.
+    ///
+    /// @param[out] out The buffer the image is written to; emptied first.
+    /// @return Null when the image was written; else a sentence that says
+    ///         what could not be written.
+    [[nodiscard]] const char* write_resume(keyframe::Buffer* out) const;
+    /// Keeps a resume image (write_resume) for the load's pass to put back.
+    ///
+    /// Call it after the save's sections are restored and before the first
+    /// tick; run_load_pass applies it at the load's tick.
+    ///
+    /// @param image The image's bytes; copied.
+    /// @return False when the image is too short to hold its regions or was
+    ///         written by a build whose records are laid out otherwise; the
+    ///         match then loads as from a 3.1c save.
+    bool adopt_resume(std::span<const uint8_t> image);
+
+    /// Tells whether the last resume image adopted was put back whole.
+    ///
+    /// @return Null when it was, or none was adopted; else the reader's
+    ///         sentence of what did not fit.
+    [[nodiscard]] const char* resume_fault() const noexcept {
+        return resume_fault_[0] != '\0' ? resume_fault_.data() : nullptr;
+    }
+
     /// Flies, bursts and collides every record of the projectile pool once,
     /// then compacts the pool.
     ///
@@ -4150,6 +4205,10 @@ class Match final : private SpawnSubsystems, private UnitValueHost {
     bool load_finished_{};     ///< finish_load ran
     bool load_pass_waiting_{}; ///< run_load_pass has the load's pass to run
     uint32_t load_tick_{};     ///< Game.tick when finish_load ran
+    /// Puts back the resume image adopt_resume kept, and empties it.
+    void apply_resume();
+    keyframe::Buffer resume_; ///< the resume image adopt_resume kept, until the load's pass
+    std::array<char, keyframe::longest_error + 1> resume_fault_{}; ///< resume_fault
     bool campaign_outcomes_{};
     bool multiplayer_outcomes_{};
     // Set once end_local_game ended the local player's game: its outcome

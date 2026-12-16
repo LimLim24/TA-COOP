@@ -209,6 +209,8 @@ function engineInterface(module) {
     readData: call("oa_web_read_data", "number", []),
     save: call("oa_web_save", "number", ["string", "number"]),
     saveData: call("oa_web_save_data", "number", []),
+    stateImage: call("oa_web_state_image", "number", []),
+    stateImageData: call("oa_web_state_image_data", "number", []),
     saveSummary: call("oa_web_save_summary", "string", ["number", "number"]),
     load: call("oa_web_load", "number", [
       "number",
@@ -292,6 +294,14 @@ function engineInterface(module) {
       const size = api.save(description, gameId | 0);
       if (size < 0) throw Error(api.error() || "The game could not be saved.");
       const at = api.saveData();
+      return module.HEAPU8.slice(at, at + size);
+    },
+    // The running match's state image (engine/state_image.cjs compares two),
+    // as bytes; for checks, never for the page.
+    stateImage() {
+      const size = api.stateImage();
+      if (size < 0) throw Error(api.error() || "The match has no state image.");
+      const at = api.stateImageData();
       return module.HEAPU8.slice(at, at + size);
     },
     // Runs `use` with bytes copied into the module's memory.
