@@ -1390,7 +1390,9 @@ void Runtime::area_order_units(int x0, int y0, int x1, int y1, std::string_view 
             bool issued = true;
             try {
                 if (kind == "attack")
-                    issued = campaign_link::Input{*match_}.issue_attack_command(source, slot.unit_index, queue, nullptr);
+                    issued = campaign_link::Input{*match_}.issue_attack_command(
+                        source, slot.unit_index, queue, nullptr
+                    );
                 else if (kind == "reclaim")
                     campaign_link::Input{*match_}.issue_reclaim(source, slot.unit_index, queue);
                 else if (kind == "repair")

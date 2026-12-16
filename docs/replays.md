@@ -339,7 +339,7 @@ ally each other. Seat 1 in that line is recorded slot 0.
 ## Playing one
 
 `--play-demo` takes a `.tad` or a `.oademo`. See
-[Demo Recorder](../README.md#demo-recorder) and the
+[Demo Recorder](open-annihilation.md#demo-recorder) and the
 [command line](command-line.md). A path named on its own is imported, as
 [Opening one](#opening-one) says, and is not played at once. **+** and **-**
 step the speed it is watched at, and **Pause** holds it.

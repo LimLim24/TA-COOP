@@ -119,6 +119,19 @@ path = "tools/coop/web/engine/testdata/fixture-mission1-200.sav"
 SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
 SPDX-License-Identifier = "GPL-3.0-only"
 
+# The Signal short the browser room plays from its menu: four painted
+# backgrounds and its score, made for this project (no game footage or audio).
+[[annotations]]
+path = [
+    "tools/coop/web/public/2b45.webp",
+    "tools/coop/web/public/7d6e.webp",
+    "tools/coop/web/public/c349.webp",
+    "tools/coop/web/public/de45.webp",
+    "tools/coop/web/public/signal.mp3",
+]
+SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
+SPDX-License-Identifier = "GPL-3.0-only"
+
 # The changes the build makes to the pinned SDL release (tools/sdl-patches).
 # Each patch holds lines of the SDL file it changes, whose authors that file
 # names, and the change, which the project's authors offer to SDL under

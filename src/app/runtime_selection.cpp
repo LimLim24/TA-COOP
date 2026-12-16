@@ -397,7 +397,9 @@ bool Runtime::issue_force_attack(float x, float y) {
         return false;
     try {
         // A unit no attack resolves for is given no order.
-        std::ignore = campaign_link::Input{*match_}.issue_attack_ground(selected_match_unit_, *ground, queueing());
+        std::ignore = campaign_link::Input{*match_}.issue_attack_ground(
+            selected_match_unit_, *ground, queueing()
+        );
         status_ = "Force attack ground";
         return true;
     } catch (const std::exception& error) {
