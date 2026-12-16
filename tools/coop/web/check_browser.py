@@ -102,7 +102,7 @@ def check_maps(page, folder, native):
             name[:-4]
             for name in (out / "maps.txt").read_text(encoding="utf8").splitlines()
         ]
-        listed = page.locator("#map option").all_text_contents()
+        listed = page.locator("#map option").evaluate_all("opts=>opts.map(o=>o.value)")
         assert listed == maps, (listed, maps)
         drawn = failed = 0
         for i, name in enumerate(maps):
@@ -141,7 +141,7 @@ def check_maps(page, folder, native):
 
 def check_room(host, guest, origin, synthetic, invites):
     """Check the shared map, independent zoom, both markers and stale requests."""
-    maps = host.locator("#map option").all_text_contents()
+    maps = host.locator("#map option").evaluate_all("opts=>opts.map(o=>o.value)")
     if len(maps) < 2:
         return
     expect(guest.locator("#map")).to_be_disabled()
@@ -543,7 +543,11 @@ def check(folder, wasm, chromium, native, synthetic=False):
                 )
                 extra.close()
                 check_room(*hosts, origin, synthetic, invites)
-                listed = hosts[0].locator("#map option").all_text_contents()
+                listed = (
+                    hosts[0]
+                    .locator("#map option")
+                    .evaluate_all("opts=>opts.map(o=>o.value)")
+                )
                 if "AC01" in listed:
                     check_battles(*hosts)
                 elif "FX01" in listed:
@@ -653,8 +657,7 @@ def check_solo(folder, wasm, chromium):
             entry("SKIRMISH").click()
             expect(page.locator("#taMenu")).to_be_hidden()
             expect(page.locator("#mode")).to_have_value("skirmish")
-            expect(page.locator("#sync")).to_be_focused()
-            page.click("#sync")
+            # Selecting a solo mode prepares its archives automatically.
             expect(page.locator("#sync")).to_be_enabled(timeout=600000)
             expect(page.locator("#start")).to_be_focused(timeout=10000)
             picked = page.locator("#map").input_value()
@@ -663,7 +666,9 @@ def check_solo(folder, wasm, chromium):
             assert "entries read locally" in page.inner_text("#report")
             assert not page.inner_text("#error")
             assert shown["seats"]()["host"][1] == "ready"
-            listed = page.locator("#map option").all_text_contents()
+            listed = page.locator("#map option").evaluate_all(
+                "opts=>opts.map(o=>o.value)"
+            )
             mission = "AC01" if "AC01" in listed else "FX01"
             following = "AC02" if mission == "AC01" else "FX02"
             skirmish = next(

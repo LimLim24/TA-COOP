@@ -130,11 +130,11 @@ Use Clear local files before signing out to remove cached downloads.
 
 The game's main menu opens first: Single, then Campaign or Skirmish,
 starts single player; Options, then Audio, sets the music. Press Escape to
-close the menu, and Menu in the header opens it again. The first time,
+close the menu, and Menu in the header opens it again. For online games,
 select Prepare this computer and wait for the check.
 
 Online, the host chooses a map and mode once both players have prepared
-their files. In single player, prepare your files and choose a map.
+their files. Single player prepares files and suggests a map automatically.
 Use Campaign co-op on a mission with starting units, Allied skirmish for
 two bases against AI, or Deathmatch for a duel. Click Start battle.
 Left-click selects, and left-click on the ground or an enemy orders the
@@ -152,7 +152,7 @@ it. In single player, Save keeps the game in this browser and the saved
 games list Load. The = and - keys change the game speed for both players,
 and Enter opens chat between the two seats.
 Game files are not included. Source and licence information:
-https://github.com/LimLim24/TA-COOP/tree/browser-battles
+https://github.com/LimLim24/TA-COOP/tree/room-polish
 """ + PYTHON,
         )
     with zipfile.ZipFile("TA-COOP-Browser-Battles.zip") as check:

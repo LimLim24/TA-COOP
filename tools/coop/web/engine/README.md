@@ -164,8 +164,7 @@ python3 tools/coop/web/check_engine.py "/path/to/Total Annihilation" --chromium 
   exceptions on. The match tick throws none, while the loaders catch
   their own.
 - Emscripten's CMake toolchain names the processor `x86`, and
-  `cmake/OaOptions.cmake` treated the build as 32-bit x86 until
-  `tools/coop/web/engine-app` left Emscripten out of that test. It
+  `cmake/OaOptions.cmake` would then treat the build as 32-bit x86. It
   would add `-msse -mfpmath=sse`, which WebAssembly refuses, and link
   `oa-base-float-precision` whole, which Emscripten's linker cannot do.
   This build sets the processor to `wasm32` first. The engine's options
@@ -251,9 +250,6 @@ Other blocking work needs its own change:
 - Every self-check that sleeps with `SDL_Delay` is native only. It need
   not run in the browser.
 
-The split is now in `src/app/runtime.cpp`, as above, with
-`oa::platform::end_loop_turn` between turns (`app_loop.hpp`). The browser
-build (`tools/coop/web/engine-app`) waits there for the page's next frame with its
-stack kept (JavaScript promise integration), so `main()` keeps its shape;
-the threads are WebAssembly threads under cross-origin isolation, and the
-native folder and file dialogs are left out (`OA_NATIVE_FOLDER_DIALOG=OFF`).
+No engine source changed in this step. The engine cannot be built and
+tested whole on this machine, and the split touches the run that every
+native check drives.

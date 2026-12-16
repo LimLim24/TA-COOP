@@ -30,7 +30,7 @@ main {
 header,
 .bar,
 .bottom,
-.players div {
+div.players div {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -171,7 +171,7 @@ aside {
   padding: 24px;
   align-self: start;
 }
-.players div {
+div.players div {
   gap: 10px;
   padding: 11px 0;
   font-weight: 600;
@@ -181,7 +181,7 @@ em {
   background: #372e20;
   padding: 6px 8px;
 }
-.players div + div em {
+div.players div + div em {
   color: #7ce5ff;
   background: #153843;
 }
@@ -371,11 +371,11 @@ select {
     height: 60px;
     margin-bottom: 14px;
   }
-  .players {
+  div.players {
     display: flex;
     gap: 15px;
   }
-  .players div {
+  div.players div {
     flex: 1;
     flex-wrap: wrap;
   }
@@ -430,7 +430,7 @@ select {
   box-sizing: border-box;
 }
 
-.players span {
+div.players span {
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -534,12 +534,12 @@ body:has(#live:not([hidden])) header {
   ) {
   display: none;
 }
-#room:has(#live:not([hidden])) .players {
+#room:has(#live:not([hidden])) div.players {
   display: flex;
   gap: 10px;
   border-bottom: 1px solid var(--edge);
 }
-#room:has(#live:not([hidden])) .players div {
+#room:has(#live:not([hidden])) div.players div {
   flex: 1;
   min-width: 0;
   font-size: 13px;
@@ -547,7 +547,7 @@ body:has(#live:not([hidden])) header {
   flex-wrap: wrap;
   padding: 0 0 8px;
 }
-#room:has(#live:not([hidden])) .players b {
+#room:has(#live:not([hidden])) div.players b {
   font-size: 11px;
 }
 #room:has(#live:not([hidden])) .bar {
@@ -778,6 +778,285 @@ body:has(#live:not([hidden])) header {
 }
 .unitInfo li {
   font: 12px system-ui;
+}
+
+/* Keep the map and orders independently sized, including on small laptops. */
+body:has(#room:not([hidden])) {
+  background: #0c1013;
+  --panel: #191e21;
+  --edge: #394146;
+  --gold: #ffd177;
+}
+body:has(#room:not([hidden])) :is(header, main) {
+  width: calc(100% - 32px);
+  max-width: 1920px;
+}
+body:has(#room:not([hidden])) header {
+  height: 56px;
+  margin-bottom: 12px;
+}
+header button,
+#room :is(button, select) {
+  border-radius: 3px;
+  background: linear-gradient(#343f44, #232b30);
+  border-color: #49545a;
+  box-shadow:
+    inset 0 1px #ffffff0d,
+    0 1px #0007;
+}
+#room :is(select, button):focus-visible {
+  outline-color: var(--gold);
+}
+#room option {
+  background: #1b2328;
+  color: white;
+}
+#room .primary {
+  color: #1b150c;
+  background: linear-gradient(#ffda86, #e3a637);
+  border: 1px solid #ffd684;
+  text-shadow: 0 1px #fff4;
+}
+#room :is(aside, #stage) {
+  border-radius: 5px;
+  box-shadow:
+    inset 0 1px #ffffff0f,
+    0 5px 16px #0003;
+}
+#room aside {
+  padding: 14px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: #576167 #14191b;
+}
+#room aside > small,
+#room aside > h2,
+#room aside > hr,
+#battlePanel > hr,
+#room:has(#battlePanel:not([hidden])) #storage h2 {
+  display: none;
+}
+#room div.players {
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--edge);
+}
+#room div.players div {
+  padding: 4px 0;
+  font-size: 14px;
+}
+body.solo #room div.players {
+  display: none;
+}
+#room div.players em {
+  padding: 3px 6px;
+}
+#room div.players b {
+  margin-left: auto;
+}
+#room .bar {
+  padding: 12px 16px;
+  background: linear-gradient(#252d31, #171e21);
+  border-bottom: 1px solid #414c51;
+}
+#room .bar h2 {
+  font-size: 21px;
+  letter-spacing: -0.02em;
+}
+#room .bottom {
+  padding: 9px 16px;
+}
+#map {
+  width: min(32%, 280px);
+  min-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#room .bar small,
+#battlePanel > small {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+#modeNote {
+  margin: 5px 0 10px;
+  color: #c1cacf;
+}
+#room #battlePanel select {
+  height: 36px;
+  padding: 6px 8px;
+}
+#room .options {
+  column-gap: 10px;
+  row-gap: 0;
+}
+#room #start {
+  margin: 12px 0 8px;
+  letter-spacing: 0.03em;
+  height: 42px;
+}
+#room:has(#battlePanel:not([hidden])) #storage {
+  border-top: 1px solid var(--edge);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+#room:has(#battlePanel:not([hidden])) #storage :is(#progress, #report) {
+  display: none;
+}
+#room:has(#battlePanel:not([hidden])) #storage #summary {
+  font-size: 12px;
+  margin: 2px 0 8px;
+  color: #aab7bb;
+}
+#room:has(#battlePanel:not([hidden])) #sync {
+  background: none;
+  color: var(--gold);
+  border: 1px solid #786645;
+  height: 32px;
+  font-size: 12px;
+  padding: 2px;
+}
+#room #live #stock {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: #0b1114;
+  border: 1px solid #323a3c;
+  border-radius: 4px;
+}
+#stock div {
+  font: 600 10px system-ui;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #aab7be;
+  min-width: 0;
+}
+#stock strong {
+  display: block;
+  font: bold 15px/1.6 monospace;
+  letter-spacing: 0;
+  color: #eff3f4;
+}
+#stock meter {
+  width: 100%;
+  height: 6px;
+  display: block;
+  border: 0;
+  background: none;
+}
+#stock meter::-webkit-meter-bar {
+  background: #2b383f;
+  height: 5px;
+  border: none;
+}
+#stock meter::-webkit-meter-optimum-value {
+  background: #9baeb9;
+}
+#stock #energyFill::-webkit-meter-optimum-value {
+  background: #ffce65;
+}
+#stock #populationFill::-webkit-meter-optimum-value {
+  background: #71cdb4;
+}
+#room #live .commands button {
+  font-size: 12px;
+  min-height: 31px;
+}
+#room #live .commands button.on {
+  border-color: var(--gold);
+  background: #493d27;
+}
+#room #live .commands #attack {
+  grid-column: auto;
+}
+#room #choices:not(:empty) {
+  margin-top: 10px;
+}
+#room #help {
+  margin: 9px 0;
+}
+#room #lockNote:empty {
+  display: none;
+}
+#room #objective {
+  color: #edd39e;
+}
+#room #result {
+  font: 600 18px monospace;
+}
+#room #live .unitInfo {
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+#room #live #picked:has(+ .unitInfo:not([hidden])) {
+  font-size: 12px;
+  color: #abb8bc;
+}
+body:has(#room:not([hidden])) footer {
+  display: none;
+}
+@media (min-width: 881px) {
+  #room {
+    grid-template-columns: clamp(296px, 24vw, 360px) minmax(0, 1fr);
+    height: calc(100dvh - 82px);
+    min-height: 440px;
+    gap: 12px;
+    align-items: stretch;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  #room #stage {
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  #room aside,
+  #room aside:has(#live:not([hidden])) {
+    height: 100%;
+    overflow: auto;
+    max-height: none;
+  }
+  #room #maps,
+  #room:has(#live:not([hidden])) #maps {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-height: 0;
+  }
+  #room:has(#live:not([hidden])) .bar {
+    padding: 10px 16px;
+  }
+  #room:has(#battlePanel:not([hidden])) #storage details {
+    margin: 6px 0;
+  }
+  body:has(#room:not([hidden])) #error:not(:empty) {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 20px;
+    background: #331e17;
+    border: 1px solid #c88060;
+    z-index: 12;
+  }
+}
+@media (max-width: 880px) {
+  #musicNote {
+    display: none;
+  }
+  header {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  header button {
+    padding: 6px 8px;
+  }
+  #room:has(#live:not([hidden])) #stage {
+    grid-row: 1;
+  }
+  #room:has(#live:not([hidden])) #maps {
+    grid-template-rows: auto 53dvh;
+  }
+}
+
+body.solo #room:has(#live:not([hidden])) div.players {
+  display: none;
 }
 
 /* The engine refused the battle's map (app.js engineRefused). */

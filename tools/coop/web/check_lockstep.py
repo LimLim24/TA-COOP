@@ -289,7 +289,9 @@ def check(folder, wasm, chromium, profiles, shots):
                 other.click("#login button")
                 expect(other.locator("#error")).to_contain_text("already in use")
                 third.close()
-                maps = host.locator("#map option").all_text_contents()
+                maps = host.locator("#map option").evaluate_all(
+                    "opts=>opts.map(o=>o.value)"
+                )
                 skirmish = next(
                     (m for m in ("Base", "Painted Desert") if m in maps),
                     next(m for m in maps if not re.fullmatch(r"[A-Z]{2}[0-9]+", m)),

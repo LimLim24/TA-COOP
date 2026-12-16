@@ -52,6 +52,23 @@ GREEN = "#7fd6a0"
 ADDRESS = re.compile(r"https://[^\s]+")
 
 
+def recent_folder():
+    root = os.getenv("LOCALAPPDATA")
+    return Path(root) / "TA-COOP" / "last-folder.txt" if root else None
+
+
+def previous_game():
+    path = recent_folder()
+    try:
+        if path:
+            folder = path.read_text(encoding="utf8")
+            if Path(folder).is_absolute() and Path(folder).is_dir():
+                return folder
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 class RoomWindow:
     """The window and its three screens.
 
@@ -68,12 +85,12 @@ class RoomWindow:
         self.start, self.stop = start, stop
         self.events = queue.Queue()
         self.room = None
-        self.folder = None
+        self.folder = previous_game()
         self.mode = "solo"
         self.closing = False
         self._sharpen()
         self.root = tk.Tk()
-        self.root.title("TA-COOP  ·  Host server")
+        self.root.title("TA-COOP")
         self.root.configure(bg=PAGE)
         self.unit = self.root.winfo_fpixels("1p")  # screen pixels to a point
         families = set(tkfont.families(self.root))
@@ -364,7 +381,8 @@ class RoomWindow:
         folder = filedialog.askdirectory(
             parent=self.root,
             mustexist=True,
-            title="Choose the TA archives both players may download",
+            title="Choose your game folder",
+            initialdir=self.folder,
         )
         if folder:
             self.folder = folder
@@ -392,6 +410,13 @@ class RoomWindow:
         ) as problem:  # shown to the host; there is no console to print to
             self.events.put(("failed", f"{type(problem).__name__}: {problem}"))
         else:
+            path = recent_folder()
+            try:
+                if path:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(self.folder, encoding="utf8")
+            except OSError:
+                pass
             self.events.put(("open", room))
 
     # Opening: what is happening, and anything Tailscale asks for.

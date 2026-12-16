@@ -158,7 +158,7 @@ def check_synthetic(chromium):
                 before = page.evaluate("() => taSounds.status()")
                 assert before["state"] == "none" and not before["played"], before
                 prepare(page)
-                start(page, "Field", "ARM")
+                start(page, "Field", "ARM", speed="1")
                 fx = page.evaluate("() => game.field.status()")
                 assert fx["featuresPlaced"] == 6, fx
                 assert page.evaluate("() => mapData.battlefield.missing") == [
@@ -217,17 +217,7 @@ def check_synthetic(chromium):
                 )
                 # The computer's army fights: shots fly, burst, and the dead
                 # leave wrecks.
-                page.evaluate(
-                    """() => { const c = game.sim.units.find((u) => u.i === 2 && u.t.commander);
-                               atlas.focus(c.x, c.y); }"""
-                )
-                page.keyboard.press("Control+a")
-                foe = page.evaluate(
-                    "() => { const c = game.sim.units.find((u) => u.i === 2 && u.speed); return [c.x, c.y]; }"
-                )
-                x, y = page.evaluate(SCREEN, foe)
-                page.keyboard.press("a")
-                page.mouse.click(x, y)
+                # Keep the camera on the base and let the scripted raid arrive.
                 wait(page, "() => game.field.status().shots > 0", timeout=120000)
                 wait(page, "() => game.field.status().bursts > 0", timeout=60000)
                 wait(page, "() => game.field.status().wrecks > 0", timeout=180000)

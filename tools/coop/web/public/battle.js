@@ -495,8 +495,8 @@ function battleSimulation(p, c) {
         if (t.speed) break;
       } else if (op === "attack") {
         if (!t.canAttack) continue;
-        if (aim && aim.i !== u.i)
-          give(u, { op: "attack", target: aim.id }, queue);
+        if (aim && team(aim.i) === team(u.i)) continue;
+        if (aim) give(u, { op: "attack", target: aim.id }, queue);
         else give(u, { op: "attack", x: pos.x, y: pos.y }, queue);
       } else if (op === "guard") {
         if (!u.speed || !aim || aim === u || team(aim.i) !== team(u.i))
@@ -677,7 +677,11 @@ function battleSimulation(p, c) {
         const foe = nearest(u, enemies, 1e6);
         if (
           foe &&
-          (!campaign || dist(u, foe) < 500 ** 2 || tick > interval * 4)
+          // Defend immediately. Allow a human opening build before raiding
+          // across the entire map, especially on the smallest maps.
+          (campaign
+            ? dist(u, foe) < 500 ** 2 || tick > interval * 4
+            : dist(u, foe) < 240 ** 2 || tick > interval * 3)
         )
           u.queue = [{ op: "attack", target: foe.id }];
       }
