@@ -69,7 +69,8 @@ no Windows. Matching the game is a further step; see the tracker below.
   exceptions on. The match tick throws none, while the loaders catch
   their own.
 - Emscripten's CMake toolchain names the processor `x86`, and
-  `cmake/OaOptions.cmake` would then treat the build as 32-bit x86. It
+  `cmake/OaOptions.cmake` treated the build as 32-bit x86 until
+  `tools/coop/web/engine-app` left Emscripten out of that test. It
   would add `-msse -mfpmath=sse`, which WebAssembly refuses, and link
   `oa-base-float-precision` whole, which Emscripten's linker cannot do.
   This build sets the processor to `wasm32` first. The engine's options
@@ -97,7 +98,7 @@ tick. It says nothing about agreement with the game.
 | Area | Browser build today | Evidence | Next step | Blocker |
 |---|---|---|---|---|
 | Mission loading | Loads a campaign mission's map, features, weapons, unit types, sides and placed units through the engine's own loaders. It skips the mod profile, rule keys, build menus, campaign unit availability, feature drawing and sound. | AC01 and AC02 from the retail folder, the same in Wasm | Move the mission start in `src/app/runtime_skirmish_start.cpp` and `runtime_campaign.cpp` into a library both the game and this build call. Then the digests can be compared with the game's. | None here. It is engine work, and the game must still build and pass its checks on every platform. |
-| Archives | `AssetStore` mounts the folder as the game does, with the installation folder as its own disc: 19 archives with Battle Tactics. | Retail folder, the same in Wasm under Node | Give `AssetStore` an archive source seam, so that the browser's OPFS files mount without a path. | Engine change to `src/formats/hpi` |
+| Archives | `AssetStore` mounts the folder as the game does, with the installation folder as its own disc: 19 archives with Battle Tactics. | Retail folder, the same in Wasm under Node | The game page reads OPFS into the game's in-memory file system and mounts by path, so no seam was needed; a seam would let the archives stay out of memory (about 850 MB now). | Engine change to `src/formats/hpi`, only to save memory |
 | Pathfinding and movement | Ground moves, stop and the walk to a build site run in the match tick on real maps. | AC01 and AC02, 360 ticks, the same in Wasm | Longer runs, ships, aircraft and blocked routes. Then compare with the game. | Needs the shared mission start |
 | Terrain | Real TNT plots, features, collision plots, sight masks and line-of-sight tables are prepared by `src/sim/map-runtime`. | AC01 (140 by 180 plots) and AC02 (128 by 136) | Draw them. The alpha page draws only the flat tile layer. | Rendering, below |
 | Units | 272 unit types with their FBI, model and COB loaded. Mission units placed with their InitialMission scripts. | AC01 34 units, AC02 54 | Campaign unit availability (`src/ui/campaign`) and build menus | Both live in UI modules |
@@ -106,7 +107,7 @@ tick. It says nothing about agreement with the game.
 | Unit scripts | The COB virtual machine runs every unit's scripts inside the tick. | Part of every digest | None beyond the above | None |
 | Computer player | No brain is seated. The computer's units run only their own scripts. | None | Seat `src/sim/ai` and `src/sim/brains` as the campaign start does | Needs the shared mission start |
 | Saves | `src/data/persist` is compiled in. The digest is the save's. | Nothing was saved or loaded | Save at a tick and load it in the other build | Browser storage for save files |
-| Rendering, sound and input | None in this build. The engine's pinned SDL 3.4.16 builds as a static library with Emscripten 4.0.0 (tried once, not committed). Its release archive on GitHub has the pinned SHA-256. | SDL build only | Split the main loop (below), then build `src/present`, `src/audio` and `src/ui` against that SDL. Then canvas, pointer capture, keys, resizing and sound after a gesture. | Main loop split. The presentation needs a WebGL or WebGPU path through SDL; the engine links no graphics API itself. `tools/bootstrap_sdl.py` downloads from www.libsdl.org, which this machine cannot reach. |
+| Rendering, sound and input | The whole game, `oa-game`, runs in Chrome from `tools/coop/web/engine-app`: its first-run window, main menu, Single Player, New Campaign, the AC01 briefing and the match, drawn by the game's own renderer through SDL's `opengles2` renderer on WebGL 2, with the game's own pointer input. | Headless Chrome 158 over the retail folder kept in OPFS: the menus followed by clicks, AC01 started, 15 units drag-selected and moved by a click, the match clock and sight advancing (`tools/coop/web/engine-app/check.py`) | Reach AC02 (the campaign menu offers only the first mission of a new campaign), keys, sound checked by ear, resizing, saves in browser storage | AC02 needs campaign progress or a way to start a mission from the command line in a window; sound was not checked |
 | Two players | None in this build; the alpha's room relays orders for the JavaScript rules | `tools/coop/check_native_pair.py` runs two native engines; not run here | An in-memory turn interface in `src/app/campaign_link.cpp` | Needs the main loop split |
 | Windows comparison | Not run | None | Run the game on Windows with `--mcp --mcp-clock stepped --seed 73517`. Read `state_hash` through the automation endpoint each tick and compare it with this build, once both share the mission start. | A Windows machine with the game data |
 
@@ -155,6 +156,9 @@ Other blocking work needs its own change:
 - Every self-check that sleeps with `SDL_Delay` is native only. It need
   not run in the browser.
 
-No engine source changed in this step. The engine cannot be built and
-tested whole on this machine, and the split touches the run that every
-native check drives.
+The split is now in `src/app/runtime.cpp`, as above, with
+`oa::platform::end_loop_turn` between turns (`app_loop.hpp`). The browser
+build (`tools/coop/web/engine-app`) waits there for the page's next frame with its
+stack kept (JavaScript promise integration), so `main()` keeps its shape;
+the threads are WebAssembly threads under cross-origin isolation, and the
+native folder and file dialogs are left out (`OA_NATIVE_FOLDER_DIALOG=OFF`).

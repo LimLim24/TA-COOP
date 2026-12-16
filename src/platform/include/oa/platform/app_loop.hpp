@@ -4,7 +4,8 @@
 #pragma once
 
 // Pacing rules of the application loop: the event loop that runs the idle
-// tick and sweeps finished sound streams.
+// tick and sweeps finished sound streams, and how it gives the system its
+// turn between passes.
 
 #include <cstdint>
 
@@ -39,5 +40,28 @@ finished_stream_sweep_due(uint32_t now_ms, uint32_t last_sweep_ms) noexcept {
 ) noexcept {
     return !active && !live_multiplayer_game && !online_session;
 }
+
+/// Whether the application loop gives control back to the system after each
+/// of its turns, rather than blocking in a wait for events or for the next
+/// frame: true in a web browser, whose page draws and takes input only
+/// between the program's turns and spaces them by its own frame clock.
+inline constexpr bool loop_returns_between_turns =
+#if defined(__EMSCRIPTEN__)
+    true;
+#else
+    false;
+#endif
+
+#if defined(__EMSCRIPTEN__)
+/// Ends one turn of the application loop: the page draws what the turn
+/// presented and takes its input, and the loop goes on at the page's next
+/// frame. The program's stack is kept while it waits.
+void end_loop_turn();
+#else
+/// Ends one turn of the application loop. A loop that blocks in its own
+/// waits has nothing to give back to the system.
+inline void end_loop_turn() noexcept {
+}
+#endif
 
 } // namespace oa::platform

@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+SPDX-License-Identifier: GPL-3.0-only
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Open Annihilation</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        color: #ddd;
+        font:
+          15px system-ui,
+          sans-serif;
+      }
+      #canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        outline: none;
+      }
+      #start {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        gap: 12px;
+        text-align: center;
+        background: #111;
+      }
+      #start[hidden] {
+        display: none;
+      }
+      #start button,
+      #start label {
+        font: inherit;
+        padding: 8px 16px;
+        cursor: pointer;
+      }
+      #status {
+        min-height: 1.5em;
+        max-width: 40em;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="canvas"
+      tabindex="-1"
+      oncontextmenu="event.preventDefault()"
+    ></canvas>
+    <section id="start">
+      <h1>Open Annihilation</h1>
+      <p>
+        The game plays from your own copy of Total Annihilation. Its archives
+        stay in this browser and are never sent anywhere.
+      </p>
+      <label
+        >Choose your Total Annihilation folder
+        <input id="folder" type="file" webkitdirectory multiple hidden />
+      </label>
+      <label
+        >or choose its files
+        <input id="files" type="file" multiple hidden />
+      </label>
+      <button id="play" disabled>Play</button>
+      <p id="status">Looking for archives kept in this browser…</p>
+    </section>
+    <script src="app.js"></script>
+  </body>
+</html>
