@@ -36,7 +36,7 @@ import time
 import zipfile
 
 WEB = Path(__file__).resolve().parent
-TITLE = "TA-COOP  ·  Host server"
+TITLE = "TA-COOP"
 # Longest wait for one step of the window, and for the room's process to
 # end once its window is closed.
 STEP = 60
