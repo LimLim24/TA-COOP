@@ -74,6 +74,11 @@ class SearchController {
     /// @quirk The navigator and goal are left as they were; idleness is decided by the unit alone.
     void complete(OccupancyRectangle rectangle, uint32_t changed_tick);
 
+    /// Takes a job a saved match held under way as the active one.
+    ///
+    /// @param record the job, with the loaded match's unit, navigator, goal and map
+    void resume(const SearchRecord& record) noexcept { active_ = record; }
+
   private:
 
     SearchRecord active_{};

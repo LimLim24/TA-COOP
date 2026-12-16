@@ -28,6 +28,7 @@
 #include "oa/data/mutators/choice.hpp"
 #include "oa/data/mutators/loadout.hpp"
 #include "oa/data/persist/save_mutators.hpp"
+#include "oa/data/persist/save_resume.hpp"
 #include "oa/data/persist/save_enhanced_mode.hpp"
 #include "oa/data/persist/save_profile.hpp"
 #include "oa/data/persist/save_sections.hpp"
@@ -148,6 +149,16 @@ void choice_from_saved(
         }
         choice.features = choice.features.with(static_cast<mode::Feature>(id));
     }
+}
+
+/// Returns the digest a resume image is checked against: the match-state
+/// digest without the clock, the camera and the meteor storm, which a load
+/// sets apart from the match's sections.
+///
+/// @param match the match
+/// @return the digest
+uint64_t resume_digest(oa::sim::match_runtime::Match& match) {
+    return oa::sim::trace::match_state_hash(match, oa::base::game_loop::Timing{}, 0, 0, nullptr);
 }
 
 /// Lists a choice's feature ids in id order.
@@ -590,6 +601,9 @@ struct Runtime::SaveLoadState {
     // load.
     std::size_t save_failures{};
     std::size_t restore_failures{};
+    // The last load's resume image, which the load puts back once the match
+    // stands as the save's sections restored it; empty for a save without one.
+    persist::SavedResume resume;
 
     struct Bindings {
         Runtime* runtime{};
@@ -1160,6 +1174,17 @@ bool Runtime::write_saved_game(
         runtime->save_mod_profile(bank);
         runtime->save_mutators(bank);
         runtime->save_brains(bank);
+        // The engine's resume image of a running match, so that the game it
+        // loads plays on as this one would; 3.1c reads past the account.
+        if (runtime->match_ && runtime->match_->state().game.mode == persist::game_mode_in_match) {
+            oa::sim::match_runtime::keyframe::Buffer image;
+            if (const char* why = runtime->match_->write_resume(&image))
+                throw std::runtime_error(
+                    std::string("the match cannot be saved to resume: ") + why
+                );
+            if (!persist::save_write_resume(bank, image.bytes(), resume_digest(*runtime->match_)))
+                throw std::runtime_error("the match's resume image cannot be saved");
+        }
     };
     summary.save_conditions = [](void* context, persist::Bank* bank) {
         auto* runtime = static_cast<SummaryBindings*>(context)->runtime;
@@ -1465,6 +1490,9 @@ bool Runtime::restore_saved_session(persist::Bank* bank) {
     if (!sim::scenario::load_conditions(match_->scenario_controller(), bank, scenario_map_kind()))
         throw std::runtime_error("the campaign map's victory conditions cannot be restored");
     restore_saved_rule_state(bank);
+    // A save written before the Resume account, or by 3.1c, has none.
+    if (persist::save_read_resume(bank, state.resume) != persist::ResumeRead::read)
+        state.resume = {};
     match_->selection().frame_flags |= hud::kFrameRedrawBuildMenu;
     SaveLoadState::apply_plots(*this, state);
     rebuild_feature_draws();
@@ -1987,6 +2015,14 @@ void Runtime::finish_saved_game_start(bool restored_players) {
     // the save restored it. A shadow is seated before that pass, as a new
     // game seats one before its own.
     seat_shadow_brains();
+    // The resume image goes back only over the match it was written from, so
+    // that the game plays on as the saved one would have; otherwise the game
+    // plays on from what the 3.1c sections hold.
+    auto& state = saveload_state();
+    if (!state.resume.image.empty() && state.resume.digest == resume_digest(*match_) &&
+        !match_->adopt_resume(state.resume.image))
+        ++state.restore_failures;
+    state.resume = {};
     match_->finish_load();
 }
 
