@@ -1,489 +1,134 @@
-**[Windows downloads](https://github.com/LimLim24/TA-COOP/releases)** · Choose **TA-COOP-Setup.exe** when available. Open TA-COOP from the desktop. The launcher looks for your original game folder, remembers a manual choice and checks GitHub for updates.
+# TA-COOP
 
-**[Two-player campaign](tools/coop/README.md)** · Choose Host co-op and Join co-op on two PCs with matching game data and Tailscale.
+Play **Total Annihilation** in your web browser, on your own or with a
+friend, using the game files from your own copy of the game.
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/open-annihilation/branding/main/logos/open-annihilation-header.png" alt="Open Annihilation" width="760">
-</p>
+TA-COOP is a small Windows host program and a browser game. The host reads
+your installed Total Annihilation, and each player's browser plays it: the
+real units, maps, menus, music and sounds, running on the game engine's own
+rules. Your friend only needs a browser.
 
-<p align="center">
-  <a href="https://github.com/open-annihilation/open-annihilation/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/open-annihilation/open-annihilation?style=flat-square&label=release&color=c0392b"></a>
-  <a href="https://github.com/open-annihilation/open-annihilation/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/open-annihilation/open-annihilation/total?style=flat-square&color=2c3e50"></a>
-  <a href="LICENSE"><img alt="Licence: GPL v3" src="https://img.shields.io/badge/licence-GPL%20v3-2c3e50?style=flat-square"></a>
-  <a href="https://discord.gg/btvstShjgX"><img alt="Discord" src="https://img.shields.io/badge/Discord-join%20us-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
-</p>
+No game files are included. You need your own copy of Total Annihilation
+with the 3.1 update, such as the GOG edition.
 
-<p align="center">
-  <a href="https://youtu.be/fQ2czvDkSSs"><img alt="Watch the Open Annihilation trailer on YouTube" src="docs/images/trailer.jpg" width="760"></a>
-</p>
+## What you can play
 
-<p align="center"><b>Runs on</b></p>
+- **Single player:** skirmish against up to nine computer players, or any
+  campaign your copy holds: Arm, Core, Core Contingency, Battle Tactics and
+  Krogoth Encounter. Missions have their briefings and narration, their own
+  goals and their own unit limits. You can save and load.
+- **Two players:** campaign co-op on one shared army, allied skirmish with
+  a base each, or deathmatch against each other. Both browsers stay in step
+  and pause if they ever disagree.
+- **The original game's feel:** the main menu, the in-game side bar and
+  resource bars, the build menus and unit pictures are all drawn from your
+  own copy. The units are the real 3D models, animated by their own
+  scripts. The battlefield has its trees, rocks, metal patches, shots,
+  explosions, wrecks and unit sounds. Your own soundtrack plays, with calm
+  and battle music.
+- **The original controls:** left click selects and orders, Shift queues,
+  Ctrl and a number makes a group, and the original hotkeys work (M move,
+  A attack, P patrol, G guard, S stop, and more). Chat with Enter, and
+  change the game speed with `=` and `-`.
 
-<p align="center">
-  <a href="https://github.com/open-annihilation/open-annihilation/releases"><img alt="Linux" src="https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black"></a>
-  <a href="https://github.com/open-annihilation/open-annihilation/releases"><img alt="macOS" src="https://img.shields.io/badge/macOS-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/open-annihilation/open-annihilation/releases"><img alt="Windows" src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge"></a>
-  <a href="docs/installation/ios.md"><img alt="iOS" src="https://img.shields.io/badge/iOS-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="docs/installation/steam-deck.md"><img alt="Steam Deck: experimental" title="Steam Deck: experimental" src="https://img.shields.io/badge/Steam%20Deck-experimental-E67E22?style=for-the-badge&logo=steamdeck&logoColor=white&labelColor=1A9FFF"></a>
-</p>
+## Start playing on Windows
 
-<p align="center"><b>Built with</b></p>
+You need Windows, your Total Annihilation folder, and Chrome or Edge.
 
-<p align="center">
-  <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white">
-  <img alt="SDL3" src="https://img.shields.io/badge/SDL3-1B3C73?style=for-the-badge">
-  <img alt="CMake" src="https://img.shields.io/badge/CMake-064F8C?style=for-the-badge&logo=cmake&logoColor=white">
-  <img alt="Claude" src="https://img.shields.io/badge/Claude-D97757?style=for-the-badge&logo=claude&logoColor=white">
-</p>
+1. Get **TA-COOP-Browser-Battles.exe**. There is no published release yet:
+   build it as described under [For developers](#for-developers), or use a
+   copy someone has built for you.
+2. Double-click it. Windows may warn that it is unsigned: choose **More
+   info**, then **Run anyway**.
+3. In the TA-COOP window, choose your Total Annihilation folder. It is
+   remembered for next time.
+4. Choose **Single player** and press **Play**. Your browser opens, already
+   signed in.
+5. The first time, press **Prepare this computer** and wait while your
+   browser keeps a copy of the game files (about 850 MB). Later visits reuse
+   that copy.
+6. Use **Menu**, then **Single**, then **Campaign** or **Skirmish**.
 
-**Open Annihilation** is an open-source game engine for playing
-**Total Annihilation** on modern macOS, Windows and Linux, using the game
-data from your own copy of the original game. Support for
-**Total Annihilation: Kingdoms** is on the [roadmap](#roadmap).
+Leave the TA-COOP window open while you play. **End room** stops the game.
 
-Website: [play.coreprime.net](https://play.coreprime.net/) ·
-Mods and maps: [mods.coreprime.net](https://mods.coreprime.net/) ·
-Make your own: [creators.coreprime.net](https://creators.coreprime.net/) ·
-Press kit: [press.coreprime.net](https://press.coreprime.net/)
+## Play with a friend
 
-The main menu shows **Open Annihilation** and this build's version under
-the logo. A mod that names its own version text shows that instead, and
-the demo, whose game data names no revision, shows neither.
+Only the host's computer needs [Tailscale](https://tailscale.com/), which
+makes a private link to the room over the internet.
 
-No game data is included. You need an installed copy of Total Annihilation
-with the 3.1 update, such as the GOG edition. To explore the project without
-the full game, you can use the content of the free Total Annihilation demo
-instead: see [Playing the demo](#playing-the-demo).
+1. On the host's computer, choose **Host online** in the TA-COOP window.
+   On first use the window shows Tailscale's approval page.
+2. The window shows a guest link, a room password and your own private
+   link. Send your friend the guest link and the password separately.
+3. Your friend opens the link in Chrome or Edge, enters a name and the
+   password, and prepares their computer. Anyone with both can download
+   the game files, so share them only with the person you are playing with.
+4. When both seats show ready, the host chooses **Multi**, then
+   **Co-op**, **Allied** or **Deathmatch**, and starts.
 
-Open Annihilation is an independent project. It is not affiliated with or
-endorsed by the owners of Total Annihilation, Total Annihilation: Kingdoms or
-the Boneyards online service. Total Annihilation, Total Annihilation: Kingdoms
-and Boneyards, including their names, game data and other content, are the
-copyright and trademarks of their respective owners.
+To try two-player play on one computer, choose **Local two-player preview**
+and open the room in two browser profiles.
 
-## Installation guides
+## The original engine in your browser (experimental)
 
-Step-by-step guides to downloading Open Annihilation, getting the game data
-from your copy of Total Annihilation and starting the game:
+A separate page runs the game engine itself in the browser, with its own
+screens, menus and controls. It needs Chrome or Edge 137 or newer. See
+[tools/coop/web/engine-app](tools/coop/web/engine-app/README.md).
 
-<table>
-  <thead>
-    <tr><th></th><th align="left">Platform</th><th align="left">Guide</th></tr>
-  </thead>
-  <tbody>
-    <tr><th colspan="3" align="left">Desktop platforms</th></tr>
-    <tr><td align="center"><img alt="macOS" src="docs/images/platforms/macos.svg"></td><td>macOS 11 or later, Intel and Apple silicon</td><td><a href="docs/installation/macos.md">Installing on macOS</a></td></tr>
-    <tr><td align="center"><img alt="Windows" src="docs/images/platforms/windows.svg"></td><td>Windows 95 to Windows 11: 64-bit, 32-bit and ARM</td><td><a href="docs/installation/windows.md">Installing on Windows</a></td></tr>
-    <tr><td align="center"><img alt="Linux" src="docs/images/platforms/linux.svg"></td><td>Linux: 64-bit PC, 64-bit ARM and 32-bit ARM</td><td><a href="docs/installation/linux.md">Installing on Linux</a></td></tr>
-  </tbody>
-  <tbody>
-    <tr><th colspan="3" align="left">Mobile &amp; small form factor</th></tr>
-    <tr><td align="center"><img alt="iOS" src="docs/images/platforms/ios.svg"></td><td>iPhone and iPad: iOS and iPadOS 15 or later, built on your own Mac</td><td><a href="docs/installation/ios.md">Installing on iPhone and iPad</a></td></tr>
-    <tr><td align="center"><img alt="Raspberry Pi" src="docs/images/platforms/raspberry-pi.svg"></td><td>Raspberry Pi 2, 3, 4, 400 and 5 with Raspberry Pi OS Bookworm or later</td><td><a href="docs/installation/linux.md#raspberry-pi">Installing on Raspberry Pi</a></td></tr>
-    <tr><td align="center"><img alt="Steam Deck" src="docs/images/platforms/steam-deck.svg"></td><td>Steam Deck, LCD and OLED, in Game Mode with the Steam Deck package; experimental</td><td><a href="docs/installation/steam-deck.md">Installing on the Steam Deck</a></td></tr>
-  </tbody>
-</table>
+## Known limits
 
-The same guides, with pictures and in six languages, are at
-[play.coreprime.net/install](https://play.coreprime.net/en/install/).
+- It has been tested on Windows only by automated checks with made-up game
+  files. Testing on a real PC with the real game is still to do.
+- The computer player is passive: it builds a base but rarely attacks.
+- A few orders are not in the browser yet: load and unload, cloak, on and
+  off, and area orders.
+- A loaded save can play on slightly differently from a game that was never
+  saved.
+- Some mission maps cannot start as a skirmish. The game says so and offers
+  another map or the simplified rules.
+- Only Chrome and Edge have been tested. Firefox and Safari are untested.
 
-## How the project works
+## For developers
 
-These documents set out how the project is run and how changes are made:
+Everything for the browser game is in [tools/coop/web](tools/coop/web/README.md):
+the room server, the browser page, the WebAssembly reader, the engine's
+simulation bridge and the checks. Its README describes how each part works,
+the controls in full, and how to build and test.
 
-| Document | What it covers | Link |
-|---|---|---|
-| Contributing guide | The developer guide: what the engine does today, building, testing and running it from source, the layout of the tree, the checks every change passes, and how a pull request is reviewed and merged | [View Document](CONTRIBUTING.md) |
-| Code conventions | The rules every change follows, each with its reason, examples and the directories it covers | [View Document](docs/development/conventions.md) |
-| Testing guide | Running the tests and checks, and writing a new test | [View Document](docs/development/testing.md) |
-| Documentation index | Every document in the repository, the module guides and file format notes among them | [View Document](docs/index.md) |
-| Code of Conduct | How everyone taking part is expected to behave, and how to report a problem | [View Document](CODE_OF_CONDUCT.md) |
-| Security policy | How to report a security problem privately | [View Document](SECURITY.md) |
-| Licence | The GNU General Public License version 3, which the code is released under | [View Document](LICENSE) |
-| Copyright | Who holds the copyright in the repository's files, which each file's header points to | [View Document](COPYRIGHT) |
-| Attributions | The third-party components and their licences | [View Document](ATTRIBUTIONS.md) |
-| Contributors | Credits | [View Document](CONTRIBUTORS.md) |
-| Agent instructions | Instructions for AI coding agents working in the repository | [View Document](AGENTS.md) |
-
-A checkout builds after the pinned SDL, the text fonts and the page fonts are fetched, as the [contributing guide](CONTRIBUTING.md#build-and-test) lists.
-
-## Related projects
-
-Open Annihilation is part of a family of projects for Total Annihilation and
-Total Annihilation: Kingdoms:
-
-- **[CorePrime](https://coreprime.net/)** is bringing Total Annihilation's
-  Boneyards online service back to life. The services launch in the coming
-  weeks: **[register at coreprime.net](https://coreprime.net/)** in advance.
-- **[KBot](https://github.com/coreprime/kbot)** is an open-source toolkit with
-  full support for both Total Annihilation and TA: Kingdoms game assets: a
-  command-line tool for the games' file formats, and a browser-based studio
-  with an asset explorer, map editor, unit viewer and live sandbox.
-- **[Core Prime Creators](https://creators.coreprime.net/)** is the file
-  format reference for Total Annihilation and TA: Kingdoms, rendered from
-  KBot's documentation, with the way into modding Open Annihilation.
-
-## Roadmap
-
-- Completing the rest of Total Annihilation's single-player game.
-- Support for **Total Annihilation: Kingdoms**.
-
-## Settings
-
-Open Annihilation's own settings open with **Cmd+,** on macOS (also
-**Settings…** in the application menu) or **Ctrl+,** elsewhere, from
-**SETTINGS…** in the Library, and from the **OA** button under Resume in
-the in-game menu (F2). [docs/settings.md](docs/settings.md) shows each
-section of the settings and explains every setting: what it does, its
-default, when it takes effect and when you might change it.
-
-The **OA** button at the bottom right of the main menu opens the Library,
-where mods, map packs and languages are found, installed, updated and
-rolled back without leaving the game: see [docs/library.md](docs/library.md),
-and [docs/downloads.md](docs/downloads.md) for registries and exactly what
-a download sends and records. The first time that menu is reached, a short
-welcome chooses a language, explains online features and points out the
-two buttons: see [docs/first-run.md](docs/first-run.md).
-
-## Mods
-
-Open Annihilation plays mods as well as 3.1c: a mod describes how it differs
-from 3.1c in one `oamod.yaml` file, and the engine applies the standard
-hacks it names, with no code for any particular mod. See
-[Mod support](docs/mods/README.md) for installing and choosing a mod, the
-profile format and every standard hack. Mods published to a registry are
-installed and updated from [the Library](docs/library.md), and map packs
-add maps the same way ([docs/maps/README.md](docs/maps/README.md)).
-Browse every package in the library at
-[mods.coreprime.net](https://mods.coreprime.net/en/), and read the
-packaging guide at
-[mods.coreprime.net/en/packaging](https://mods.coreprime.net/en/packaging/).
-
-## Network games from the command line
-
-Network play goes through the Multiplayer screens, as in 3.1c, but asks
-for no game disc: START never counts discs. The host may start with no
-other human, against computer players alone; 3.1c waits for a remote
-player, and so does a room whose launch locks the options
-([launch settings](docs/command-line.md#launch-settings)). Every OA
-player still tells the other machines it has one, since a 3.1c host
-counts them. The number over each player's colour square is the version
-that player's game declares, 3.1 for 3.1c and for Open Annihilation alike.
-A host a launch started (a launch file, or a launch option such as
-`--player-limit`) sends its version as 103.1, as 3.1c does, so that only a
-game started through a launch joins it; the room still shows 3.1. In the
-battle room a player on 3.1c shows the CD icon, and an OA player the app icon,
-the plates alone, in its place. The badge is drawn at the window's own
-pixels and scaled to that rectangle with an area filter, so it stays sharp
-at any window size and a clear corner stays clear. A dot on it means that
-player's rules differ from the host's. Where the window cannot draw the
-icon, the frame keeps the small badge it draws in the rectangle. OA tells
-its own players from those on 3.1c by the setup
-block each sends (record 0x20): OA writes `O` and `A` at +0xAD and +0xAE,
-bytes 3.1c carries unchanged and never reads. OA builds before 0.7.4 write
-no mark, so their players show a CD icon too.
-
-Rest the pointer on an OA badge for a moment and that player's card opens:
-their Open Annihilation version, then the platform and architecture on the
-next line (a field left empty is left out, and the line with it when both
-are), their mod and its revision, whether their rules are the host's, how
-many hacks change the game or only the view, Developer Mode, and on the
-host's card the map pack its map comes from. The mark beside the name is
-the same icon. F1 or Return on a player's row, reached with Tab or the
-arrow keys, opens it too, as do View and A on a controller and a tap on
-the badge; Escape closes it. The card shows what that player's machine sent
-in its presence record, which OA sends only to the players whose setup blocks
-carry the mark, each alone in its frame. The record also carries the
-limits: the most weapon types and the most sides this build plays. An
-older build skips a word it does not know, so a stock game between
-versions is unchanged. OA 0.7.4 players carry the mark
-too: they receive the record and ignore it, and their cards say only "Open
-Annihilation (before 0.8)". No 3.1c machine receives one, and a 3.1c
-player sees nothing new. The setup block carries nothing else new:
-the five bytes +0xAF to +0xB3 stay zero, as 0.7.4 sends them.
-
-To host or join a TCP/IP game without the screens, start the game with:
-
-- `--host`: creates a game and opens its battle room.
-- `--join ADDRESS`: joins the game at `ADDRESS`, an IPv4 address or a host
-  name, and opens its battle room. The game waits up to 20 seconds for a
-  game to answer there ("Waiting for host..."), as a game launched to join
-  does, and joins the first that answers.
-
-With either:
-
-- `--player-name NAME`: your name in the game, which the battle room shows
-  and sends to the other players.
-- `--game-name NAME`: with `--host`, the game's name; with `--join`, the
-  game to join when several answer at the address.
-- `--game-password PASSWORD`: with `--host`, the game's password; with
-  `--join`, the password sent.
-- `--dplay-guid GUID`: the application GUID this game hosts under and
-  looks for. Without it, the game uses Total Annihilation's own,
-  `{99797420-F5F5-11CF-9827-00A0241496C8}`, so a game stays visible to
-  3.1c and to Open Annihilation started the same way. See
-  [the command line](docs/command-line.md) for the form, and
-  [which games are listed](docs/multiplayer/application-guid.md) for why
-  a launcher's per-mod GUID belongs here.
-
-Each is what you would type in the screens, and the same limits apply: a
-name has 16 characters at most, and a password 10, and a longer one is
-refused ([launch settings](docs/command-line.md#launch-settings)). Without
-them, the screens' own entries are used. The intro is skipped, and your saved
-address, name and password stay as they were. The game says on its
-standard output when the battle room opens and who is in it:
-
-```text
-multiplayer: in the battle room of "XPlay" as EngineHost
-multiplayer: battle room players: EngineHost, RealJoin
-```
-
-The room has ten seats. A player who is already in the game when every
-seat is taken is seated, in the order they arrived, as soon as a seat
-opens. [A full battle room](docs/multiplayer.md) describes it.
-
-When the join fails, because no game answered, the password was wrong or
-the game is full, the game list shows the notice it shows in the screens,
-and the output says so:
-
-```text
-multiplayer: could not join 192.0.2.10: You did not have the correct password
-```
-
-You are then on the game list, to try again by hand. For example, on
-macOS:
+Build the reader and the Windows package on Linux:
 
 ```sh
-open -a "Open Annihilation" --args --host --player-name Ann --game-name "Friday Game"
+python -m pip install ziglang==0.14.1
+bash tools/coop/web/build.sh --native
+python tools/coop/web/package_room.py
+makensis -DPAYLOAD=<unzipped package> -DOUTPUT=TA-COOP-Browser-Battles.exe tools/coop/web/battle_room.nsi
 ```
 
-and on another computer, on Linux:
+Run the main checks:
 
 ```sh
-./open-annihilation --join 192.168.1.20 --player-name Ben
+python -m unittest discover -s tools/coop
+python -m unittest discover -s tools/coop/web
+node tools/coop/web/check_battle.cjs
+python tools/coop/web/check_browser.py
 ```
 
-## Demo Recorder
+The engine's simulation in the browser is built from
+[tools/coop/web/engine](tools/coop/web/engine/README.md). Never commit game
+files or anything taken from them.
 
-The demo recorder that recorded multiplayer games for 3.1c kept each game
-in a `.tad` file: the map, the players and every message the recording
-machine sent and received. Open Annihilation plays these recordings back
-from the command line, and can record its own network games in the same
-format. (The free 1997 demo of the game is something else: see
-[Playing the demo](#playing-the-demo).)
+## Built on Open Annihilation
 
-### Playing a recording
-
-Start the game with `--play-demo` and the recording's file, a `.tad` or a
-`.oademo` ([Replays](docs/replays.md)):
-
-- **macOS:** `open` passes the options only while the game is not already
-  running, and needs the recording's full path:
-
-  ```sh
-  open -a "Open Annihilation" --args --play-demo ~/Downloads/game.tad
-  ```
-
-  The program inside the application also takes a path from Terminal's
-  folder:
-
-  ```sh
-  "/Applications/Open Annihilation.app/Contents/MacOS/open-annihilation" --play-demo game.tad
-  ```
-
-- **Windows,** in a Command Prompt in the game's folder:
-
-  ```bat
-  open-annihilation.exe --play-demo "%USERPROFILE%\Downloads\game.tad"
-  ```
-
-- **Linux,** in the game's folder:
-
-  ```sh
-  ./open-annihilation --play-demo ~/Downloads/game.tad
-  ```
-
-- **From source:** `./run.sh --play-demo game.tad`.
-
-After the opening movies (`--skip-intro` skips them), the recorded game
-plays from its start. You watch it as a watcher of the game would: you
-move the camera anywhere on the map, but give no orders and type no chat.
-**+** and **-** step the speed you watch at, from ½× to 16×. A speed the
-recording sets still paces the replay, multiplied by that speed.
-**Pause** holds the playback, and you leave it from the in-game menu
-(**F2**). A recording that cannot play stops
-the game and says why, in the terminal or in an error box. A recording
-plays when:
-
-- it is in version 5 of the recorder's format; other versions are refused;
-- its map is installed;
-- the game has the recorded game's units. Play a game recorded with a mod
-  under that mod: the one chosen in the settings, or one named for a single
-  run with `--mod-dir PATH` (`--base-game` plays 3.1c instead of the chosen
-  mod). Otherwise the recording is refused, with a count of its unit types
-  that match. `--demo-unit-table ignore` skips that check, for diagnosis
-  only: units may then show as the wrong types, and the recording is still
-  refused when the game's count of unit types needs unit numbers of a
-  different size from the recording's. `--demo-unit-table strict`, the
-  default, keeps the check;
-- it has fewer than ten players, since the viewer needs a slot of its own,
-  unless the mod's profile turns on
-  [recorder.ten-player-replay](docs/mods/standard-hacks/recorder.ten-player-replay.md);
-- a recording of a mod with more than 256 weapon types, or more than five
-  sides, plays only under a mod with the same two limits.
-  [Saves, recordings and films](docs/saves.md#mods-with-more-weapon-types-or-sides)
-  quotes the two refusals. Other programs that read recordings stop at the
-  first wide weapon record.
-
-With `--headless-check --game-dir PATH --match-ticks N`, the game plays up
-to N ticks of a recording without a window and prints a summary of the
-replay ([testing guide](docs/development/testing.md#network-play)). To make a
-video of a recording, [director scripts](docs/director.md) plan camera
-shots over it and render them with the game's sound;
-[capturing video](docs/capture.md) records what the window shows.
-
-### Recording a game
-
-3.1c records nothing. Open Annihilation keeps every game you play as
-a replay, a network game and a skirmish, a `.oademo` file
-([Replays](docs/replays.md)), unless you turn
-`open-annihilation.replays.record` off in the preferences file. Nothing is
-sent to the other players on its account: they see no recorder, and no
-other player's address is kept. A network game is recorded in the layout
-of the game recorder, a `.tad`, when the mod's profile turns it on
-([recorder.ta-demo-recorder](docs/mods/standard-hacks/recorder.ta-demo-recorder.md)),
-or when the game was started with `--net-record FILE`, which records the
-next game, a network game or a skirmish, to `FILE`, replacing it, whatever
-the profile says. A
-game is never kept in both layouts. `--record-game FILE` records the next
-game, a network game or a skirmish, to `FILE` whatever the setting says, as a `.oademo`, or as a
-`.tad` when the name ends in `.tad`; it is also how a game in a headless
-run or a check is recorded, which nothing else records. The recording is
-written as the game goes, under `Recordings/.replays/partial`, and put in
-its place when the game ends or you leave it: the log names the file. A
-game that stopped before then, a crash among the causes, is finished the
-next time the game starts, and its replay says it was cut and finished after
-a crash.
-
-The recorder saves each game in the `Recordings` folder of your Open
-Annihilation folder, the one that holds your saved games, screenshots and
-films. As in `Saves`, `Recordings` holds a folder for each mod, named after
-its id (`Recordings/<mod id>`), and `Recordings/default` for games without
-a mod:
-
-- **macOS:** `~/Documents/Open Annihilation/Recordings`
-- **Windows:** `Open Annihilation\Recordings` in your Documents folder
-  (My Documents on Windows XP)
-- **Linux:** `Open Annihilation/Recordings` in your Documents folder,
-  usually `~/Documents`
-- **iPhone and iPad:** in the Files app, On My iPhone (or On My iPad) ›
-  Open Annihilation › Open Annihilation › Recordings
-
-`--user-folder PATH` puts the Open Annihilation folder at `PATH` instead,
-and with `--preferences-file FILE` it is the Open Annihilation folder
-beside `FILE`. Recordings that earlier versions kept in a `demos` folder
-beside the preferences file, and a mod's in `mods/<mod id>/demos` there,
-move into `Recordings` once, as the installation guides describe
-([macOS](docs/installation/macos.md#where-it-keeps-its-files),
-[Windows](docs/installation/windows.md#where-it-keeps-its-files),
-[Linux](docs/installation/linux.md#where-it-keeps-its-files)).
-
-A file is named after the date, time and map, such as
-`2026-10-05 1432 Coast To Coast.oademo`, or `.tad` for the game recorder's
-layout; `.record NAME`, typed in the battle room's chat while the game
-recorder records, names it `NAME.tad` instead (a profile may set other
-extensions). A name already taken gets ` (2)`, and so on. The recorder's
-other chat commands work as the demo recorder's did:
-[network.recorder-session-commands](docs/mods/standard-hacks/network.recorder-session-commands.md)
-describes them and the hacks they belong to.
-
-`--replay-viewer` is for joining a network game in which another player's
-replayer plays a recording to those who join: the game presents the replay
-version of the mod's profile in place of its network version.
-
-## Playing the demo
-
-The Total Annihilation demo, released free in 1997, is enough to try Open
-Annihilation without the full game. It holds the first three missions of the
-Arm campaign and 32 of the game's Arm and Core units. The demo has no skirmish
-maps, multiplayer, Core campaign, saved games, movies or music, so those parts
-of the game are not available with it. As in the demo, the menus gray out or
-hide the entries it cannot open, and Skirmish and Multiplayer open a notice
-that says so.
-
-### Get the demo
-
-Download **Total Annihilation.exe** from the Internet Archive:
-[archive.org/details/TotalAnnihilation_201405](https://archive.org/details/TotalAnnihilation_201405).
-The file is 21,540,864 bytes. To check that you have the same file, compare
-its SHA-256 checksum with this one:
-
-```text
-5e41cf05226c274b4ac9e4398f74f6b321506bd7a4317ee1744ff7aceba34c49
-```
-
-- **macOS:** `shasum -a 256 "Total Annihilation.exe"`
-- **Linux:** `sha256sum "Total Annihilation.exe"`
-- **Windows:** `certutil -hashfile "Total Annihilation.exe" SHA256`
-
-Open Annihilation checks the file's size and SHA-256 itself before it
-unpacks the game data, whatever the file is named, and unpacks from no other
-file.
-
-### Set it up
-
-1. Make a new folder, for example `TA Demo`, and put
-   **Total Annihilation.exe** in it. Do this on macOS and Linux too. You never
-   run the `.exe`, and it does not need Windows: Open Annihilation only reads
-   the game data packed inside it.
-2. Start Open Annihilation and choose that folder when it asks for the Total
-   Annihilation folder. If you have already chosen another folder, start it
-   with `--choose-game-dir` to choose again, or with `--game-dir <folder>` to
-   use the demo for one run only.
-
-The first time, Open Annihilation checks the file and copies the demo's
-game data, about 20 MB, into `Games/totala-demo` in the player's Open
-Annihilation folder, with its `.oa-content` record. An earlier unpack in
-`demo-1997` of the per-user data folder is copied from once and left there.
-That earlier folder is:
-
-- **macOS:** `~/Library/Application Support/net.coreprime.open-annihilation`,
-  beside its preferences. Earlier versions named it
-  `com.coreprime.open-annihilation`; Open Annihilation renames that folder
-  the next time it starts.
-- **Linux:** `~/.local/share/open-annihilation`, or
-  `$XDG_DATA_HOME/open-annihilation` when `XDG_DATA_HOME` is set
-- **Windows:** `%LOCALAPPDATA%\CorePrime\Open Annihilation`, beside its
-  preferences (on Windows XP, `Local Settings\Application Data\CorePrime\Open Annihilation`
-  in your user folder)
-
-Later starts check the unpacked data and use it directly, and unpack it again
-only if it is missing or damaged. The folder you chose is left as it is, and it
-is the one Open Annihilation remembers. Keep **Total Annihilation.exe** in
-that folder: Open Annihilation recognises the folder by it every time it
-starts.
-
-If you installed the demo on Windows with its own installer, choose the
-folder that holds `TADemo.hpi` instead.
-
-When you build from source, `./run.sh --game-dir "<folder>"` builds the
-engine and plays the demo from that folder.
-
-## Community
-
-Join the Open Annihilation Discord server to follow development, report
-problems and talk about the game:
-**[discord.gg/btvstShjgX](https://discord.gg/btvstShjgX)**
-
-Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
-Credits are in [CONTRIBUTORS.md](CONTRIBUTORS.md).
+TA-COOP is built on [Open Annihilation](https://github.com/open-annihilation/open-annihilation),
+an open-source engine that plays Total Annihilation on modern computers.
+Its own overview, with the native game, mods, network play and recordings,
+is in [docs/open-annihilation.md](docs/open-annihilation.md).
 
 ## Licence
 
-Open Annihilation is free software, released under the GNU General Public
-License version 3 only: see [LICENSE](LICENSE) and [COPYRIGHT](COPYRIGHT).
-Contributions are accepted under the same licence, and their authors keep the
-copyright in them.
+TA-COOP is free software under the [GNU General Public Licence, version 3](LICENSE).
+See [COPYRIGHT](COPYRIGHT) for the authors.
 
-The releases include third-party libraries under their own licences. See
-[ATTRIBUTIONS.md](ATTRIBUTIONS.md).
+TA-COOP is an independent project. It is not affiliated with or endorsed by
+the owners of Total Annihilation. Total Annihilation, including its name,
+game data and other content, is the copyright and trademark of its owners.
