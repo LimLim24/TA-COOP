@@ -447,11 +447,11 @@ def check_chat(folder, wasm, chromium):
                     page.on("pageerror", lambda e: print("page error:", e))
                     page.on("dialog", lambda d: d.accept())
                     page.goto(origin + "/#" + invites[i])
-                    close_menu(page)
                     page.fill("#playerName", ["Will", "Ben"][i])
                     page.fill("#code", code)
                     page.click("#login button")
                     page.wait_for_selector("#room", timeout=8000)
+                    close_menu(page)
                     prepare(page)
                     pages.append(page)
                 host, guest = pages
