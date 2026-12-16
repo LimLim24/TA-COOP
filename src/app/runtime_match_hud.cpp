@@ -295,7 +295,9 @@ bool Runtime::press_match_command_button(std::size_t index) {
     auto events = order_panel_events();
     events.apply_standing_order = [](void* user, const char*, int32_t) {
         auto& self = *static_cast<Runtime*>(user);
-        self.for_each_selected([&](uint16_t id) { campaign_link::Input{*self.match_}.issue_stop(id); });
+        self.for_each_selected([&](uint16_t id) {
+            campaign_link::Input{*self.match_}.issue_stop(id);
+        });
     };
     auto& game = match_->state().game;
     if (!oa::ui::hud::order_panel_command(game, gadget.common.name.c_str(), status, events))
@@ -359,7 +361,9 @@ bool Runtime::arm_match_command(std::string_view name, bool toggle) {
     auto events = order_panel_events();
     events.apply_standing_order = [](void* user, const char*, int32_t) {
         auto& self = *static_cast<Runtime*>(user);
-        self.for_each_selected([&](uint16_t id) { campaign_link::Input{*self.match_}.issue_stop(id); });
+        self.for_each_selected([&](uint16_t id) {
+            campaign_link::Input{*self.match_}.issue_stop(id);
+        });
     };
     auto& game = match_->state().game;
     const std::string order_name(name);
