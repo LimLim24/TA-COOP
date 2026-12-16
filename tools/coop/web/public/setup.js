@@ -269,9 +269,20 @@ const skirmishSetup = (() => {
 
     const maps = make("select", { id: "setupMaps", size: 8 });
     maps.setAttribute("aria-label", "Maps");
+    // A mission map has no multiplayer schema, so the engine cannot start
+    // a skirmish on it (worker.js skirmishMaps): it is named as such.
+    const marked = Array.from(el("map").options).some(
+      (o) => o.dataset.skirmish,
+    );
     for (const option of el("map").options)
       maps.append(
-        make("option", { value: option.value, textContent: option.value }),
+        make("option", {
+          value: option.value,
+          textContent:
+            marked && !option.dataset.skirmish
+              ? option.value + "  (mission map)"
+              : option.value,
+        }),
       );
     maps.value = el("map").value;
     maps.onchange = async () => {

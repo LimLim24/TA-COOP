@@ -146,6 +146,7 @@ SPDX-License-Identifier: GPL-3.0-only
             <div id="live" hidden>
               <h2 id="result"></h2>
               <p id="lockNote" role="status"></p>
+              <p id="rulesNote" role="status" hidden></p>
               <button hidden id="nextMission" class="primary">
                 Next mission
               </button>
@@ -268,6 +269,16 @@ SPDX-License-Identifier: GPL-3.0-only
         </div>
       </div>
       <p id="error" role="alert"></p>
+      <dialog id="engineRefused" aria-labelledby="engineRefusedTitle">
+        <h2 id="engineRefusedTitle">
+          The original engine cannot start this map
+        </h2>
+        <p id="engineRefusedText"></p>
+        <div class="actions">
+          <button class="primary" id="otherMap">Choose another map</button
+          ><button id="scriptRules">Play it with the simplified rules</button>
+        </div>
+      </dialog>
       <footer>
         <span id="footnote"
           >Browser alpha · Units, build menus, pictures and models come from

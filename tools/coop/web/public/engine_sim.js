@@ -15,9 +15,12 @@
 //
 //   kind            "engine" or "script".
 //   ready           Promise of true once the simulation can step; false when
-//                   the engine could not start, and the caller then makes a
+//                   the engine could not start. The caller then tells the
+//                   player why (failure) and, if they choose, makes a
 //                   script simulation instead (makeSimulation(p, {...c,
 //                   engine: false})).
+//   failure         With the engine, once ready is false: { reason, missing },
+//                   missing when the engine module is not there at all.
 //   tick            Battle ticks stepped so far.
 //   step()          Plays one battle tick. The script plays it at once; the
 //                   engine plays it in the worker and the state below
@@ -538,6 +541,9 @@ function engineSimulation(p, c, post) {
     );
   }
 
+  // Why the engine did not start: { reason, missing }, missing when the
+  // module itself is not there rather than the match refused.
+  let failure = null;
   const ready = new Promise(async (resolve) => {
     // A saved game's bytes, which this browser keeps (campaign.js).
     if (setup.kind === "load") {
@@ -550,14 +556,15 @@ function engineSimulation(p, c, post) {
     }
     engineSim.ask(post, { op: "start", setup, plan }, (reply) => {
       if (reply.error) {
-        console.warn("engine: " + reply.error + "; the script plays instead.");
+        console.warn("engine: " + reply.error);
         // A module that is not there stays away for this page.
-        if (
+        const missing =
           /engine\.(js|wasm)|importScripts|NetworkError|compile/i.test(
             reply.error,
-          )
-        )
-          engineSim.disabled = true;
+          );
+        if (missing) engineSim.disabled = true;
+        // The caller tells the player why (app.js engineRefused).
+        failure = { reason: reply.error, missing };
         return resolve(false);
       }
       names = reply.started.names;
@@ -575,6 +582,9 @@ function engineSimulation(p, c, post) {
   const sim = {
     kind: "engine",
     ready,
+    get failure() {
+      return failure;
+    },
     units,
     shots,
     features,

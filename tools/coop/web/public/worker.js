@@ -97,6 +97,9 @@ async function sync({ version, clear }) {
     (_, i) => mounts.outcomes[i] === "rejected",
   );
   if (rejected.length) throw Error("The engine rejected " + rejected[0].name);
+  const maps = reader
+    .list(TaReader.MAPS_FOLDER, TaReader.DESCRIPTION_PATTERN)
+    .map((name) => name.slice(0, -4));
   return {
     count: mounts.records,
     downloaded,
@@ -104,10 +107,33 @@ async function sync({ version, clear }) {
     unused: manifest.files
       .filter((_, i) => mounts.outcomes[i] !== "mounted")
       .map((file) => file.name),
-    maps: reader
-      .list(TaReader.MAPS_FOLDER, TaReader.DESCRIPTION_PATTERN)
-      .map((name) => name.slice(0, -4)),
+    maps,
+    skirmishMaps: skirmishMaps(maps),
   };
+}
+
+// The maps the engine can start a skirmish on: those whose OTA has a
+// "Network 1" to "Network 4" schema with a start position, as the engine's
+// skirmish start asks (find_matching_schema in
+// src/data/campaign/src/campaign_file.cpp). A mission map, such as Battle
+// Tactics' "A Gentle Time", has only Easy, Medium and Hard schemas.
+function skirmishMaps(names) {
+  return names.filter((map) => {
+    const path = "maps/" + map + ".ota";
+    const size = reader.find(path);
+    if (!(size > 0 && size <= 2 * 1024 * 1024)) return false;
+    const ota = new TextDecoder("windows-1252")
+      .decode(reader.read(path))
+      .replace(/\/\/[^\n]*/g, "");
+    return ota
+      .split(/\[schema\s*\d+\]/i)
+      .slice(1)
+      .some(
+        (schema) =>
+          /\btype\s*=\s*network\s*[1-4]\s*;/i.test(schema) &&
+          /\bspecialwhat\s*=\s*startpos/i.test(schema),
+      );
+  });
 }
 let terrain;
 function picture(map) {
