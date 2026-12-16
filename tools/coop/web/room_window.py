@@ -56,7 +56,7 @@ class RoomWindow:
     """The window and its three screens.
 
     `start(folder, mode, say)` runs on a worker thread, with `mode` one of
-    "solo", "online" and "local", reports lines through `say` and returns
+    "solo", "online", "local" and "engine", reports lines through `say` and returns
     what the open screen shows: a dict with `rows` (label, value pairs),
     `note`, `open` (the address the host's browser goes to, or a callable
     making a fresh one), `seats` (a callable giving each seat's name and
@@ -288,16 +288,21 @@ class RoomWindow:
                     "Local two-player preview",
                     "This computer only: open the room in two browser profiles to try it.",
                 ),
+                (
+                    "engine",
+                    "Experimental: the original engine in your browser",
+                    "The game's own engine, menus and campaign in Chrome or Edge 137+.",
+                ),
             )
         ):
             tile = tk.Frame(choices, bg=WELL, highlightthickness=2, cursor="hand2")
-            # The preview, for trying the two-player room, spans the row below.
+            # The preview and the experimental engine each span a row below.
             tile.grid(
-                row=index // 2,
-                column=index % 2,
+                row=index // 2 if index < 2 else index - 1,
+                column=index % 2 if index < 2 else 0,
                 columnspan=1 if index < 2 else 2,
                 sticky="nsew",
-                padx=(0 if index % 2 == 0 else self.px(8), 0),
+                padx=(self.px(8) if index == 1 else 0, 0),
                 pady=(0 if index < 2 else self.px(8), 0),
             )
             if index < 2:
@@ -351,7 +356,9 @@ class RoomWindow:
         for value, (tile, head) in self.choice.items():
             tile.configure(highlightbackground=AMBER if value == mode else LINE)
             head.configure(fg=AMBER if value == mode else TEXT)
-        self.go.configure(text="Play  →" if mode == "solo" else "Open room  →")
+        self.go.configure(
+            text="Open room  →" if mode in ("online", "local") else "Play  →"
+        )
 
     def _choose(self):
         folder = filedialog.askdirectory(
@@ -391,7 +398,7 @@ class RoomWindow:
 
     def show_opening(self):
         self._clear()
-        if self.mode == "solo":
+        if self.mode in ("solo", "engine"):
             self._heading(
                 "02   /   OPENING",
                 "Starting single player…",

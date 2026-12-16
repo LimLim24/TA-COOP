@@ -125,8 +125,9 @@ def seat_states(service):
 
 
 # How the host plays: alone on this computer, with a friend over the
-# internet, or as a two-profile preview on this computer.
-MODES = ("solo", "online", "local")
+# internet, as a two-profile preview on this computer, or (experimental) in
+# the original engine running in the browser (engine-app/serve.py).
+MODES = ("solo", "online", "local", "engine")
 
 
 class Room:
@@ -150,6 +151,8 @@ class Room:
             raise ValueError("Choose how to play.")
         if mode == "solo":
             return self._start_solo(folder, say)
+        if mode == "engine":
+            return self._start_engine(folder, say)
         online = mode == "online"
         password = "-".join(secrets.token_hex(3) for _ in range(3))
         invites = {secrets.token_urlsafe(24): seat for seat in server.SEATS}
@@ -230,6 +233,23 @@ class Room:
             # A fresh one-time link each time the browser is opened.
             open=lambda: origin + "/#launch=" + service.launch_link(),
             seats=lambda: seat_states(service),
+            solo=True,
+        )
+
+    def _start_engine(self, folder, say):
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "engine-app"))
+        import serve as engine_app
+
+        http, origin = engine_app.start(Path(folder))
+        http.service = "engine-app"  # so stop() shuts it down
+        with self.lock:
+            self.http = http
+        say("The original engine is served at " + origin)
+        return dict(
+            rows=[],
+            note="Experimental: the original engine in Chrome or Edge 137 or newer. The first start copies your archives into the browser.",
+            open=origin,
+            seats=dict,
             solo=True,
         )
 
