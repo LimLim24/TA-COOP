@@ -28,6 +28,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 import room
+from check_browser import simplified_if_refused
 
 WEB = Path(__file__).resolve().parent
 BUILD = WEB.parents[2] / "build-web"
@@ -92,6 +93,7 @@ def start(page, name, side, speed="2", fog="off"):
     page.select_option("#speed", speed)
     page.click("#start")
     expect(page.locator("#live")).to_be_visible(timeout=8000)
+    simplified_if_refused(page)
     expect(page.locator("#result")).to_contain_text("×", timeout=20000)
 
 

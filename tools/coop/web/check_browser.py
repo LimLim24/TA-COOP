@@ -247,6 +247,27 @@ SCREEN = """([x, y]) => {
 }"""
 
 
+def simplified_if_refused(page):
+    """Wait for the battle's simulation; on a made-up map the engine refuses.
+
+    The page names the refusal (app.js engineRefused) instead of switching
+    to the script rules unasked; the check then chooses the simplified
+    rules, as a player may, and the page says that the battle plays them.
+    Without the engine module the script plays at once, also said.
+    """
+    page.wait_for_function(
+        """() => document.getElementById("engineRefused").open ||
+          !document.getElementById("rulesNote").hidden ||
+          (game && game.sim && game.sim.kind === "engine" && game.sim.tick > 0)""",
+        timeout=60000,
+    )
+    if page.evaluate('document.getElementById("engineRefused").open'):
+        expect(page.locator("#engineRefusedText")).to_contain_text("did not start")
+        page.click("#scriptRules")
+        expect(page.locator("#engineRefused")).to_be_hidden()
+        expect(page.locator("#rulesNote")).to_contain_text("simplified rules")
+
+
 def place_first_structure(page):
     """Place the commander's first build menu entry beside it; return its name."""
     page.keyboard.press("Home")
@@ -406,6 +427,7 @@ def check_battles(host, guest, first="AC01", following="AC02", units=20):
         host.click("#start")
         for page in (host, guest):
             expect(page.locator("#live")).to_be_visible(timeout=8000)
+            simplified_if_refused(page)
             expect(page.locator("#result")).to_contain_text("×")
         if mode == "campaign":
             expect(guest.locator("#objective")).to_contain_text("beacon")
@@ -667,6 +689,7 @@ def check_solo(folder, wasm, chromium):
                 page.select_option("#speed", "2")
                 page.click("#start")
                 expect(page.locator("#live")).to_be_visible(timeout=8000)
+                simplified_if_refused(page)
                 expect(page.locator("#result")).to_contain_text("×", timeout=8000)
                 for hidden in ("#unmark", "#guestSeat", "#exit"):
                     expect(page.locator(hidden)).to_be_hidden()

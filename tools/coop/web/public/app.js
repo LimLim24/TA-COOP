@@ -570,6 +570,7 @@ function battleState(s) {
   el("field").classList.toggle("battling", on);
   if (!on) {
     rulesNote(false);
+    simplifiedFor = null;
     if (el("engineRefused").open) el("engineRefused").close();
     window.TaMusic?.setScene("menu");
     // The engine's match ends with the battle.
@@ -590,8 +591,12 @@ function battleState(s) {
     // made again (a resync or a restart) ends the last one's engine match
     // first, so none of its steps reach the new one.
     game?.sim?.close?.();
-    const settings = { ...s.battle.settings, seed: s.battle.seed, solo },
-      started = playBattle(mapData, settings);
+    const settings = { ...s.battle.settings, seed: s.battle.seed, solo };
+    // A battle the player chose to play with the simplified rules, after
+    // the engine refused its map, stays with them when it is made again
+    // (a resync or a restart).
+    if (simplifiedFor === battleKey(s)) settings.engine = false;
+    const started = playBattle(mapData, settings);
     game = started;
     started.sim.ready.then((ok) => {
       if (game !== started) return;
@@ -602,7 +607,7 @@ function battleState(s) {
         if (!ok && why && !why.missing)
           return engineRefused(started, why, settings);
         if (!ok) game = playBattle(mapData, { ...settings, engine: false });
-        rulesNote(game.sim.kind === "script" && settings.engine !== false);
+        rulesNote(game.sim.kind === "script");
         game.begin();
       } catch (e) {
         error(e);
@@ -612,6 +617,11 @@ function battleState(s) {
     error(e);
   }
 }
+// The battle the player chose the simplified rules for (engineRefused).
+let simplifiedFor = null;
+// The engine refuses a map whatever the seed, so the choice holds for the
+// map until the battle ends.
+const battleKey = (s) => s.selection;
 // Says, while a battle lasts, that it plays the simplified script rules
 // because the engine's simulation is not available here.
 function rulesNote(on) {
@@ -656,6 +666,7 @@ function engineRefused(started, why, settings) {
     box.close();
     if (game !== started) return;
     try {
+      if (lastState?.battle) simplifiedFor = battleKey(lastState);
       game = playBattle(mapData, { ...settings, engine: false });
       rulesNote(true);
       game.begin();
