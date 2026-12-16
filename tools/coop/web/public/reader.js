@@ -239,6 +239,33 @@ const TaReader = (() => {
         );
       },
       sound: (name) => blob(1, name),
+      // A model in one pose (reader/units.hpp paint_posed): `root` the
+      // unit's [bank, heading, pitch] and `pieces` the engine snapshot's
+      // piece words, eight a piece; the same image record, or null.
+      unitPose(object, team, samples, root, pieces) {
+        const at = x.alloc(pieces.length * 4 || 4);
+        if (!at) throw Error("The reader is out of memory.");
+        try {
+          new Int32Array(x.memory.buffer, at, pieces.length).set(pieces);
+          return image(
+            withText([object], (name, n) =>
+              x.unit_pose(
+                name,
+                n,
+                team,
+                samples,
+                root[0],
+                root[1],
+                root[2],
+                at,
+                pieces.length >> 3,
+              ),
+            ),
+          );
+        } finally {
+          x.release(at);
+        }
+      },
     };
     function blob(kind, name) {
       if (withText([name], (at, n) => x.field_blob(kind, at, n))) return null;

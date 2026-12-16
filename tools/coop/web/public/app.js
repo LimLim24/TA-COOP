@@ -280,6 +280,7 @@ async function run(clear) {
     if (d.art) return unitArt.receive(d.art);
     if (d.menuArt !== undefined) return TaMenu.art(d.menuArt);
     if (d.hudArt) return taHud.receive(d.hudArt);
+    if (d.poses) return unitArt.receivePoses(d.poses);
     if (d.picture) {
       if (d.picture.map === el("map").value) draw(d.picture);
       return;

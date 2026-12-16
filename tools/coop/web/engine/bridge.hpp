@@ -42,6 +42,8 @@
 #include "oa/test/match_services.hpp"
 #include "oa/ui/hud/player_records.hpp"
 
+#include "animation_scene.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -95,14 +97,14 @@ constexpr int32_t start_keep_contacts = 4;
 // Sizes of the snapshot's records, in 32-bit words (oa_web_snapshot).
 constexpr int32_t header_words = 12;
 constexpr int32_t player_words = 10;
-constexpr int32_t unit_words = 40;
+constexpr int32_t unit_words = 42;
 constexpr int32_t projectile_words = 12;
 constexpr int32_t feature_words = 3;
 constexpr int32_t piece_words = 8;
 constexpr int32_t route_points = 4;
 constexpr int32_t queue_entries = 4;
 constexpr int32_t pieces_per_unit = 64;
-constexpr int32_t snapshot_version = 2;
+constexpr int32_t snapshot_version = 3;
 // Bits of a unit record's state word.
 constexpr int32_t unit_frame = 1;          // a frame not yet finished
 constexpr int32_t unit_has_movement = 2;   // it has a movement object
@@ -123,6 +125,10 @@ inline std::optional<std::array<int32_t, session_rule_words>> next_skirmish_rule
 // players shown the unit and the players whose radar holds it, a bit each.
 constexpr int32_t unit_shown_word = 38;
 constexpr int32_t unit_contact_word = 39;
+// Unit record words of the unit's bank and pitch, which turn its model's
+// root piece with the heading (oa_web_snapshot).
+constexpr int32_t unit_bank_word = 40;
+constexpr int32_t unit_pitch_word = 41;
 // Bits of a sight cell in oa_web_sight.
 constexpr uint8_t sight_cell_seen = 1;   // in the player's line of sight
 constexpr uint8_t sight_cell_mapped = 2; // the player has mapped it
@@ -979,10 +985,16 @@ constexpr uint16_t scene_factory_type = 2; // 2x2 structure that builds tanks
 constexpr uint16_t scene_tank_type = 3;    // mobile unit
 constexpr std::size_t scene_type_count = 4;
 constexpr uint32_t scene_first_tick = 100;
+// The animation scene's walkers: most placed, a row's count and the map
+// pixels between two.
+constexpr int32_t animation_walker_limit = 400;
+constexpr int32_t animation_row_walkers = 20;
+constexpr int32_t animation_walker_spacing = 24;
 
 /// match.cpp's scene, field for field: a builder, a tank and a factory type
 /// on a flat 32 by 32 cell map with no game data. Its digests are the ones
-/// oa-web-match prints for the same orders on the same ticks.
+/// oa-web-match prints for the same orders on the same ticks. The animation
+/// scene is the same with the tank made the walker of animation_scene.hpp.
 struct Scene {
     formats::tnt::Map map;
     std::vector<sim::visibility_state::TerrainCell> terrain =
@@ -1008,9 +1020,11 @@ struct Scene {
     oa::test::QuietServices services;
     oa::test::EmptyScenario scenario;
     std::vector<std::string> type_names{"", "BUILDER", "FACTORY", "TANK"};
+    std::shared_ptr<formats::objects3d::Model> walker;
+    std::shared_ptr<formats::cob::CobProgram> walker_script;
     std::unique_ptr<sim::match_runtime::Match> match;
 
-    Scene() {
+    explicit Scene(bool animated = false) {
         map.attribute_width = map.attribute_height = map_cells;
         map.attributes.resize(map_cells * map_cells);
         masks[0].width = masks[0].height = 1;
@@ -1079,6 +1093,16 @@ struct Scene {
         loaded[scene_factory_type].script = factory_script;
         types[scene_factory_type].cob = reinterpret_cast<uintptr_t>(factory_script.get());
         fields[scene_factory_type].yard_mask = factory_yard;
+        if (animated) {
+            walker = coop::web::animation_scene::walker_model();
+            walker_script = coop::web::animation_scene::walker_script();
+            if (walker != nullptr) {
+                loaded[scene_tank_type].model = walker;
+                loaded[scene_tank_type].script = walker_script;
+                types[scene_tank_type].model = reinterpret_cast<uintptr_t>(walker.get());
+                types[scene_tank_type].cob = reinterpret_cast<uintptr_t>(walker_script.get());
+            }
+        }
         types[scene_tank_type].simulation.abilities =
             OA_UNIT_DEF_ABILITY_CAN_MOVE | OA_UNIT_DEF_ABILITY_CAN_PATROL;
         for (const auto mobile : {scene_builder_type, scene_tank_type})
@@ -1099,7 +1123,7 @@ struct Scene {
             masks,
             16,
             16,
-            12,
+            static_cast<uint16_t>(animated ? animation_walker_limit : 12),
             2,
             0,
             30,

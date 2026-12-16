@@ -93,6 +93,35 @@ OA_WEB_EXPORT int32_t oa_web_scene_spawn(int32_t player, int32_t type, int32_t x
     return slot != nullptr && slot->unit != nullptr ? slot->unit_index : 0;
 }
 
+/// Starts the animation scene: match.cpp's scene with its tank made the
+/// walker of animation_scene.hpp, whose script moves, turns, hides and shows
+/// its pieces, and walkers standing for player 0 in rows of
+/// animation_row_walkers, animation_walker_spacing map pixels apart.
+///
+/// @param walkers how many walkers stand, 1 to animation_walker_limit
+/// @return 0, or -1 with oa_web_error set
+OA_WEB_EXPORT int32_t oa_web_start_animation_scene(int32_t walkers) {
+    session.clear();
+    session.error.clear();
+    session.scene = std::make_unique<Scene>(true);
+    if (session.scene->walker == nullptr)
+        return fail("the walker's model does not load");
+    if (const char* fault = session.scene->match->fault())
+        return fail(fault);
+    session.types = session.scene->types;
+    session.begin(*session.scene->match, session.scene->type_names);
+    walkers = std::clamp<int32_t>(walkers, 1, animation_walker_limit);
+    for (int32_t walker = 0; walker < walkers; ++walker)
+        if (oa_web_scene_spawn(
+                0,
+                scene_tank_type,
+                animation_walker_spacing * (1 + walker % animation_row_walkers),
+                animation_walker_spacing * (1 + walker / animation_row_walkers)
+            ) == 0)
+            return fail("cannot place a walker");
+    return 0;
+}
+
 /// Starts a campaign mission from the open folder.
 ///
 /// @param campaign the campaign's name as the game lists it ("Arm Campaign"),
@@ -534,8 +563,12 @@ OA_WEB_EXPORT int32_t oa_web_map_height() {
 /// standing move order, the factory building it (0 none), its self-destruct
 /// count, the head order's kind and target, route points, up to
 /// route_points (x, z), factory queue entries, up to queue_entries (type,
-/// count), pieces, the first piece's index and their count, and the head
-/// order's first parameter (the type a builder builds) and phase.
+/// count), pieces, the first piece's index and their count, the head
+/// order's first parameter (the type a builder builds) and phase, the
+/// players shown the unit and the players whose radar or sonar holds it (a
+/// bit a player), and the unit's bank and pitch (65536 a turn), which with
+/// the heading turn its model's root piece (update_model_transforms of
+/// src/present/model).
 /// Then per shot (projectile_words): x, y, z, velocity x and z (16.16 a
 /// tick), owner, target x and z, its weapon (oa_web_weapon_key), where it
 /// was fired (x and z) and the game tick it was fired at.
@@ -671,6 +704,8 @@ OA_WEB_EXPORT const int32_t* oa_web_snapshot(int32_t flags) {
                 ++points;
             }
         }
+        word[unit_bank_word] = unit.bank;
+        word[unit_pitch_word] = unit.pitch;
         word[17] = points;
         word[25] = entries;
         word[34] = 0;

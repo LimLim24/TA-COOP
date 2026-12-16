@@ -29,6 +29,8 @@ includes="$includes -Isrc/formats/tdf/include -Isrc/formats/gaf/include -Isrc/fo
 includes="$includes -Isrc/sim/map-runtime/include -Isrc/data/unit-definitions/include
   -Isrc/sim/visibility-state/include -Isrc/audio/include -Isrc/data/defs/include
   -Isrc/data/limits/include -Isrc/data/match-rules/include"
+# The posed models' transforms: the engine's model instance.
+includes="$includes -Isrc/sim/model-runtime/include"
 # The reader and the engine sources it is made of: the archive reader, its
 # two decoders, and the map and description parsers.
 reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
@@ -36,7 +38,8 @@ reader="$web/reader/mounts.cpp $web/reader/map_picture.cpp
   src/formats/tnt/src/tnt.cpp src/formats/ota/src/ota.cpp
   $web/reader/units.cpp src/formats/tdf/src/tdf.cpp src/formats/tdf/src/number.cpp
   src/formats/gaf/src/gaf.cpp src/formats/objects3d/src/three_do.cpp src/present/src/pcx.cpp
-  src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp"
+  src/present/src/surface.cpp src/base/game-math/src/math.cpp src/base/game-math/src/extended.cpp
+  src/sim/model-runtime/src/instance.cpp"
 # The main menu's art: its layout, sprites, background and caption font,
 # with the parsers the units reader already brings.
 includes="$includes -Isrc/formats/fnt/include"
@@ -71,7 +74,10 @@ compile_c() { # folder, compiler arguments..., then the sources after --
 compile_c "$out/zlib-wasm" -target wasm32-wasi -Oz -- $inflate
 # $web/single stands in for the engine's lock, which one worker never
 # contends for; it is on no native build's include path.
-"$python" -m ziglang c++ -target wasm32-wasi -mexec-model=reactor -std=c++20 -Oz -Wl,--strip-all \
+# No product and sum is fused, so that every build places and draws a posed
+# model's points alike.
+"$python" -m ziglang c++ -target wasm32-wasi -mexec-model=reactor -std=c++20 -Oz -ffp-contract=off \
+  -Wl,--strip-all \
   -I"$web/single" $includes "$web/reader/wasm.cpp" $reader $hud "$out"/zlib-wasm/*.o -o "$out/reader.wasm"
 
 if [ "${1:-}" = "--native" ]; then
@@ -79,7 +85,7 @@ if [ "${1:-}" = "--native" ]; then
   # The native programs take the engine's own lock. Sections no call reaches
   # are dropped, such as the font and picture loaders that need the engine's
   # whole asset store and screen.
-  native="-std=c++20 -O2 -pthread -ffunction-sections -Wl,--gc-sections -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
+  native="-std=c++20 -O2 -ffp-contract=off -pthread -ffunction-sections -Wl,--gc-sections -Isrc/base/threads/include -Isrc/base/float-precision/include $includes"
   threads="src/base/threads/src/threads.cpp src/base/float-precision/src/float_precision.cpp"
   "$python" -m ziglang c++ $native "$web/reader/native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-native"
@@ -98,6 +104,9 @@ if [ "${1:-}" = "--native" ]; then
   # The units reader for this machine, for tools/coop/web/check_units.py.
   "$python" -m ziglang c++ $native "$web/reader/units_native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-units"
+  # The posed models for this machine, for tools/coop/web/check_animation.py.
+  "$python" -m ziglang c++ $native "$web/reader/poses_native.cpp" $reader $threads \
+    "$out"/zlib-native/*.o -o "$out/reader-poses"
   "$python" -m ziglang c++ $native "$web/reader/units_fixture.cpp" src/formats/hpi/archive.cpp \
     src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
     src/base/bytes/src/bytes.cpp src/present/src/pcx.cpp src/present/src/surface.cpp $threads \

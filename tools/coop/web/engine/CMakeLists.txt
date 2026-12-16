@@ -110,8 +110,10 @@ target_include_directories(oa-web-campaign-ui PUBLIC "${oa_root}/src/ui/campaign
   PRIVATE "${oa_root}/src/ui/gui-layout/include")
 target_link_libraries(oa-web-campaign-ui PUBLIC oa-core-types oa-data-campaign oa-base-text
   oa-options)
-add_library(oa-web-bridge-objects OBJECT bridge.cpp campaign.cpp saves.cpp)
-target_include_directories(oa-web-bridge-objects PRIVATE "${oa_root}/tests/support/include")
+add_library(oa-web-bridge-objects OBJECT bridge.cpp campaign.cpp saves.cpp animation_scene.cpp)
+# The animation scene's walker is the units fixture's (../reader).
+target_include_directories(oa-web-bridge-objects PRIVATE "${oa_root}/tests/support/include"
+  "${CMAKE_CURRENT_LIST_DIR}/../reader")
 target_link_libraries(oa-web-bridge-objects PUBLIC oa-sim-match-runtime-mission-units
   oa-sim-state-hash oa-sim-map-runtime oa-sim-ai oa-data-defs-assets oa-data-campaign-assets
   oa-data-mission-types oa-formats-hpi oa-formats-gaf oa-formats-ota oa-web-player-records
@@ -133,6 +135,10 @@ else()
   # (bridge_main.cpp), so the Wasm build can be held to it.
   add_executable(oa-web-bridge bridge_main.cpp)
   target_link_libraries(oa-web-bridge PRIVATE oa-web-bridge-objects)
+  # The animation scene's pieces each tick (animation_main.cpp), which the
+  # Wasm build's must equal (check_animation.cjs).
+  add_executable(oa-web-animation animation_main.cpp)
+  target_link_libraries(oa-web-animation PRIVATE oa-web-bridge-objects)
 endif()
 
 # A made-up campaign of two missions that the bridge starts with no game

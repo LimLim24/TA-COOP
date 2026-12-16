@@ -145,6 +145,21 @@ another machine would skip them in every browser alike, so the seating
 changes no result between the browsers; it keeps the guest's units under
 the same rules as the host's.
 
+**Animated units.** On the engine, units are drawn as their unit scripts
+pose them: legs walk, turrets and arms aim and recoil, factory doors and
+cranes open, nanolathes turn, aircraft bank, and pieces a script hides, such
+as muzzle flashes, show only while the script shows them. Each snapshot
+carries every unit's piece translations, rotations and flags and its bank,
+heading and pitch; the reader draws the model in that pose
+(`reader/units.hpp` `paint_posed`) with the engine's own transform rebuild
+(`src/sim/model-runtime`) and the projection of its model drawing
+(`src/present/model`), and `public/units.js` keeps one picture for each
+distinct pose, asking only for units on screen. A far view asks for fewer,
+coarser pictures. `check_animation.py` holds the poses and pictures of a
+made-up animated walker to the native build and plays it in headless
+Chrome. The simplified rules still draw the models still, in sixteen
+headings.
+
 **Compatibility.** The script rules stay simplified and do not match the engine:
 units move in straight lines with no pathfinding, collisions, terrain
 height or water; every shot hits, with an area of effect on enemies only;

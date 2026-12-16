@@ -34,7 +34,8 @@ mode=${1:-both}
 
 if [ "$mode" != "--wasm-only" ]; then
   cmake -S "$source_dir" -B build-web/engine-native -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build build-web/engine-native --target oa-web-match oa-web-mission oa-web-bridge oa-web-campaign-fixture --parallel "$jobs"
+  cmake --build build-web/engine-native --target oa-web-match oa-web-mission oa-web-bridge \
+    oa-web-campaign-fixture oa-web-animation --parallel "$jobs"
 fi
 [ "$mode" = "--native-only" ] && exit 0
 

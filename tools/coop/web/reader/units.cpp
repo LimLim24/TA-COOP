@@ -6,6 +6,7 @@
 #include "oa/formats/objects3d.hpp"
 #include "oa/formats/tdf.hpp"
 #include "oa/present/pcx.hpp"
+#include "oa/sim/model_runtime/instance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -145,6 +146,9 @@ constexpr double heading_turns[heading_limit][2] = {
 constexpr int32_t lit_shade = 256;
 /// Shade of a face turned away from the light, of 256.
 constexpr int32_t unlit_shade = 150;
+/// The colour of a face whose texture is missing (missing_texture_color of
+/// src/present/model).
+constexpr uint8_t missing_texture_colour = 0xd1;
 
 std::string lower(std::string_view text) {
     std::string out(text);
@@ -582,6 +586,7 @@ base::bytes::Decoded<Rgba> cursor_picture(const Mounts& mounts, std::string_view
 void ModelPainter::forget() noexcept {
     loaded_ = false;
     sequences_.clear();
+    posed_.clear();
 }
 
 void ModelPainter::load(const Mounts& mounts) {
@@ -682,6 +687,59 @@ void fill_triangle(
             depth[at] = static_cast<float>(z);
             std::memcpy(&rgba[at * 4], pixel, 4);
         }
+}
+
+/// Fills one triangle as fill_triangle does, faster: the edge weights are
+/// stepped along each row rather than worked out again for every pixel, and
+/// the area is divided once. For posed models, drawn many times a second.
+template <typename Colour>
+void fill_triangle_stepped(
+    const Point& a,
+    const Point& b,
+    const Point& c,
+    uint32_t width,
+    uint32_t height,
+    std::vector<float>& depth,
+    std::vector<uint8_t>& rgba,
+    Colour&& colour
+) {
+    const double area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (std::fabs(area) < 1e-9)
+        return;
+    const double inverse = 1.0 / area;
+    const int32_t left = std::max(0, static_cast<int32_t>(std::floor(std::min({a.x, b.x, c.x}))));
+    const int32_t right = std::min(
+        static_cast<int32_t>(width) - 1, static_cast<int32_t>(std::ceil(std::max({a.x, b.x, c.x})))
+    );
+    const int32_t top = std::max(0, static_cast<int32_t>(std::floor(std::min({a.y, b.y, c.y}))));
+    const int32_t bottom = std::min(
+        static_cast<int32_t>(height) - 1, static_cast<int32_t>(std::ceil(std::max({a.y, b.y, c.y})))
+    );
+    if (left > right || top > bottom)
+        return;
+    // Each weight is linear in the pixel's column: w = start + column * step.
+    const double step0 = (b.y - c.y) * inverse;
+    const double step1 = (c.y - a.y) * inverse;
+    for (int32_t y = top; y <= bottom; ++y) {
+        const double py = y + 0.5;
+        const double px = left + 0.5;
+        double w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) * inverse;
+        double w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) * inverse;
+        std::size_t at = static_cast<std::size_t>(y) * width + static_cast<std::size_t>(left);
+        for (int32_t x = left; x <= right; ++x, ++at, w0 += step0, w1 += step1) {
+            const double w2 = 1.0 - w0 - w1;
+            if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6)
+                continue;
+            const double z = w0 * a.depth + w1 * b.depth + w2 * c.depth;
+            if (z < depth[at])
+                continue;
+            uint8_t pixel[4];
+            if (!colour(w0 * a.u + w1 * b.u + w2 * c.u, w0 * a.v + w1 * b.v + w2 * c.v, pixel))
+                continue;
+            depth[at] = static_cast<float>(z);
+            std::memcpy(&rgba[at * 4], pixel, 4);
+        }
+    }
 }
 
 /// Whether a piece is one a unit's script hides when the unit is made: a
@@ -870,6 +928,267 @@ base::bytes::Decoded<Rgba> ModelPainter::paint(
             frame.end(),
             out.rgba.begin() + static_cast<std::ptrdiff_t>(heading) * frame_width * frame_height * 4
         );
+    }
+    return out;
+}
+
+// A model's pieces as paint_posed draws them. The instance is the engine's
+// own (src/sim/model-runtime), made in the model file's piece order; a pose
+// names its pieces by model object, so the engine's script order does not
+// matter here.
+struct ModelPainter::Posed {
+    /// One face the model draws: a texture over four corners, or a colour.
+    struct Face {
+        std::vector<uint16_t> corners; ///< the object's vertex indices
+        const Sequence* texture{};     ///< null for a coloured face
+        uint8_t colour{};
+    };
+
+    std::shared_ptr<const objects3d::Model> model;
+    sim::model_runtime::Instance instance;
+    std::vector<std::vector<Face>> faces; ///< by model object
+    std::vector<uint32_t> piece_of;       ///< the instance's piece of each object
+    std::vector<uint16_t> rest_flags;     ///< each piece's flags as made
+    DecodeCode failure{};                 ///< why it cannot be drawn, when model is null
+};
+
+base::bytes::Decoded<Rgba> ModelPainter::paint_posed(
+    const Mounts& mounts,
+    std::string_view object,
+    uint8_t team,
+    uint32_t samples,
+    std::array<int16_t, 3> root,
+    std::span<const int32_t> pieces
+) {
+    if (!plain_name(object))
+        return DecodeError{DecodeCode::not_found, 0, "not a model name"};
+    if (pieces.size() % pose_piece_words != 0 ||
+        pieces.size() / pose_piece_words > pose_piece_limit)
+        return DecodeError{DecodeCode::out_of_range, 0, "the pose's pieces do not fit"};
+    samples = std::clamp<uint32_t>(samples, 1, sample_limit);
+    if (!loaded_)
+        load(mounts);
+
+    const std::string key = lower(object);
+    auto found = posed_.find(key);
+    if (found == posed_.end()) {
+        if (posed_.size() >= posed_model_limit)
+            posed_.clear();
+        auto posed = std::make_shared<Posed>();
+        const auto bytes = read_whole(mounts, "objects3d/" + key + ".3do", binary_byte_limit);
+        auto model = objects3d::load_3do(
+            bytes ? std::as_bytes(std::span(*bytes)) : std::span<const std::byte>()
+        );
+        if (!bytes) {
+            posed->failure = DecodeCode::not_found;
+        } else if (!model.ok()) {
+            posed->failure = DecodeCode::malformed;
+        } else {
+            std::shared_ptr<const objects3d::Model> shared =
+                std::make_shared<objects3d::Model>(std::move(*model.value));
+            if (sim::model_runtime::model_hierarchy_error(shared) != nullptr) {
+                posed->failure = DecodeCode::malformed;
+            } else {
+                posed->model = shared;
+                posed->instance = sim::model_runtime::make_instance(shared, 0, {});
+            }
+        }
+        if (posed->model) {
+            const auto& objects = posed->model->objects;
+            posed->faces.resize(objects.size());
+            posed->piece_of.assign(objects.size(), sim::model_runtime::kNoPiece);
+            const auto states = posed->instance.pieces();
+            for (uint32_t piece = 0; piece < states.size(); ++piece) {
+                if (states[piece].object_index < objects.size())
+                    posed->piece_of[states[piece].object_index] = piece;
+                posed->rest_flags.push_back(states[piece].flags);
+            }
+            for (std::size_t o = 0; o < objects.size(); ++o) {
+                const auto& primitives = objects[o].primitives;
+                // The engine leaves out an object's selection primitive, or its
+                // first primitive when the one named is not there
+                // (prepare_model of src/present/model).
+                std::size_t skipped = primitives.size();
+                const int32_t selection = objects[o].selection_primitive;
+                if (selection != -1 && !primitives.empty())
+                    skipped =
+                        selection >= 0 && static_cast<std::size_t>(selection) < primitives.size()
+                            ? static_cast<std::size_t>(selection)
+                            : 0;
+                for (std::size_t i = 0; i < primitives.size(); ++i) {
+                    const auto& primitive = primitives[i];
+                    if (i == skipped || primitive.vertex_indices.size() < 3)
+                        continue;
+                    Posed::Face face;
+                    face.corners = primitive.vertex_indices;
+                    if (!primitive.texture_name.empty()) {
+                        const auto texture = sequences_.find(lower(primitive.texture_name));
+                        if (texture == sequences_.end() || texture->second.frames.empty())
+                            face.colour = missing_texture_colour;
+                        else if (primitive.vertex_indices.size() != 4)
+                            continue;
+                        else
+                            face.texture = &texture->second;
+                    } else if (primitive.is_colored != 0) {
+                        face.colour = static_cast<uint8_t>(primitive.color_index);
+                    } else {
+                        continue;
+                    }
+                    posed->faces[o].push_back(std::move(face));
+                }
+            }
+        }
+        found = posed_.emplace(key, std::move(posed)).first;
+    }
+    Posed& posed = *found->second;
+    if (!posed.model)
+        return DecodeError{posed.failure, 0, "the model cannot be drawn"};
+
+    // The pose: every piece as the model file places it, then the pieces
+    // the pose names, by their model object.
+    const auto states = posed.instance.pieces();
+    for (std::size_t piece = 0; piece < states.size(); ++piece) {
+        states[piece].translation = {};
+        states[piece].rotation = {};
+        states[piece].flags = posed.rest_flags[piece];
+    }
+    for (std::size_t at = 0; at < pieces.size(); at += pose_piece_words) {
+        const auto object_index = static_cast<uint32_t>(pieces[at + 7]);
+        if (object_index >= posed.piece_of.size() ||
+            posed.piece_of[object_index] == sim::model_runtime::kNoPiece)
+            continue;
+        auto& state = states[posed.piece_of[object_index]];
+        state.translation = {pieces[at], pieces[at + 1], pieces[at + 2]};
+        state.rotation = {
+            static_cast<int16_t>(pieces[at + 3]),
+            static_cast<int16_t>(pieces[at + 4]),
+            static_cast<int16_t>(pieces[at + 5])
+        };
+        state.flags = static_cast<uint16_t>(pieces[at + 6]);
+    }
+    // The root turns by the unit's bank, heading and pitch, as
+    // update_model_transforms of src/present/model turns it.
+    posed.instance.rebuild_transforms({root[0], root[1], root[2]});
+
+    // The picture's extent: the visible pieces' points, projected.
+    const double scale = static_cast<double>(samples) / 65536.0;
+    const auto column = [&](const objects3d::FixedVector3& v) { return v.x * scale; };
+    const auto row = [&](const objects3d::FixedVector3& v) {
+        return (-static_cast<double>(v.z) - static_cast<double>(v.y) / 2) * scale;
+    };
+    double left = 0, right = 0, top = 0, bottom = 0;
+    for (const auto& state : states) {
+        if ((state.flags & static_cast<uint16_t>(sim::model_runtime::PieceFlag::visible)) == 0)
+            continue;
+        for (const auto& v : state.transformed_vertices) {
+            left = std::min(left, column(v));
+            right = std::max(right, column(v));
+            top = std::min(top, row(v));
+            bottom = std::max(bottom, row(v));
+        }
+    }
+    const double reach = static_cast<double>(posed_reach_limit) * samples;
+    if (-left > reach || right > reach || -top > reach || bottom > reach)
+        return DecodeError{DecodeCode::limit_exceeded, 0, "the model is too large to draw"};
+    Rgba out;
+    out.origin_x = static_cast<int32_t>(std::ceil(-left)) + 1;
+    out.origin_y = static_cast<int32_t>(std::ceil(-top)) + 1;
+    out.width = static_cast<uint32_t>(out.origin_x + static_cast<int32_t>(std::ceil(right)) + 2);
+    out.height = static_cast<uint32_t>(out.origin_y + static_cast<int32_t>(std::ceil(bottom)) + 2);
+    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height * 4, 0);
+    std::vector<float> depth(
+        static_cast<std::size_t>(out.width) * out.height, -std::numeric_limits<float>::infinity()
+    );
+
+    // The light comes from the upper left, above the viewer: up the map is
+    // +z in the model's space here, and the viewer looks from -z.
+    const double light[3] = {-0.45, 0.8, -0.4};
+    std::vector<Point> points;
+    for (const auto& state : states) {
+        if ((state.flags & static_cast<uint16_t>(sim::model_runtime::PieceFlag::visible)) == 0 ||
+            state.object_index >= posed.faces.size())
+            continue;
+        const auto& vertices = state.transformed_vertices;
+        for (const Posed::Face& face : posed.faces[state.object_index]) {
+            bool inside = true;
+            for (const uint16_t corner : face.corners)
+                inside = inside && corner < vertices.size();
+            if (!inside)
+                continue;
+            const auto& p0 = vertices[face.corners[0]];
+            const auto& p1 = vertices[face.corners[1]];
+            const auto& p2 = vertices[face.corners[2]];
+            const double ax = (static_cast<double>(p1.x) - p0.x) / 65536.0;
+            const double ay = (static_cast<double>(p1.y) - p0.y) / 65536.0;
+            const double az = (static_cast<double>(p1.z) - p0.z) / 65536.0;
+            const double bx = (static_cast<double>(p2.x) - p0.x) / 65536.0;
+            const double by = (static_cast<double>(p2.y) - p0.y) / 65536.0;
+            const double bz = (static_cast<double>(p2.z) - p0.z) / 65536.0;
+            double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            const double length = std::sqrt(nx * nx + ny * ny + nz * nz);
+            int32_t shade = lit_shade;
+            if (length > 1e-9) {
+                nx /= length;
+                ny /= length;
+                nz /= length;
+                // Faces are lit on either side, as a quad may wind either way.
+                const double lit = std::fabs(nx * light[0] + ny * light[1] + nz * light[2]);
+                shade = unlit_shade + static_cast<int32_t>((lit_shade - unlit_shade) * lit);
+            }
+            const Texture* texture = nullptr;
+            if (face.texture != nullptr) {
+                const auto& frames = face.texture->frames;
+                texture =
+                    &frames
+                        [face.texture->team ? std::min<std::size_t>(team, frames.size() - 1) : 0];
+                if (texture->pixels.empty())
+                    continue;
+            }
+            points.clear();
+            for (std::size_t i = 0; i < face.corners.size(); ++i) {
+                const auto& v = vertices[face.corners[i]];
+                Point q;
+                q.x = out.origin_x + column(v);
+                q.y = out.origin_y + row(v);
+                // Nearer the viewer is higher: every point of one pixel lies
+                // on one line of sight, along which the height grows.
+                q.depth = static_cast<double>(v.y) / 65536.0;
+                if (texture != nullptr) {
+                    q.u = (i == 1 || i == 2) ? texture->width - 1 : 0;
+                    q.v = (i == 2 || i == 3) ? texture->height - 1 : 0;
+                }
+                points.push_back(q);
+            }
+            const auto colour = [&](double u, double v, uint8_t* pixel) {
+                uint8_t index = face.colour;
+                if (texture != nullptr) {
+                    const auto tu = static_cast<uint32_t>(
+                        std::clamp(u + 0.5, 0.0, static_cast<double>(texture->width - 1))
+                    );
+                    const auto tv = static_cast<uint32_t>(
+                        std::clamp(v + 0.5, 0.0, static_cast<double>(texture->height - 1))
+                    );
+                    index = texture->pixels[tv * texture->width + tu];
+                }
+                for (int c = 0; c < 3; ++c)
+                    pixel[c] = static_cast<uint8_t>(
+                        std::min(255, palette_[index * 4 + c] * shade / lit_shade)
+                    );
+                pixel[3] = 255;
+                return true;
+            };
+            for (std::size_t i = 1; i + 1 < points.size(); ++i)
+                fill_triangle_stepped(
+                    points[0],
+                    points[i],
+                    points[i + 1],
+                    out.width,
+                    out.height,
+                    depth,
+                    out.rgba,
+                    colour
+                );
+        }
     }
     return out;
 }

@@ -161,6 +161,7 @@ onmessage = async ({ data }) => {
       } catch {}
       postMessage({ menuArt: art }, art ? [art.pixels.buffer] : []);
     } else if (data.art) art(data.art);
+    else if (data.poses) await poses(data.poses);
     else if (data.frame) {
       if (terrain?.map === data.map) terrain.render(data.frame);
     } else if (data.map !== undefined) picture(data.map);
@@ -385,4 +386,41 @@ function battlefield(map) {
     metal[i] = pair === "--" ? -1 : parseInt(pair, 16);
   }
   return { ...field, metal, effects };
+}
+// Models in the poses the engine's unit scripts left them in (units.js
+// asks): each drawn by the reader and answered as an ImageBitmap, or null.
+async function poses(want) {
+  const answers = [];
+  for (const pose of want.list) {
+    let image = null;
+    try {
+      if (reader)
+        image = reader.unitPose(
+          pose.object,
+          pose.team,
+          pose.samples,
+          pose.root,
+          pose.pieces,
+        );
+    } catch (e) {
+      if (e instanceof WebAssembly.RuntimeError) throw e;
+    }
+    answers.push({
+      key: pose.key,
+      image:
+        image && image.width && image.height
+          ? {
+              originX: image.originX,
+              originY: image.originY,
+              bitmap: await createImageBitmap(
+                new ImageData(image.rgba, image.width, image.height),
+              ),
+            }
+          : null,
+    });
+  }
+  postMessage(
+    { poses: { serial: want.serial, answers } },
+    answers.flatMap((a) => (a.image ? [a.image.bitmap] : [])),
+  );
 }

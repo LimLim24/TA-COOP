@@ -139,6 +139,14 @@ function decodeEngineSnapshot(words) {
       // sonar holds it (bridge.cpp unit_shown_word, unit_contact_word).
       shownTo: words[at + 38],
       contactOf: words[at + 39],
+      // The model's root turn, 65536 a turn: bank, heading and pitch
+      // (bridge.cpp unit_bank_word, unit_pitch_word).
+      root: [words[at + 40], words[at + 6], words[at + 41]],
+      // The pieces' words as the snapshot holds them, for units.js.
+      poseWords: words.subarray(
+        piecesAt + words[at + 34] * PIECE,
+        piecesAt + (words[at + 34] + words[at + 35]) * PIECE,
+      ),
       route,
       factory,
       pieces,
@@ -180,6 +188,9 @@ function engineInterface(module) {
   const api = {
     open: call("oa_web_open", "number", ["string"]),
     startScene: call("oa_web_start_scene", "number", []),
+    startAnimationScene: call("oa_web_start_animation_scene", "number", [
+      "number",
+    ]),
     sceneSpawn: call("oa_web_scene_spawn", "number", [
       "number",
       "number",
@@ -280,6 +291,9 @@ function engineInterface(module) {
     // The folder the archives are in, as the module's file system sees it.
     open: (folder) => api.open(folder),
     startScene: () => check(api.startScene()),
+    // The scene with walkers whose script animates them (bridge.cpp).
+    startAnimationScene: (walkers = 2) =>
+      check(api.startAnimationScene(walkers)),
     sceneSpawn: (player, type, x, z) => api.sceneSpawn(player, type, x, z),
     startMission: ({ campaign, mission = "", difficulty = 1, seed, flags }) =>
       check(api.startMission(campaign, mission, difficulty, seed >>> 0, flags)),
@@ -639,7 +653,7 @@ function engineWorker(archives, get, reply) {
         host = null;
         const engine = await load();
         const setup = request.setup;
-        if (setup.kind !== "scene")
+        if (setup.kind !== "scene" && setup.kind !== "animation")
           engine.open(mountEngineArchives(engine.module, archives()));
         if (setup.kind === "mission") engine.startMission(setup);
         else if (setup.kind === "campaign") engine.startCampaign(setup);
@@ -647,7 +661,9 @@ function engineWorker(archives, get, reply) {
         else if (setup.kind === "skirmish") {
           if (setup.rules) engine.skirmishRules(setup.rules);
           engine.startSkirmish(setup);
-        } else engine.startScene();
+        } else if (setup.kind === "animation")
+          engine.startAnimationScene(setup.walkers);
+        else engine.startScene();
         host = engine;
         const names = engine.typeNames();
         plan = {

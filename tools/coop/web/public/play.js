@@ -37,6 +37,10 @@ const SYMBOL_SCALE = 0.3;
 // how long an order it refused waits before it is sent again.
 const ORDER_LIMIT = "Order limit reached.";
 const ORDER_RETRY_MS = 120;
+// Below this many, the engine's posed models are drawn at one sample a map
+// pixel and each unit's picture is renewed at most this often (ms).
+const POSE_NEAR_SCALE = 1;
+const POSE_FAR_EVERY = 500;
 
 function playBattle(p, c) {
   const sim = makeSimulation(p, c),
@@ -44,6 +48,8 @@ function playBattle(p, c) {
     team = sim.team(i),
     // Features, metal, effects, sounds and the unit panel (fx.js).
     field = battlefieldView(p, sim, i, p.scenario.catalog, c.difficulty);
+  // The engine's snapshots carry the pieces its unit scripts pose.
+  sim.wantPieces = true;
   // Orders reach the simulation only through the server's log, at the tick
   // it stamps; see lockstep.js.
   // The kind field says which simulation plays; `engine: false` only asks
@@ -877,6 +883,21 @@ function playBattle(p, c) {
   // null when it is to be drawn as a symbol.
   function sprite(u, scale) {
     if (symbols || scale < SYMBOL_SCALE || !u.t.known) return null;
+    // On the engine, the model as the unit's script poses it (units.js),
+    // the headings below until its first picture comes.
+    if (u.engine?.poseWords) {
+      const far = scale < POSE_NEAR_SCALE;
+      const posed = unitArt.pose(
+        u.id,
+        u.t.object,
+        teamFrame(u),
+        u.engine,
+        far ? 1 : 2,
+        far ? POSE_FAR_EVERY : 0,
+        performance.now(),
+      );
+      if (posed) return { posed };
+    }
     const art = unitArt.model(u.t.object, teamFrame(u));
     if (!art) return null;
     const turn = u.speed ? Math.atan2(-u.dx, u.dy) : 0;
@@ -949,6 +970,9 @@ function playBattle(p, c) {
     const extractor = placing && hovered && sim.typeOf(placing).extracts;
     field.under(ctx, v, !!extractor);
     match.models = 0;
+    match.posed = 0;
+    if (sim.kind === "engine")
+      unitArt.keepPosesOf(new Set(sim.units.map((u) => u.id)));
     // Buildings first, then units on the ground, then aircraft.
     const shown = seen(),
       chosenIds = new Set(ids);
@@ -977,22 +1001,34 @@ function playBattle(p, c) {
         ((Math.max(...u.t.footprint) * 16) / 2) * v.scale,
       );
       if (drawn) {
-        const { art, heading } = drawn;
-        const fw = art.canvas.width,
-          fh = art.canvas.height / unitArt.HEADINGS,
-          k = v.scale / unitArt.SAMPLES;
+        const { art, heading, posed } = drawn;
         if (!u.done) ctx.globalAlpha = 0.35 + 0.5 * u.progress;
-        ctx.drawImage(
-          art.canvas,
-          0,
-          heading * fh,
-          fw,
-          fh,
-          x(u) - art.originX * k,
-          y(u) - art.originY * k,
-          fw * k,
-          fh * k,
-        );
+        if (posed) {
+          match.posed++;
+          const k = v.scale / posed.samples;
+          ctx.drawImage(
+            posed.bitmap,
+            x(u) - posed.originX * k,
+            y(u) - posed.originY * k,
+            posed.bitmap.width * k,
+            posed.bitmap.height * k,
+          );
+        } else {
+          const fw = art.canvas.width,
+            fh = art.canvas.height / unitArt.HEADINGS,
+            k = v.scale / unitArt.SAMPLES;
+          ctx.drawImage(
+            art.canvas,
+            0,
+            heading * fh,
+            fw,
+            fh,
+            x(u) - art.originX * k,
+            y(u) - art.originY * k,
+            fw * k,
+            fh * k,
+          );
+        }
         match.models++;
         // A faint ring of the army's colour under the model.
         ctx.globalAlpha = 0.4;
