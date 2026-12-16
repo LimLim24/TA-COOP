@@ -9,6 +9,7 @@
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_version.h>
 
 #include <cstdint>
 #include <cstring>
@@ -291,9 +292,13 @@ void every_named_scancode() {
     }
     for (const uint16_t scancode : without) {
         OA_CHECK(scancode < SDL_SCANCODE_COUNT);
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+        // SDL names the international and language keys from 3.4.0; 3.2 leaves eight of the
+        // listed positions without a name.
         const char* name = SDL_GetScancodeName(static_cast<SDL_Scancode>(scancode));
         OA_CHECK(name != nullptr);
         OA_CHECK(name[0] != '\0');
+#endif
         OA_CHECK(keys::code_of(scancode).empty());
     }
 }
