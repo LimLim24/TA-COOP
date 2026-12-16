@@ -72,8 +72,9 @@ if(NOT TARGET oa-options)
   #   rounds each to a float; fpu computes them on the same unit as the
   #   doubles, at a double's precision, which changes the simulation's
   #   results.
-  # A build that takes /fp:strict rounds both as written already.
-  if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND NOT MSVC AND
+  # A build that takes /fp:strict rounds both as written already, and so
+  # does a WebAssembly build, whose toolchain still names the processor x86.
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND NOT MSVC AND NOT EMSCRIPTEN AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^([iI][3-6]86|[xX]86|[xX]86_64|AMD64|amd64)$")
     set(OA_X86_FLOAT "sse" CACHE STRING "How a 32-bit x86 build computes floats: sse or fpu")
     set_property(CACHE OA_X86_FLOAT PROPERTY STRINGS sse fpu)

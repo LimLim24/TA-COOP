@@ -749,6 +749,35 @@ class Runtime final : public menu::Host,
     ///     ScreenServices::quit asked for
     int run();
 
+    /// Runs what run() does before its application loop: the launch
+    /// window's release, the content waiting to open, the extension's start
+    /// and headless phases, the headless runs and self-checks, SDL's start,
+    /// the benchmark, the Revision.GPF check, the menu music and a showcase
+    /// or bench in place of the loop. run() calls it first, then
+    /// run_one_turn() until it returns false, then end_run().
+    ///
+    /// @return the exit status when the run ends here, with no loop and no
+    ///     end_run(); nothing when the loop is to run
+    [[nodiscard]] std::optional<int> begin_run();
+
+    /// Runs one turn of the application loop: a frame and the pacing after
+    /// it, or, while the application only waits for events, one wait. In a
+    /// web browser the turn never blocks: the waits for events take what is
+    /// already queued, and the page's frame clock spaces the turns
+    /// (oa::platform::end_loop_turn).
+    ///
+    /// @return false once the loop has ended, before this turn ran:
+    ///     a showcase or a bench played the run, the game was asked to
+    ///     quit, an event ended the loop or --frame-limit was reached
+    [[nodiscard]] bool run_one_turn();
+
+    /// Runs what run() does after its application loop: the inactive-loop
+    /// check's verdict, the video capture's end, the extension's shutdown
+    /// and the pointer's release.
+    ///
+    /// @return the status ScreenServices::quit asked for
+    int end_run();
+
     /// Writes the minimap movie (--minimap-movie) and the end of its track
     /// (--minimap-track) once run() has returned, taking a last frame of the
     /// match when it is still up, and prints the movie's line. main() calls
@@ -24722,6 +24751,11 @@ class Runtime final : public menu::Host,
     bool soft_restart_requested_ = false;
     // The status run() returns after the application loop (ScreenServices::quit).
     int exit_status_{};
+    // The application loop's state between its turns (run_one_turn): the
+    // frames it has run, and false once an event, a showcase or a bench has
+    // ended it.
+    std::size_t loop_frames_{};
+    bool loop_running_ = false;
     bool application_active_ = true;
 
     /// What the window being away holds: the away pause, and the ways other

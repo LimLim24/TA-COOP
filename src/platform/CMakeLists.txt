@@ -14,6 +14,11 @@ target_link_libraries(oa-platform-shims PUBLIC oa-base-threads oa-options)
 if(WIN32)
   target_link_libraries(oa-platform-shims PRIVATE psapi)
 endif()
+# The application loop's turn in a web browser (app_loop.hpp), which waits
+# for the page's next frame.
+if(EMSCRIPTEN)
+  target_sources(oa-platform-shims PRIVATE src/app_loop_browser.cpp)
+endif()
 # The system's trash (trash.hpp). macOS uses the file manager. Windows asks
 # the shell only to recycle, with no question, back to XP (and a failure on
 # Windows 9x). Linux uses the freedesktop.org trash, and iOS and Android
