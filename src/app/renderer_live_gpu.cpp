@@ -256,6 +256,16 @@ struct LightResources {
     }
 };
 
+/// Whether the SDL the program runs with can upload textures of 32-bit
+/// integer words. SDL before 3.2.6 reports them supported, then stops on
+/// its own assertion when it works out their size ("Unrecognized
+/// TextureFormat"), so there they count as missing.
+///
+/// @return true from SDL 3.2.6
+bool integer_words_uploadable() noexcept {
+    return SDL_GetVersion() >= SDL_VERSIONNUM(3, 2, 6);
+}
+
 /// The surface's format: its camera depth and visibility.
 constexpr SDL_GPUTextureFormat light_surface_format = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 
@@ -276,6 +286,7 @@ bool light_formats(LightResources& lights, SDL_GPUDevice* device) {
                 SDL_GPU_TEXTURETYPE_2D,
                 SDL_GPU_TEXTUREUSAGE_SAMPLER
             ) &&
+            integer_words_uploadable() &&
             SDL_GPUTextureSupportsFormat(
                 device,
                 SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT,
@@ -1953,6 +1964,7 @@ bool overlay_formats(OverlayResources& overlay, SDL_GPUDevice* device) {
         };
         overlay.formats_supported =
             sampled(overlay_canvas_format, SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
+            integer_words_uploadable() &&
             sampled(overlay_operations_format, SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
             sampled(overlay_words_format, SDL_GPU_TEXTUREUSAGE_SAMPLER) &&
             sampled(
