@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-only
       body {
         margin: 0;
         height: 100%;
+        overflow: hidden;
         background: #000;
         color: #ddd;
         font:
@@ -30,22 +31,72 @@ SPDX-License-Identifier: GPL-3.0-only
         inset: 0;
         display: grid;
         place-content: center;
-        gap: 12px;
+        justify-items: center;
+        gap: 14px;
+        padding: 24px;
         text-align: center;
         background: #111;
       }
-      #start[hidden] {
+      #start[hidden],
+      #start [hidden] {
         display: none;
       }
+      #start h1 {
+        margin: 0;
+        font-size: 28px;
+        letter-spacing: 0.04em;
+      }
+      #start p {
+        margin: 0;
+        max-width: 36em;
+        line-height: 1.45;
+      }
       #start button,
-      #start label {
+      #start label.button {
         font: inherit;
-        padding: 8px 16px;
+        padding: 10px 22px;
         cursor: pointer;
+        border: 1px solid #6a6;
+        border-radius: 4px;
+        background: #263;
+        color: #fff;
+      }
+      #start button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #start .small {
+        font-size: 13px;
+        color: #999;
+      }
+      #start .small button {
+        font-size: 13px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #9c9;
+        text-decoration: underline;
+      }
+      #unsupported {
+        color: #f96;
       }
       #status {
         min-height: 1.5em;
-        max-width: 40em;
+      }
+      progress {
+        width: 22em;
+        height: 10px;
+        accent-color: #6c6;
+      }
+      /* Drawn over the game when it has not shown a frame for a while: a
+         worker paints the spinner, so it turns while the game is busy. */
+      #busy {
+        position: fixed;
+        right: 18px;
+        bottom: 18px;
+        width: 220px;
+        height: 44px;
+        pointer-events: none;
       }
     </style>
   </head>
@@ -55,22 +106,47 @@ SPDX-License-Identifier: GPL-3.0-only
       tabindex="-1"
       oncontextmenu="event.preventDefault()"
     ></canvas>
+    <canvas id="busy" width="220" height="44"></canvas>
     <section id="start">
       <h1>Open Annihilation</h1>
-      <p>
-        The game plays from your own copy of Total Annihilation. Its archives
-        stay in this browser and are never sent anywhere.
+      <p id="unsupported" hidden>
+        This needs Chrome or Edge 137 or newer on a computer. Other browsers
+        cannot run the game yet.
       </p>
-      <label
-        >Choose your Total Annihilation folder
-        <input id="folder" type="file" webkitdirectory multiple hidden />
-      </label>
-      <label
-        >or choose its files
-        <input id="files" type="file" multiple hidden />
-      </label>
-      <button id="play" disabled>Play</button>
-      <p id="status">Looking for archives kept in this browser…</p>
+      <div id="choose" hidden>
+        <p>
+          The game plays from your own copy of Total Annihilation. Choose its
+          folder once: the game's files are kept in this browser and never sent
+          anywhere.
+        </p>
+        <p style="margin-top: 14px">
+          <label class="button"
+            >Choose your Total Annihilation folder
+            <input id="folder" type="file" webkitdirectory multiple hidden />
+          </label>
+        </p>
+        <p class="small" style="margin-top: 10px">
+          <label
+            >or choose its files<input id="files" type="file" multiple hidden
+          /></label>
+        </p>
+      </div>
+      <div id="ready" hidden>
+        <p>
+          <button id="play">Play</button>
+        </p>
+        <p class="small" style="margin-top: 10px">
+          <label
+            ><input id="fullscreen" type="checkbox" checked /> Full screen (lets
+            Escape and Ctrl+number reach the game; hold Escape to leave)</label
+          >
+        </p>
+        <p class="small" style="margin-top: 6px">
+          <button id="forget">Use a different folder</button>
+        </p>
+      </div>
+      <progress id="progress" hidden></progress>
+      <p id="status">Checking this browser…</p>
     </section>
     <script src="app.js"></script>
   </body>
