@@ -69,7 +69,7 @@ const skirmishSetup = (() => {
       [1, 0],
     ],
     computers = [["CORE", 2, 1]];
-  const chosen = { metal: 1000, energy: 1000, mapping: 1, los: 1 };
+  const chosen = { adaptive: 1, metal: 1000, energy: 1000, mapping: 1, los: 1 };
   let node = null,
     home = null,
     drawnFor = "";
@@ -145,6 +145,7 @@ const skirmishSetup = (() => {
     settings.skirmish = {
       players: all.slice(0, humans()),
       ai: all.slice(humans()),
+      adaptive: !!chosen.adaptive,
       metal: chosen.metal,
       energy: chosen.energy,
       los: fogOn() ? chosen.los : 0,
@@ -385,6 +386,16 @@ const skirmishSetup = (() => {
       why = problem();
     const controls = make("div", { className: "rules" });
     controls.append(
+      rule(
+        "setupAI",
+        "Computer style",
+        [
+          [1, "Adaptive"],
+          [0, "Classic"],
+        ],
+        "adaptive",
+        !computers.length,
+      ),
       rule("setupMetal", "Metal", amounts, "metal"),
       rule("setupEnergy", "Energy", amounts, "energy"),
       rule("setupMapping", "Mapping", RULES.mapping, "mapping", !fog),

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
-importScripts("/reader.js", "/engine_host.js");
+importScripts("/reader.js", "/opponent.js", "/engine_host.js");
 let inviteHeaders = {};
 async function get(path) {
   const response = await fetch(path, { headers: inviteHeaders });

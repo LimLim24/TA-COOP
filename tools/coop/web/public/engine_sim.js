@@ -309,6 +309,22 @@ function engineSimulation(p, c, post) {
     typeof seat === "string" ? (seatPlayer[seat] ?? -1) : armies.indexOf(0);
   const plan = {
     seatPlayer,
+    // Send the same definitions once to each worker, never per frame.
+    opponent:
+      setup.kind === "skirmish" && c.mode === "skirmish" && c.skirmish?.adaptive
+        ? {
+            players: setup.seats.flatMap((s, i) => (s.status === 2 ? [i] : [])),
+            difficulty: c.difficulty,
+            limit: c.limit,
+            fog: c.fog,
+            types: Object.fromEntries(
+              Object.keys(p.scenario.catalog.units).map((name) => [
+                name.toLowerCase(),
+                typeOf(name),
+              ]),
+            ),
+          }
+        : null,
     team: armies.map((army) => team(army)),
     width: p.world.width,
     height: p.world.height,

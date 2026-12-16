@@ -618,6 +618,73 @@ function engineOrdersFor(order, state, plan) {
   return out;
 }
 
+// Use the same order API as the players. The native AI still manages
+// expansion, construction, repairs and its normal production queues.
+function engineOpponent(plan, names, host) {
+  const { players, difficulty, limit, fog, types } = plan.opponent;
+  const controller = adaptiveOpponent(
+    plan.width,
+    plan.height,
+    difficulty,
+    limit,
+  );
+  const typeOf = (name) => types[String(name).toLowerCase()];
+  const defs = names.map(typeOf);
+  return (tick, current) => {
+    if (!controller.due(tick) || !players.length) return;
+    const state = current || host.snapshot(0);
+    const units = [];
+    for (const u of state.units) {
+      const t = defs[u.type];
+      if (!t?.known || u.health <= 0) continue;
+      units.push({
+        id: u.id,
+        owner: u.owner,
+        x: u.x,
+        y: u.y,
+        t,
+        hp: u.health,
+        max: u.maxHealth,
+        done: !u.frame,
+        busy: !!u.factory.length,
+        shown: u.shownTo,
+      });
+    }
+    for (const player of players) {
+      const own = units.filter((u) => u.owner === player);
+      if (!own.length) continue;
+      const seen = units.filter(
+        (u) =>
+          plan.team[u.owner] !== undefined &&
+          plan.team[u.owner] !== plan.team[player] &&
+          (!fog || u.shown & (1 << player)),
+      );
+      controller.decide(
+        tick,
+        player,
+        own,
+        seen,
+        state.players[player],
+        typeOf,
+        (u, op, to) => {
+          const type = op === "factoryadd" ? plan.types[to.name] : 0;
+          if (op === "factoryadd" && !type) return;
+          host.order(
+            player,
+            ENGINE_ORDERS[op],
+            u.id,
+            op === "attack" ? to.id : 0,
+            to.x ?? 0,
+            to.y ?? 0,
+            type,
+            false,
+          );
+        },
+      );
+    }
+  };
+}
+
 // The worker's side of the page's engine: makes a module for each match
 // over the reader's archives, plays the batches the page sends and answers
 // with the state after each. `archives()` gives the open archives;
@@ -625,6 +692,7 @@ function engineOrdersFor(order, state, plan) {
 function engineWorker(archives, get, reply) {
   let compiled = null,
     host = null,
+    think = null,
     library = null,
     plan = null,
     lastFeatures = "",
@@ -685,6 +753,7 @@ function engineWorker(archives, get, reply) {
         names.forEach((name, type) => {
           if (type) plan.types[name.toLowerCase()] ??= type;
         });
+        think = plan.opponent ? engineOpponent(plan, names, host) : null;
         const words = state(ENGINE_WANT_FEATURES);
         const features = decodeEngineSnapshot(words).features || [];
         const featureTypes = {};
@@ -712,12 +781,13 @@ function engineWorker(archives, get, reply) {
         const digests = [];
         for (const batch of request.batches) {
           // The page's orders, read against the match as it stands now.
-          if (batch.orders.length) {
-            const now = host.snapshot(0);
+          const now = batch.orders.length ? host.snapshot(0) : null;
+          if (now) {
             for (const order of batch.orders)
               for (const o of engineOrdersFor(order, now, plan))
                 host.order(...o);
           }
+          think?.(batch.tick, now);
           host.step(batch.ticks);
           digests.push([batch.tick, host.digest()]);
         }
@@ -815,6 +885,7 @@ if (typeof module !== "undefined")
     decodeEngineSnapshot,
     engineInterface,
     engineOrdersFor,
+    engineOpponent,
     engineWorker,
     mountEngineArchives,
   };
