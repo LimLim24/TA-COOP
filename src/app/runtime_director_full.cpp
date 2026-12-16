@@ -41,8 +41,10 @@ constexpr size_t kPixelBytes = 3;
 /// ladder, as a capable machine starts a match on Full, the card reading
 /// its pages by the pixel-art sampling mode where the renderer takes it.
 ///
+/// Only SDL 3.4.0 and later open the card, so before it nothing reads the rung.
+///
 /// @return the rung
-[[nodiscard]] policy::LadderState director_card_rung() noexcept {
+[[maybe_unused, nodiscard]] policy::LadderState director_card_rung() noexcept {
     policy::LadderState rung;
     rung.full = true;
     rung.method = policy::ZoomOutMethod::area;
