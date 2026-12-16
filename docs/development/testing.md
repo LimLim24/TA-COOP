@@ -401,6 +401,12 @@ OA_DRAW_THREADS=8 ctest --test-dir build
 
 ### Time limits
 
+Each test's `TIMEOUT` is written for an optimised build. The configuration
+multiplies it by `OA_CTEST_TIMEOUT_SCALE_DEBUG` (4) in the Debug
+configuration and by `OA_CTEST_TIMEOUT_SCALE` (1) in the others, and doubles
+both with `OA_SANITIZERS` (`cmake/OaTestTimeouts.cmake`). A `TIMEOUT` that
+is a generator expression is used as written.
+
 The `native-navigation-*` and `native-side-commanders-*` tests play the
 longest headless games, and give each run of the game 900 seconds. A build
 whose run-time error checks make the game several times slower can set

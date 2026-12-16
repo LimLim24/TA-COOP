@@ -159,6 +159,11 @@ if(OA_BUILD_PLATFORM)
   find_package(SDL3 3.2 CONFIG REQUIRED)
 endif()
 
+# Wraps set_tests_properties so each TIMEOUT grows with the slower Debug and
+# sanitizer builds (cmake/OaTestTimeouts.cmake). Included before every
+# subdirectory, which is when those limits are set.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/OaTestTimeouts.cmake")
+
 # Wraps add_test so a direct game launch is offline (cmake/OaOfflineGameTests.cmake).
 # Included before every subdirectory, which is when those tests are registered.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/OaOfflineGameTests.cmake")
@@ -725,9 +730,10 @@ if(OA_BUILD_PLATFORM)
     set_tests_properties(app-renderer-live-gpu PROPERTIES SKIP_RETURN_CODE 77)
     # The scene's Debug build runs its cases about eight times slower than
     # Check: 218 s against 26 s alone in the Visual Studio lane, which a
-    # full run stretches about 2.4 times. Debug gets three times
-    # the limit; every other build keeps 60 s.
-    set_tests_properties(app-renderer-live-scene PROPERTIES TIMEOUT $<IF:$<CONFIG:Debug>,180,60>)
+    # full run stretches about 2.4 times, so about 520 s. The limit is
+    # 150 s, which Debug multiplies by OA_CTEST_TIMEOUT_SCALE_DEBUG
+    # (cmake/OaTestTimeouts.cmake).
+    set_tests_properties(app-renderer-live-scene PROPERTIES TIMEOUT 150)
     # The scene's terrain is held to the simulation's own ground.
     target_link_libraries(oa-app-renderer-live-scene-test PRIVATE oa-sim-unit-movement)
     # The overlay is held to the painters' own blends and text.
@@ -767,8 +773,7 @@ if(OA_BUILD_PLATFORM)
     endforeach()
     set_tests_properties(app-renderer-legacy-gpu PROPERTIES SKIP_RETURN_CODE 77)
     # As the live scene's: Debug runs its cases about eight times slower.
-    set_tests_properties(app-renderer-legacy-scene PROPERTIES
-      TIMEOUT $<IF:$<CONFIG:Debug>,180,60>)
+    set_tests_properties(app-renderer-legacy-scene PROPERTIES TIMEOUT 150)
     target_link_libraries(oa-app-renderer-legacy-scene-test PRIVATE oa-sim-unit-movement)
   endif()
   # The card's piece transforms: a compute pass that places model vertices
