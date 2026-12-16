@@ -55,13 +55,19 @@
 //                   units gone (died) and the names of the shots' weapons.
 //                   public/fx.js draws and sounds the battle from it.
 //   banks           Per army { m, e, mCap, eCap }; the engine's also mIncome,
-//                   eIncome per second.
+//                   eIncome, mUse and eUse per second.
 //   winner          null, or the winning team (0 the host's).
 //   orders          The ops apply() takes beyond the script's.
 //   owner(seat), team(army), point([x, y] 0..65535), visible(u, army),
 //   dist(a, b), live(id), typeOf(name), site(type, at), blocked(site),
 //   side(army), objective, goal, fallback: as battle.js gives them.
 //   close()         Ends the simulation; the engine releases its match.
+//
+// The engine's also give the in-game interface (hud.js): radar(u, army),
+// whether a unit out of sight is a radar or sonar contact of the army;
+// sight, the page's player's sight grid ({ width, height, rules, cells },
+// engine_host.js) once a step gave it; colorOf(army), the colour frame the
+// setup screen chose; and armies, the army of each engine player.
 
 // The engine's state after each battle tick goes to the page in one answer
 // per batch; a batch holds the ticks the page stepped since the last.
@@ -162,11 +168,47 @@ function makeSimulation(p, c) {
     : scriptSimulation(p, c);
 }
 
+// The players of a skirmish the setup screen (setup.js) set up, from its
+// settings' skirmish block (battle.py checks it): the people first (the
+// host, then the guest of a two-seat room), then the computer players, as
+// armies 0, 1 and 2 on, each with its side, colour and team, and the rules
+// the engine starts the match under (bridge.cpp oa_web_skirmish_rules).
+function skirmishLineup(c) {
+  const k = c.skirmish;
+  const people = c.solo ? k.players.slice(0, 1) : k.players.slice(0, 2);
+  const armies = [],
+    sides = [],
+    color = [],
+    team = [];
+  const seat = (army, [side, colour, alliance]) => {
+    armies.push(army);
+    sides[army] = side;
+    color[army] = colour;
+    team[army] = alliance;
+  };
+  people.forEach((player, at) => seat(at, player));
+  k.ai.forEach((player, at) => seat(2 + at, player));
+  return {
+    armies,
+    sides,
+    color,
+    team,
+    metal: k.metal,
+    energy: k.energy,
+    rules: {
+      commanderDeath: c.victory === "commander" ? 1 : 0,
+      mapping: k.mapping,
+      lineOfSight: k.los > 0 ? 1 : 0,
+      losType: k.los === 2 ? 1 : 0,
+    },
+  };
+}
+
 function engineSimulation(p, c, post) {
   // The script simulation's helpers: types, map points, sites, the
   // objective and the settings' checks (a campaign map needs its units).
   const rules = battleSimulation(p, c);
-  const { typeOf, point, dist, site, owner, team } = rules;
+  const { typeOf, point, dist, site, owner } = rules;
   // A mission's KillUnitType: the unit whose end wins it.
   const killTarget = String(p.scenario?.header?.killunittype || "")
     .split(",")[0]
@@ -176,10 +218,21 @@ function engineSimulation(p, c, post) {
     duel = c.mode === "duel";
   // The armies the battle has, as battle.js numbers them, and the engine's
   // player of each: the mission's player and computer, or one player an
-  // army in a skirmish.
-  const armies = duel ? [0, 1] : campaign || c.solo ? [0, 2] : [0, 1, 2];
+  // army in a skirmish. A skirmish from the setup screen (setup.js) seats
+  // its computer players as armies 2 and on, on the teams it gives.
+  const lineup = !campaign && c.skirmish ? skirmishLineup(c) : null;
+  const armies = lineup
+    ? lineup.armies
+    : duel
+      ? [0, 1]
+      : campaign || c.solo
+        ? [0, 2]
+        : [0, 1, 2];
+  const team = lineup ? (army) => lineup.team[army] ?? -1 : rules.team;
   const armyOf = (player) => armies[player] ?? player;
-  const sides = [c.host, c.guest, c.host === "CORE" ? "ARM" : "CORE"];
+  const sides = lineup
+    ? lineup.sides
+    : [c.host, c.guest, c.host === "CORE" ? "ARM" : "CORE"];
   const sideIndex = (army) => {
     const at = p.scenario.catalog.sides.findIndex(
       (s) => s.name.toUpperCase() === sides[army],
@@ -201,21 +254,31 @@ function engineSimulation(p, c, post) {
         kind: "skirmish",
         map: p.map,
         // A person's army, or the computer's; allies share an alliance.
-        seats: armies.map((army) => ({
-          status: army === 2 ? 2 : 1,
+        seats: armies.map((army, player) => ({
+          status: army >= 2 ? 2 : 1,
           side: sideIndex(army),
-          // Single player: the computer takes the second start.
-          start: c.solo && army === 2 ? 1 : army,
+          // Single player: the computer takes the second start; from the
+          // setup screen each player takes the start of its place.
+          start: lineup ? player : c.solo && army === 2 ? 1 : army,
           alliance: team(army),
         })),
-        metal: c.resources,
-        energy: c.resources,
+        metal: lineup ? lineup.metal : c.resources,
+        energy: lineup ? lineup.energy : c.resources,
         limit: c.limit,
         difficulty,
         seed: ENGINE_SEED,
-        flags,
+        // Two people each see their own radar picture.
+        flags:
+          flags |
+          (armies.filter((a) => a < 2).length > 1
+            ? ENGINE_START_KEEP_CONTACTS
+            : 0),
+        rules: lineup?.rules,
       };
   const seatPlayer = { host: 0, guest: campaign ? 0 : armies.indexOf(1) };
+  // The engine player whose view this page shows.
+  const viewer =
+    typeof seat === "string" ? (seatPlayer[seat] ?? -1) : armies.indexOf(0);
   const plan = {
     seatPlayer,
     team: armies.map((army) => team(army)),
@@ -250,7 +313,7 @@ function engineSimulation(p, c, post) {
   // fired.
   const shotKey = (s) => s.weapon + ":" + s.ox + ":" + s.oy + ":" + s.fired;
   let pending = [];
-  const banks = [0, 1, 2].map(() => ({
+  const banks = Array.from({ length: Math.max(3, ...armies) + 1 }, () => ({
     m: 0,
     e: 0,
     mCap: 0,
@@ -373,12 +436,15 @@ function engineSimulation(p, c, post) {
         eCap: r.energyStorage,
         mIncome: r.metalProduced,
         eIncome: r.energyProduced,
+        mUse: r.metalUsed,
+        eUse: r.energyUsed,
       });
     }
     // A mission's own conditions decide it; a skirmish is decided as the
     // script decides it, by commanders or by every unit.
     if (winner === null) {
-      if (surrendered !== null) winner = 1 - surrendered;
+      if (lineup) winner = lineupWinner();
+      else if (surrendered !== null) winner = 1 - surrendered;
       else if (campaign) {
         if (state.outcome === 1) winner = 0;
         else if (state.outcome === 2) winner = 1;
@@ -418,6 +484,18 @@ function engineSimulation(p, c, post) {
     }
     for (const fn of observers) fn(events);
   }
+  // A skirmish of the setup screen ends when one team alone is left: the
+  // teams that still have a commander, or any unit when commanders do not
+  // end the game.
+  function lineupWinner() {
+    const alive = new Set();
+    for (const u of units)
+      if (c.victory === "annihilation" || u.t.commander) alive.add(team(u.i));
+    // A concession ends the battle for every team, as the room's does.
+    if (surrendered !== null)
+      return [...alive].find((t) => t !== surrendered) ?? -1;
+    return alive.size === 1 ? [...alive][0] : null;
+  }
   function settle(to) {
     settled = to;
     for (let k = settledWaits.length - 1; k >= 0; k--)
@@ -436,11 +514,17 @@ function engineSimulation(p, c, post) {
     const sent = batches.splice(0);
     engineSim.ask(
       post,
-      { op: "run", batches: sent, pieces: !!sim.wantPieces },
+      {
+        op: "run",
+        batches: sent,
+        pieces: !!sim.wantPieces,
+        sight: viewer >= 0 ? viewer : undefined,
+      },
       (reply) => {
         sending = false;
         if (closed) return;
         if (reply.error) return failed(reply.error);
+        if (reply.sight) sim.sight = reply.sight;
         for (const [t, digest] of reply.digests) sums.set(t, digest);
         Object.assign(weaponKeys, reply.weapons);
         take(reply.words);
@@ -492,10 +576,24 @@ function engineSimulation(p, c, post) {
     goal: rules.goal,
     fallback: false,
     wantPieces: false,
+    // The engine's own answer where it gives one: the players shown the
+    // unit (Match::unit_shown); else the sight distances, as the script.
     visible: (u, i) =>
       !c.fog ||
       (u.i !== undefined && team(i) === team(u.i)) ||
-      units.some((v) => team(v.i) === team(i) && dist(u, v) <= v.sight ** 2),
+      (u.engine?.shownTo !== undefined
+        ? !!(u.engine.shownTo & (1 << armies.indexOf(i)))
+        : units.some(
+            (v) => team(v.i) === team(i) && dist(u, v) <= v.sight ** 2,
+          )),
+    // A unit out of sight that the army's radar or sonar holds.
+    radar: (u, i) => !!(u.engine?.contactOf & (1 << armies.indexOf(i))),
+    // The viewer's sight grid (engine_host.js sight), once a step gave it.
+    sight: null,
+    // The colour frame an army's units are drawn in, when the setup
+    // screen chose one.
+    colorOf: (army) => lineup?.color[army],
+    armies,
     live(id) {
       const u = byId.get(id);
       return u && u.hp > 0 ? u : null;
@@ -517,7 +615,7 @@ function engineSimulation(p, c, post) {
       if (winner !== null || fault) return;
       if (order[2] === "surrender") {
         surrendered = team(owner(order[1]));
-        winner = 1 - surrendered;
+        winner = lineup ? lineupWinner() : 1 - surrendered;
         return;
       }
       pending.push(order);
@@ -567,4 +665,5 @@ if (typeof module !== "undefined")
     engineSimulation,
     scriptSimulation,
     engineSim,
+    skirmishLineup,
   };

@@ -44,6 +44,11 @@ reader="$reader $web/reader/menu_art.cpp src/formats/fnt/src/font.cpp"
 # The battlefield: features, metal, effects and sounds.
 reader="$reader $web/reader/battlefield.cpp src/sim/map-runtime/src/map_runtime.cpp
   src/sim/map-runtime/src/feature_defs.cpp src/audio/src/wave_chunks.cpp"
+# The in-game interface's art (reader/hud_art.cpp): the side's bars, pages,
+# buttons and FNT fonts. The FNT reader is added once, whichever part of
+# the reader brought it first.
+hud="$web/reader/hud_art.cpp"
+case "$reader" in *src/formats/fnt/src/font.cpp*) ;; *) hud="$hud src/formats/fnt/src/font.cpp" ;; esac
 inflate="$zlib/adler32.c $zlib/crc32.c $zlib/inffast.c $zlib/inflate.c $zlib/inftrees.c
   $zlib/zutil.c $zlib/uncompr.c"
 
@@ -67,7 +72,7 @@ compile_c "$out/zlib-wasm" -target wasm32-wasi -Oz -- $inflate
 # $web/single stands in for the engine's lock, which one worker never
 # contends for; it is on no native build's include path.
 "$python" -m ziglang c++ -target wasm32-wasi -mexec-model=reactor -std=c++20 -Oz -Wl,--strip-all \
-  -I"$web/single" $includes "$web/reader/wasm.cpp" $reader "$out"/zlib-wasm/*.o -o "$out/reader.wasm"
+  -I"$web/single" $includes "$web/reader/wasm.cpp" $reader $hud "$out"/zlib-wasm/*.o -o "$out/reader.wasm"
 
 if [ "${1:-}" = "--native" ]; then
   compile_c "$out/zlib-native" -O2 -- $inflate $zlib/deflate.c $zlib/trees.c $zlib/compress.c
@@ -82,6 +87,14 @@ if [ "${1:-}" = "--native" ]; then
     src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
     src/base/bytes/src/bytes.cpp src/present/src/pcx.cpp $threads "$out"/zlib-native/*.o \
     -o "$out/reader-fixture"
+  # The HUD art for this machine, for tools/coop/web/check_hud.py. Sections
+  # no call reaches are dropped: the FNT loaders that need the engine's
+  # whole asset store.
+  "$python" -m ziglang c++ $native -ffunction-sections -Wl,--gc-sections "$web/reader/hud_native.cpp" \
+    $reader $hud $threads "$out"/zlib-native/*.o -o "$out/reader-hud"
+  "$python" -m ziglang c++ $native "$web/reader/hud_fixture.cpp" src/formats/hpi/archive.cpp \
+    src/formats/hpi/hpi_writer.cpp src/formats/sqsh/src/sqsh.cpp src/formats/sqsh/src/lz77_encoder.cpp \
+    src/base/bytes/src/bytes.cpp $threads "$out"/zlib-native/*.o -o "$out/reader-hud-fixture"
   # The units reader for this machine, for tools/coop/web/check_units.py.
   "$python" -m ziglang c++ $native "$web/reader/units_native.cpp" $reader $threads \
     "$out"/zlib-native/*.o -o "$out/reader-units"

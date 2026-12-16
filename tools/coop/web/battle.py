@@ -12,6 +12,8 @@ same state and compares the state checksums the seats report.
 import re
 import secrets
 
+import hud_room
+
 # The orders public/battle.js applies; the engine's simulation
 # (public/engine_sim.js) also takes reclaim, repair, capture and dgun.
 OPS = (
@@ -84,10 +86,14 @@ class Battle:
         )
         if (
             not isinstance(settings, dict)
-            or set(settings) != set(allowed)
+            or set(settings) - {"skirmish"} != set(allowed)
             or any(
                 type(settings[k]) is not type(choices[0]) or settings[k] not in choices
                 for k, choices in allowed.items()
+            )
+            or (
+                "skirmish" in settings
+                and not hud_room.skirmish_block(settings["skirmish"], settings)
             )
         ):
             raise ValueError("Invalid battle settings.")
@@ -115,6 +121,7 @@ class Battle:
         # The first tick whose checksums differ, and the checksums by tick.
         self.drift = None
         self.sums = {}
+        hud_room.start(self)
 
     @property
     def agreed(self):
@@ -132,7 +139,7 @@ class Battle:
             and self.drift is None
         )
         if running and elapsed < 5:
-            self.clock += elapsed * 10 * self.settings["speed"]
+            self.clock += elapsed * 10 * self.rate / hud_room.NORMAL
         slowest = min(self.seats, key=lambda seat: self.reached[seat])
         limit = self.reached[slowest] + LEAD
         self.held = slowest if running and self.clock >= limit else None
@@ -297,4 +304,4 @@ class Battle:
                 orders=self.orders[cursor : cursor + 256],
                 more=cursor + 256 < len(self.orders),
             )
-        return result
+        return hud_room.snapshot(self, result)

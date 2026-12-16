@@ -4,6 +4,7 @@
 
 import argparse
 from battle import Battle
+import hud_room
 from collections import deque
 from hashlib import sha256
 from http.cookies import SimpleCookie, CookieError
@@ -39,6 +40,9 @@ STATIC = {
     "/menu.js": ("menu.js", "text/javascript"),
     "/menu_worker.js": ("menu_worker.js", "text/javascript"),
     "/menu.css": ("menu.css", "text/css"),
+    "/hud.js": ("hud.js", "text/javascript"),
+    "/hud.css": ("hud.css", "text/css"),
+    "/setup.js": ("setup.js", "text/javascript"),
 }
 # The engine's simulation for battles, as tools/coop/web/engine/build.sh
 # builds it. A room without it plays the script rules of battle.js.
@@ -343,6 +347,8 @@ class Service:
                     "/restart",
                     "/agree",
                     "/resync",
+                    "/speed",
+                    "/chat",
                 ):
                     if (
                         version != self.manifest["version"]
@@ -394,6 +400,10 @@ class Service:
                     elif action == "/resync":
                         self.battle.resync()
                         self.revision += 1
+                    elif action == "/speed":
+                        hud_room.change_speed(self.battle, data)
+                    elif action == "/chat":
+                        hud_room.say(self.battle, seat, data, now)
                     elif action == "/turn":
                         self.battle.report(seat, data.get("tick"), data.get("sums", []))
                         return self.battle.snapshot(data.get("cursor", 0))
@@ -576,7 +586,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {})
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 512:
+            if not 0 < size <= 1024:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
@@ -616,6 +626,8 @@ class Handler(BaseHTTPRequestHandler):
             "/restart",
             "/agree",
             "/resync",
+            "/speed",
+            "/chat",
         ):
             return self.reply(404, {})
         try:

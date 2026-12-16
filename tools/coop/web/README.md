@@ -98,6 +98,20 @@ Not in the browser yet: assist, load and unload, cloak, on and off, area
 orders and the megamap; with the script rules also D-gun, reclaim, repair
 and capture.
 
+**Battle screen.** With the game's interface art in the archives, the
+battlefield is drawn inside the game's own frame (`public/hud.js`, art read
+by `reader/hud_art.cpp`): the side column with the minimap and the order,
+build and idle pages and their buttons in their frames, the top bar's
+metal and energy readouts and the bottom bar's unit line, in the side's
+FNT font. On the engine's simulation the fog, line of sight and radar
+contacts come from the engine. `=` and `-` step the game speed and Pause
+pauses, both through the room; Enter opens the chat line (128 characters,
+rate-limited by the room). Without the art, or below 560 by 400 pixels,
+the page's own panel stays. The skirmish setup screen (`public/setup.js`)
+picks the map, sides, colours, teams, up to nine computer players, metal,
+energy, mapping and line of sight; the computers share one difficulty, as
+in the game. `check_hud.py` checks all of it.
+
 **Engine simulation.** When the room serves the engine module
 (`engine/build.sh` builds it; `server.py --engine` and the launcher's room
 find it in `build-web/engine-wasm`), battles play on the engine's own

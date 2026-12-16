@@ -140,6 +140,19 @@ onmessage = async ({ data }) => {
   if (data.engine) return engine(data.engine);
   try {
     if (data.invite) inviteHeaders = { "X-Room-Invite": data.invite };
+    if (data.hudArt) {
+      // One side's in-game interface art (hud.js); none leaves the page
+      // its own panel.
+      let hud = null;
+      try {
+        hud = reader?.hudArt(data.hudArt) ?? null;
+      } catch {}
+      postMessage(
+        { hudArt: { side: data.hudArt, art: hud } },
+        hud ? [hud.pixels.buffer] : [],
+      );
+      return;
+    }
     if (data.menuArt) {
       // Missing or unreadable menu art leaves the menu its own art.
       let art = null;

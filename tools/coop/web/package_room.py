@@ -21,6 +21,7 @@ RUNTIME = (
     "room.py",
     "room_window.py",
     "battle.py",
+    "hud_room.py",
     "server.py",
     "music.py",
     "README.md",

@@ -36,6 +36,9 @@ const ENGINE_ORDERS = {
 // pass before the first tick).
 const ENGINE_START_COMPUTER = 1;
 const ENGINE_START_AS_GAME = 2;
+// Keep each other person's radar picture too, for the unit records'
+// contact word (bridge.cpp start_keep_contacts).
+const ENGINE_START_KEEP_CONTACTS = 4;
 // Bits of what a snapshot carries beyond units, shots and players.
 const ENGINE_WANT_FEATURES = 1;
 const ENGINE_WANT_PIECES = 2;
@@ -132,6 +135,10 @@ function decodeEngineSnapshot(words) {
       order: words[at + 15],
       orderTarget: words[at + 16],
       orderParameter: words[at + 36],
+      // A bit for each player shown the unit, and for each whose radar or
+      // sonar holds it (bridge.cpp unit_shown_word, unit_contact_word).
+      shownTo: words[at + 38],
+      contactOf: words[at + 39],
       route,
       factory,
       pieces,
@@ -226,6 +233,16 @@ function engineInterface(module) {
     snapshot: call("oa_web_snapshot", "number", ["number"]),
     snapshotWords: call("oa_web_snapshot_words", "number", []),
     close: call("oa_web_close", null, []),
+    skirmishRules: call("oa_web_skirmish_rules", null, [
+      "number",
+      "number",
+      "number",
+      "number",
+    ]),
+    visibility: call("oa_web_visibility", "number", []),
+    sight: call("oa_web_sight", "number", ["number"]),
+    sightWidth: call("oa_web_sight_width", "number", []),
+    sightHeight: call("oa_web_sight_height", "number", []),
   };
   const check = (status) => {
     if (status !== 0) throw Error(api.error() || "The engine refused.");
@@ -316,6 +333,29 @@ function engineInterface(module) {
       return words && decodeEngineSnapshot(words);
     },
     close: () => api.close(),
+    // The rules the next skirmish plays under: { commanderDeath, mapping,
+    // lineOfSight, losType }, each 0 or 1 (bridge.cpp oa_web_skirmish_rules).
+    skirmishRules: (r) =>
+      api.skirmishRules(
+        r.commanderDeath | 0,
+        r.mapping | 0,
+        r.lineOfSight | 0,
+        r.losType | 0,
+      ),
+    // One player's sight grid, a byte a cell (1 in sight, 2 mapped), with
+    // the match's visibility rules; null without a match.
+    sight(player) {
+      const at = api.sight(player);
+      const width = api.sightWidth(),
+        height = api.sightHeight();
+      if (!at || !width || !height) return null;
+      return {
+        width,
+        height,
+        rules: api.visibility(),
+        cells: module.HEAPU8.slice(at, at + width * height),
+      };
+    },
   };
 }
 
@@ -504,8 +544,10 @@ function engineWorker(archives, get, reply) {
         if (setup.kind !== "scene")
           engine.open(mountEngineArchives(engine.module, archives()));
         if (setup.kind === "mission") engine.startMission(setup);
-        else if (setup.kind === "skirmish") engine.startSkirmish(setup);
-        else engine.startScene();
+        else if (setup.kind === "skirmish") {
+          if (setup.rules) engine.skirmishRules(setup.rules);
+          engine.startSkirmish(setup);
+        } else engine.startScene();
         host = engine;
         const names = engine.typeNames();
         plan = { ...request.plan, types: {} };
@@ -559,7 +601,13 @@ function engineWorker(archives, get, reply) {
             named.add(s.weapon);
             weapons[s.weapon] = host.weaponKey(s.weapon).toLowerCase();
           }
-        reply({ id, words, digests, weapons }, [words.buffer]);
+        // The page's player's view of the sight grid, when it asks.
+        const sight =
+          request.sight !== undefined ? host.sight(request.sight) : null;
+        reply({ id, words, digests, weapons, sight }, [
+          words.buffer,
+          ...(sight ? [sight.cells.buffer] : []),
+        ]);
       } else if (request.op === "close") {
         host?.close();
         host = null;
@@ -579,6 +627,7 @@ if (typeof module !== "undefined")
     ENGINE_ORDERS,
     ENGINE_START_COMPUTER,
     ENGINE_START_AS_GAME,
+    ENGINE_START_KEEP_CONTACTS,
     ENGINE_WANT_FEATURES,
     ENGINE_WANT_PIECES,
     ENGINE_TICKS_PER_SECOND,
