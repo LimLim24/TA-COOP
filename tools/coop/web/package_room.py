@@ -108,9 +108,14 @@ Arrow keys or the minimap move the view. Select a commander to build.
 Music plays from the music folder beside your archives, if there is one,
 or from files you pick under Music.
 Battles play on the engine's own simulation: its pathfinding, weapons,
-economy, features and wrecks, and its computer player in skirmish. The
-mission scripts beyond the engine's own conditions and save games are
-not in this alpha yet.
+economy, features and wrecks, and its computer player in skirmish. Units
+are drawn as their scripts pose them, inside the game's own interface
+from your art. Single, then Skirmish opens the skirmish setup screen;
+Single, then Campaign opens every campaign your archives hold, with each
+mission's briefing and narration, and the mission's own conditions decide
+it. In single player, Save keeps the game in this browser and the saved
+games list Load. The = and - keys change the game speed for both players,
+and Enter opens chat between the two seats.
 Game files are not included. Source and licence information:
 https://github.com/LimLim24/TA-COOP/tree/browser-battles
 """ + PYTHON,
