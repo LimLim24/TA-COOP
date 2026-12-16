@@ -1466,24 +1466,53 @@ void test_fog_by_pixel() {
     std::size_t at_edge = 0;
     int most_whole = 0;
     int most_spill = 0;
+    // The texels a pixel of the processor's picture may come from on the
+    // card. Before SDL 3.4.0 the software renderer reads a triangle's
+    // texels one up and to the left of where the processor does along a
+    // cut piece's slanted edges, so there the pixel may also show its
+    // neighbours above and to its left.
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    constexpr int32_t reach = 0;
+#else
+    constexpr int32_t reach = 1;
+#endif
+    const auto candidates = [&](const Picture& picture, int32_t x, int32_t y, std::size_t channel) {
+        std::vector<int> values;
+        for (int32_t dy = -reach; dy <= 0; ++dy)
+            for (int32_t dx = -reach; dx <= 0; ++dx)
+                if (x + dx >= 0 && y + dy >= 0)
+                    values.push_back(picture.at(
+                        static_cast<uint32_t>(x + dx), static_cast<uint32_t>(y + dy)
+                    )[channel]);
+        return values;
+    };
+    const auto distance = [](int value, const std::vector<int>& values) {
+        int nearest = 255;
+        for (const int candidate : values)
+            nearest = std::min(nearest, std::abs(value - candidate));
+        return nearest;
+    };
     for (int32_t y = 4; y < 24; ++y)
         for (int32_t x = 2 * cell - 32; x < 2 * cell + 32; ++x) {
             const int32_t column = (x - fog_grid.offset_x) / cell;
             const int32_t row = (y - fog_grid.offset_z) / cell;
             const auto& tile = fog_grid.at(column, row);
             const auto seen = drawn.field.at(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
-            const auto wanted_colour =
-                colour.at(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
-            const auto wanted_grey = greyed.at(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
             for (std::size_t channel = 0; channel < 3; ++channel) {
                 const int value = seen[channel];
+                const std::vector<int> wanted_colour = candidates(colour, x, y, channel);
+                const std::vector<int> wanted_grey = candidates(greyed, x, y, channel);
                 if (tile.unseen == 0) {
-                    most_whole = std::max(most_whole, std::abs(value - wanted_colour[channel]));
+                    most_whole = std::max(most_whole, distance(value, wanted_colour));
                 } else if (tile.unseen == wr::fog_mask_full) {
-                    most_whole = std::max(most_whole, std::abs(value - wanted_grey[channel]));
+                    most_whole = std::max(most_whole, distance(value, wanted_grey));
                 } else {
-                    const int low = std::min(wanted_colour[channel], wanted_grey[channel]);
-                    const int high = std::max(wanted_colour[channel], wanted_grey[channel]);
+                    const auto [low_colour, high_colour] =
+                        std::minmax_element(wanted_colour.begin(), wanted_colour.end());
+                    const auto [low_grey, high_grey] =
+                        std::minmax_element(wanted_grey.begin(), wanted_grey.end());
+                    const int low = std::min(*low_colour, *low_grey);
+                    const int high = std::max(*high_colour, *high_grey);
                     most_spill = std::max({most_spill, low - value, value - high});
                 }
             }
