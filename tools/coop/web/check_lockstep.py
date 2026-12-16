@@ -19,6 +19,7 @@ import secrets
 import subprocess
 import tempfile
 import threading
+import time
 from hashlib import sha256
 
 from playwright.sync_api import sync_playwright, expect
@@ -122,8 +123,14 @@ def battle(host, guest, svc, mode, map_name, shots):
     for page in (host, guest):
         expect(page.locator("#live")).to_be_visible(timeout=15000)
         running(page)
+    # Both browsers report their starting state once their simulation is
+    # ready, which a slow machine reaches after the battle screen shows.
     started = svc.battle
-    assert started.agreed and started.refused is None
+    for _ in range(150):
+        if started.agreed or started.refused is not None:
+            break
+        time.sleep(0.1)
+    assert started.agreed and started.refused is None, started.refused
     # Orders from both seats: each places its commander's first building,
     # and the host's army goes on the attack.
     place_first_structure(host)
