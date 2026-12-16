@@ -51,6 +51,18 @@ class SetupSettings(unittest.TestCase):
         with self.assertRaises(ValueError):
             Battle(dict(BASE, mode="duel", skirmish=block(adaptive=True)), 0)
 
+    def test_hard_styles(self):
+        styles = ["Blitz", "Fortress", "Admiral"]
+        settings = dict(BASE, difficulty="Hard", skirmish=block(adaptive=True, styles=styles))
+        self.assertEqual(Battle(settings, 0).settings["skirmish"]["styles"], styles)
+        for invalid in [None, "Blitz", [], styles + ["Adaptive"], ["Blitz", {}, "Bad"]]:
+            with self.assertRaises(ValueError):
+                Battle(dict(settings, skirmish=block(adaptive=True, styles=invalid)), 0)
+        with self.assertRaises(ValueError):
+            Battle(dict(settings, difficulty="Easy"), 0)
+        with self.assertRaises(ValueError):
+            Battle(dict(settings, skirmish=block(adaptive=False, styles=styles)), 0)
+
     def test_refused_blocks(self):
         for bad in (
             block(players=[]),

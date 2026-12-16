@@ -314,6 +314,7 @@ function engineSimulation(p, c, post) {
       setup.kind === "skirmish" && c.mode === "skirmish" && c.skirmish?.adaptive
         ? {
             players: setup.seats.flatMap((s, i) => (s.status === 2 ? [i] : [])),
+            styles: c.skirmish.styles,
             difficulty: c.difficulty,
             limit: c.limit,
             fog: c.fog,

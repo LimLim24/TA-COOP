@@ -17,6 +17,10 @@ In **Single → Skirmish** or **Multi → Allied**, the host chooses **Computer 
 
 Adaptive sends out scouts, follows up on sighted bases, splits off fast raiders and recalls troops when a base is threatened. When fog is on, the controller uses the computer player’s visible contacts and remembered positions. On the engine it adds orders to the built-in AI, leaving construction and pathfinding to the engine. It fills idle factories using the unit menus from your archives. In simplified battles the computer pays for reinforcements and builds resource structures. The simplified rules still run one computer army.
 
+On **Hard**, select tactics beside each computer’s side. **Adaptive** is the default. **Blitz** sends small groups early and favours speed. **Fortress** waits for a larger force and holds a reserve. **Industrialist** invests in a constructor when the factory menu permits and expands resource production earlier under simplified rules. **Admiral** favours fast boats first and longer range later. It needs access to a naval or hovercraft factory to use those units. The native AI still chooses which factories to build.
+
+Hard computer teammates share sightings and prioritise a common target unless their own bases need help. They remember repeated approaches for two game minutes, react to recent aircraft sightings, and can draw back from slower units between attacks. Idle engine constructors can reclaim nearby visible features named with the usual wreck suffixes. No transport drops are issued.
+
 The controller runs on simulation ticks so a guest can replay the match. Run `node tools/coop/web/check_opponent.cjs` for synthetic scenarios and repeatability checks. Loading a native save uses its native AI. Adaptive scouting memory is local to the running skirmish.
 
 ## Unit guide

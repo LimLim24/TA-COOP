@@ -69,6 +69,9 @@ const skirmishSetup = (() => {
       [1, 0],
     ],
     computers = [["CORE", 2, 1]];
+  const styles = ["Adaptive", "Blitz", "Fortress", "Industrialist", "Admiral"];
+  const personalities = new WeakMap();
+  const styleOf = (p) => personalities.get(p) || styles[0];
   const chosen = { adaptive: 1, metal: 1000, energy: 1000, mapping: 1, los: 1 };
   let node = null,
     home = null,
@@ -151,6 +154,8 @@ const skirmishSetup = (() => {
       los: fogOn() ? chosen.los : 0,
       mapping: fogOn() ? chosen.mapping : 0,
     };
+    if (chosen.adaptive && settings.difficulty === "Hard")
+      settings.skirmish.styles = computers.map(styleOf);
     return settings;
   }
 
@@ -255,6 +260,7 @@ const skirmishSetup = (() => {
       el("sideA").value,
       el("sideB").value,
       el("fog").value,
+      el("difficulty").value,
       people,
       computers,
       chosen,
@@ -334,7 +340,20 @@ const skirmishSetup = (() => {
       table.append(
         playerRow(
           label,
-          side,
+          chosen.adaptive && el("difficulty").value === "Hard"
+            ? make(
+                "span",
+                {},
+                side,
+                " ",
+                select(
+                  styles.map((s) => [s, s]),
+                  styleOf(p),
+                  (v) => personalities.set(p, v),
+                  label + " tactics",
+                ),
+              )
+            : side,
           p[1],
           p[2],
           (k, v) => {
@@ -427,7 +446,7 @@ const skirmishSetup = (() => {
           attributes: true,
           childList: true,
         });
-      for (const id of ["mode", "sideA", "sideB", "fog"])
+      for (const id of ["mode", "sideA", "sideB", "fog", "difficulty"])
         el(id).addEventListener("change", () => render());
       // The page's resources set both amounts, as before the screen.
       el("resources").addEventListener("change", () => {
