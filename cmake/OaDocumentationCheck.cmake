@@ -35,8 +35,10 @@ endfunction()
 
 # Registers doc-check, the test that builds oa-doc-check in this build tree
 # and fails when that build fails. Its first run compiles every header's
-# source, about a minute at eight jobs; once the check has passed, a later
-# run compiles again only the sources whose headers changed. The timeout
+# source, about a minute at eight jobs, so it builds with one job for each
+# processor of the configuring machine (a plain build tool runs one); once
+# the check has passed, a later run compiles again only the sources whose
+# headers changed. The timeout
 # leaves room for a loaded machine. The build may also build a library the
 # headers need, so no other test runs beside it. Where the compiler is not
 # Clang there is no target, and the test skips with ctest's skip return
@@ -46,8 +48,13 @@ function(oa_add_documentation_check_test)
     return()
   endif()
   if(TARGET oa-doc-check)
+    include(ProcessorCount)
+    ProcessorCount(oa_doc_check_jobs)
+    if(oa_doc_check_jobs LESS 1)
+      set(oa_doc_check_jobs 1)
+    endif()
     add_test(NAME doc-check COMMAND "${CMAKE_COMMAND}" --build "${PROJECT_BINARY_DIR}"
-      --config "$<CONFIG>" --target oa-doc-check)
+      --config "$<CONFIG>" --target oa-doc-check --parallel ${oa_doc_check_jobs})
     set_tests_properties(doc-check PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
     return()
   endif()
