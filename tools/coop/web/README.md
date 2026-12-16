@@ -20,9 +20,12 @@ Once both players prepare the archives, the host chooses a map and starts
 a battle. Three modes share the invitation system.
 
 - **Campaign co-op** uses the mission's starting units for the selected
-  difficulty. Both players control the same army. Basic reach-location and
-  destroy-target objectives are supported. After victory, Next mission
-  selects a matching numbered successor when present.
+  difficulty. Both players control the same army. On the engine, Start
+  battle plays the selected map as the first campaign mission played on it
+  (campaign, mission and side join the battle's settings), so the engine's
+  own mission conditions alone decide victory and defeat; the simplified
+  rules decide basic reach-location and destroy-target objectives. After
+  victory, Next mission selects a matching numbered successor when present.
 - **Campaigns** (public/campaign.js, on the engine's simulation): with
   Campaign chosen, the host picks any campaign the archives hold (ARM,
   CORE, Core Contingency, Battle Tactics, Krogoth Encounter), its side
@@ -33,10 +36,11 @@ a battle. Three modes share the invitation system.
   only the types its use-only file lists exist, the mission's own
   conditions decide victory and defeat, and its header funds both players.
   Each browser remembers the missions won and offers the next one after a
-  victory; Any mission opens the rest. During an engine battle Save writes
-  the match in the game's save format into this browser's IndexedDB; in
-  single player the saved games list Load, Delete and Export, and a save of
-  the game (.sav) can be imported. The engine's README describes how a
+  victory; Any mission opens the rest. Saving and loading are single
+  player's only: during an engine battle Save writes the match in the
+  game's save format into this browser's IndexedDB, and the saved games
+  list Load, Delete and Export, and a save of the game (.sav) can be
+  imported. The engine's README describes how a
   loaded match plays on.
 - **Allied skirmish** gives each player a base, commander and resources.
   One computer army attacks and reinforces from its factory.
@@ -157,7 +161,10 @@ heading and pitch; the reader draws the model in that pose
 distinct pose, asking only for units on screen. A far view asks for fewer,
 coarser pictures. `check_animation.py` holds the poses and pictures of a
 made-up animated walker to the native build and plays it in headless
-Chrome. The simplified rules still draw the models still, in sixteen
+Chrome. Each of the sixteen still headings is drawn as the engine's projection
+shows the model at that heading, and on the engine the still picture
+follows the unit's own heading, so a unit keeps its facing when its posed
+picture replaces the still one. The simplified rules still draw the models still, in sixteen
 headings.
 
 **Compatibility.** The script rules stay simplified and do not match the engine:
@@ -275,9 +282,10 @@ four buttons sit where MAINMENU.GUI places them. **Single** leads to
 Campaign and Skirmish, **Multi** to Campaign co-op, Allied skirmish and
 Deathmatch, **Options** to Audio, and **Quit** signs out. A multiplayer
 entry sets the room's game mode and closes the menu. In a single-player
-room, Campaign and Skirmish choose that mode and a map for it (the first
-mission, or the first map that is not a mission) and leave the menu at
-Start battle; before the files are prepared they wait for the check.
+room, Campaign opens the campaign chooser with the next mission picked and
+Mission briefing focused, and Skirmish opens the skirmish setup screen on
+the first map that is not a mission, at Start battle; before the files are
+prepared they wait for the check.
 There, Multi says it needs Host online, and Quit says to close the tab.
 A two-seat room's Single entries say that single player starts from the
 TA-COOP window. Audio opens the music options. Other parts plug in with

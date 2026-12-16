@@ -695,8 +695,7 @@ const campaignScreen = (() => {
       const mission = c.missions.findIndex(
         (m) => mapOf(m.file).toLowerCase() === String(map).toLowerCase(),
       );
-      if (mission >= 0)
-        return { campaign: c.name, mission, side: c.sides[0] };
+      if (mission >= 0) return { campaign: c.name, mission, side: c.sides[0] };
     }
     return null;
   }

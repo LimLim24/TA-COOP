@@ -133,10 +133,10 @@ std::string record(
 
 /// The command buttons every unit page of the made-up side carries.
 struct Command {
-    const char* name;
-    int x;
-    int y;
-    char key;
+    const char* name{};
+    int x{};
+    int y{};
+    char key{};
 };
 
 constexpr Command commands[] = {

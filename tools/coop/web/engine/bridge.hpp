@@ -164,8 +164,10 @@ struct Failure : std::runtime_error {
 class StoreReader final : public sim::unit_spawn::AssetReader {
   public:
 
+    /// Reads from a mounted store, which outlives the reader.
     explicit StoreReader(const AssetStore& store) : store_(store) {}
 
+    /// @return the file's bytes, or nothing when the store lacks it
     std::optional<std::vector<uint8_t>> read(std::string_view path) override {
         return store_.load_file_contents(path);
     }
@@ -179,14 +181,17 @@ class StoreReader final : public sim::unit_spawn::AssetReader {
 class StoreFeatureReader final : public sim::map_runtime::FeatureAssetReader {
   public:
 
+    /// Reads from a mounted store, which outlives the reader.
     explicit StoreFeatureReader(const AssetStore& store) : store_(store) {}
 
+    /// @return the paths of a directory's files of an extension, its subdirectories included
     data::unit_definitions::Result<std::vector<std::string>> list_effective_recursive(
         std::string_view directory, std::string_view extension
     ) const override {
         return {store_.list_effective_recursive(directory, extension), {}};
     }
 
+    /// @return the file's text, or an io error when the store lacks it
     data::unit_definitions::Result<std::string> read(std::string_view path) const override {
         const std::optional<std::vector<uint8_t>> bytes = store_.load_file_contents(path);
         if (!bytes)
@@ -205,10 +210,12 @@ class StoreFeatureReader final : public sim::map_runtime::FeatureAssetReader {
 struct OtaScenario : sim::scenario::DefinitionHost {
     const formats::tdf::Block* header{};
 
+    /// @return the header's integer for a key, or the fallback
     int32_t integer(std::string_view key, int32_t fallback) override {
         return formats::tdf::get_int(header, std::string(key).c_str(), fallback);
     }
 
+    /// @return the header's text for a key, or nothing
     std::optional<std::string> text(std::string_view key) override {
         const char* value = formats::tdf::find_value(header, std::string(key).c_str());
         if (value == nullptr)
@@ -223,6 +230,9 @@ struct Corpses {
     std::vector<formats::tdf::OwnedDocument>& documents;
     std::string failure;
 
+    /// Loads a corpse feature by name.
+    ///
+    /// @return its index in the feature table, or -1 with the failure kept
     static int16_t load(void* context, const char* name) {
         auto& self = *static_cast<Corpses*>(context);
         const auto found =
@@ -240,6 +250,7 @@ struct LosTables {
     std::vector<sim::visibility_state::AltitudeSightPattern>& patterns;
     std::string error;
 
+    /// Makes room for gamedata/los.tdf's tables.
     static bool resize(void* context, int16_t table_count) {
         static_cast<LosTables*>(context)->patterns.assign(
             static_cast<std::size_t>(table_count), {}
@@ -247,6 +258,9 @@ struct LosTables {
         return true;
     }
 
+    /// Builds one table's sight pattern from its lines.
+    ///
+    /// @return false with the error kept when a line does not parse
     static bool
     table(void* context, int16_t index, const formats::tdf::Block* section, int16_t line_count) {
         auto& self = *static_cast<LosTables*>(context);
@@ -323,11 +337,13 @@ struct Loaded : sim::unit_spawn::StartHost {
     // conditions only on the first.
     int32_t map_kind{2};
 
+    /// Starts with empty campaign and unit tables.
     Loaded() {
         missions::campaign_file_init(&campaign);
         defs::unit_def_tables_init(&units);
     }
 
+    /// Releases the match before the tables it points into.
     ~Loaded() override {
         match.reset();
         missions::campaign_file_free(&campaign);
@@ -338,18 +354,22 @@ struct Loaded : sim::unit_spawn::StartHost {
     Loaded(const Loaded&) = delete;
     Loaded& operator=(const Loaded&) = delete;
 
+    /// @return the type index of a side's commander, or 0
     uint16_t commander_type_for_side(uint8_t side) override {
         if (side >= sides.count)
             return 0;
         return sim::unit_spawn::find_type_index(type_names, defs::side_at(sides, side)->commander);
     }
 
+    /// Refuses a start the map does not have.
     void report_missing_start_position(int32_t index) override {
         throw Failure("the map has no start position " + std::to_string(index + 1));
     }
 
+    /// The simulation keeps no camera.
     void set_camera_position(int32_t, int32_t, uint32_t) override {}
 
+    /// @return a file of the game's archives; throws Failure when it is absent
     std::vector<uint8_t> read(const std::string& path) const {
         auto bytes = store->load_file_contents(path);
         if (!bytes)
@@ -357,6 +377,7 @@ struct Loaded : sim::unit_spawn::StartHost {
         return std::move(*bytes);
     }
 
+    /// Mounts a game folder's archives as the game does.
     void mount(const std::filesystem::path& folder) {
         store = std::make_unique<AssetStore>(folder);
         // An installation folder serves as its own disc, as the game mounts it.
@@ -402,6 +423,7 @@ struct Loaded : sim::unit_spawn::StartHost {
         read_map(campaign.paths[static_cast<int>(missions::CampaignPath::mission)]);
     }
 
+    /// Selects the first ARM or CORE campaign mission played on a map.
     void select_mission_on_map(const std::string& map, int32_t difficulty) {
         const auto stem_of = [](std::string path) {
             if (const auto slash = path.find_last_of("/\\"); slash != std::string::npos)
@@ -471,6 +493,7 @@ struct Loaded : sim::unit_spawn::StartHost {
         read_map(std::string("maps/") + map + ".tnt");
     }
 
+    /// Reads a map's terrain and scenario by its path.
     void read_map(const std::string& path) {
         std::string stem = path;
         if (const auto slash = stem.find_last_of("/\\"); slash != std::string::npos)
@@ -496,6 +519,7 @@ struct Loaded : sim::unit_spawn::StartHost {
             metadata = std::move(*parsed.metadata);
     }
 
+    /// Loads the features and prepares the map the match plays on.
     void load_map() {
         const StoreFeatureReader reader(*store);
         auto documents = sim::map_runtime::load_feature_documents(reader);
@@ -521,6 +545,7 @@ struct Loaded : sim::unit_spawn::StartHost {
         prepared = std::move(*made.value);
     }
 
+    /// Installs the weapon definitions.
     void load_weapons() {
         auto table = std::make_unique<defs::WeaponTable>();
         defs::weapon_table_init(table.get());
@@ -534,6 +559,7 @@ struct Loaded : sim::unit_spawn::StartHost {
             throw Failure("no weapon definitions were installed");
     }
 
+    /// Loads the unit catalogue: move classes, sounds, headers and definitions.
     void load_units() {
         if (!defs::load_move_classes(&files, &move_classes, nullptr, nullptr))
             throw Failure("moveinfo.tdf does not load");
@@ -1024,6 +1050,7 @@ struct Scene {
     std::shared_ptr<formats::cob::CobProgram> walker_script;
     std::unique_ptr<sim::match_runtime::Match> match;
 
+    /// Builds the scene's map, types and match; animated makes its tank the walker.
     explicit Scene(bool animated = false) {
         map.attribute_width = map.attribute_height = map_cells;
         map.attributes.resize(map_cells * map_cells);
@@ -1171,6 +1198,7 @@ struct Session {
     uint8_t fire_order_kind{};
     uint8_t move_order_kind{};
 
+    /// Ends any match the session runs.
     void clear() {
         match = nullptr;
         type_names = nullptr;
@@ -1181,6 +1209,7 @@ struct Session {
         clock = 0;
     }
 
+    /// Takes a started match and its type names.
     void begin(sim::match_runtime::Match& started, const std::vector<std::string>& names) {
         match = &started;
         type_names = &names;
@@ -1191,6 +1220,7 @@ struct Session {
         refresh_digest();
     }
 
+    /// Records the match's state digest.
     void refresh_digest() {
         base::game_loop::Timing timing;
         timing.tick = match->state().game.tick;
