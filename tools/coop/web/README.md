@@ -138,8 +138,16 @@ simulation instead: `public/engine_sim.js` runs it in the reader worker
 over the archives already in the browser's storage, with its pathfinding,
 terrain, metal map, weapons, unit scripts, economy and the built-in
 computer player, and the page draws its state each frame. D (D-gun), E
-(reclaim), R (repair) and C (capture) then work too. Without the module, or
-when it cannot start, the battle plays the simplified rules below. Both
+(reclaim), R (repair) and C (capture) then work too. Without the module
+the battle plays the simplified rules below, and the battle panel says so.
+When the engine refuses the battle's map, the page never switches rules
+unasked: a dialog names the map and the engine's reason, and the host may
+end the battle and choose another map, or either seat may play that map
+with the simplified rules. A skirmish needs a map with a multiplayer
+schema ("Network 1" to "Network 4" with start positions): the worker
+lists those maps (`skirmishMaps`), SINGLE then SKIRMISH picks the first of
+them, and the setup screen marks the others "(mission map)", such as
+Battle Tactics' "A Gentle Time". Both
 have the interface documented at the top of `public/engine_sim.js`. Both
 human seats of a two-player battle are seated in the engine as players on
 this machine: in lockstep every browser plays every player's units, and
@@ -339,7 +347,20 @@ process. Cached files persist. Use **Clear local files** before leaving
 a shared PC. Funnel bandwidth limits may slow the first download.
 
 Choose **Local two-player preview** for a local-only room with separate
-passwords. Build
+passwords.
+
+Choose **Experimental: the original engine in your browser** to play the
+game's own engine, with its own menus, skirmish and campaign
+([engine-app/](engine-app/README.md)), in Chrome or Edge 137 or newer. The
+window starts `engine-app/serve.py` on loopback port 47817 (or another free
+port) over the chosen folder, with the isolation headers the engine's
+threads need, and opens the page. The page keeps the folder's archives in
+the browser the first time and reuses them later. Nothing listens beyond
+127.0.0.1, and a request naming another host is refused. The package ships
+the engine app's build (`build-web/engine-app/site`); a package built
+without it says so when this choice is made.
+
+Build
 the package with `python tools/coop/web/package_room.py` after building
 the reader. The manual server below retains the older private Serve mode.
 
