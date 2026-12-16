@@ -686,7 +686,7 @@ function playBattle(p, c) {
       ? "Browser alpha · No unit files in these archives: a made-up roster drawn as symbols. Simplified rules."
       : sim.kind === "engine"
         ? "Browser alpha · Real units from your archives on the engine's own simulation: pathfinding, weapons, economy and computer player."
-        : "Browser alpha · Real units, menus, pictures and models from your archives. Simplified movement, combat and economy.";
+        : "Browser alpha · Real units, menus, pictures and models from your archives. Simplified movement, combat and economy. Campaign missions, briefings and saved games need the engine module.";
     // The engine's answer for the ghost's site came: draw it again.
     sim.siteChanged = () => placing && atlas.repaint();
     unitArt.changed = () => {

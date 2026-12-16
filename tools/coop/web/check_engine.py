@@ -77,8 +77,11 @@ def start(page, mode, difficulty="Medium"):
         polling=250,
     )
     started = page.evaluate(
-        "[game.sim.units.length, game.sim.objective, document.getElementById('footnote').textContent]"
+        "[game.sim.units.length, game.sim.objective, document.querySelector('footer').textContent]"
     )
+    # The footer tells what the engine's simulation plays, and does not say
+    # that it is missing.
+    assert "need the engine module" not in started[2], started[2]
     print(f"  {mode} on the engine: {started[0]} units; {started[1]}; {started[2]}")
 
 
