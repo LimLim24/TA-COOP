@@ -128,7 +128,7 @@ void damaged_blobs_read_unusable() {
         Bank bank;
         summary_bank(bank);
         const std::array<uint8_t, 4> stub{1, 2, 3, 4};
-        write_raw(bank, stub.data(), stub.size());
+        write_raw(bank, stub.data(), static_cast<uint32_t>(stub.size()));
         SavedResume loaded;
         CHECK(save_read_resume(&bank, loaded) == ResumeRead::unusable);
         bank_destroy(&bank);
