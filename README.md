@@ -6,7 +6,9 @@ your own copy of the game.
 TA-COOP runs the real game engine inside the browser: the game's own
 menus, skirmish, campaigns, controls, graphics and sound, full screen. A
 small host program reads your installed Total Annihilation and serves the
-game to the browser.
+game to the browser. The engine is
+[Open Annihilation](#thank-you-open-annihilation); TA-COOP is built on it
+with thanks.
 
 No game files are included. You need your own copy of Total Annihilation
 with the 3.1 update, such as the GOG edition.
@@ -99,12 +101,23 @@ python tools/coop/web/engine-app/check.py --game-dir "/path/to/Total Annihilatio
 
 Never commit game files or anything taken from them.
 
-## Built on Open Annihilation
+## Thank you, Open Annihilation
 
-TA-COOP is built on [Open Annihilation](https://github.com/open-annihilation/open-annihilation),
-an open-source engine that plays Total Annihilation on modern computers.
-Its own overview, with the native game, mods, network play and recordings,
-is in [docs/open-annihilation.md](docs/open-annihilation.md).
+TA-COOP exists because of
+[Open Annihilation](https://github.com/open-annihilation/open-annihilation),
+the open-source engine by Steve Gray and its contributors that plays Total
+Annihilation on modern computers. Everything you see once the game starts
+is their work: the simulation, the renderer, the menus, the controls, the
+sound, the campaigns and the network play. TA-COOP adds only the pieces
+around it: the build of that engine for the browser, the server and its
+sign-in, and the link that carries the engine's own network play between
+browsers.
+
+Thank you to everyone who built it. If you enjoy this, the engine's own
+project is the one to star, follow and support. Its overview, with the
+native game, mods, network play and recordings, is kept here in
+[docs/open-annihilation.md](docs/open-annihilation.md), and its
+contributors are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ## Licence
 
