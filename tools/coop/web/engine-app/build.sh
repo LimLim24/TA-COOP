@@ -183,6 +183,9 @@ link_flags="$link_flags -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sFORCE_FILESYSTEM=1"
 link_flags="$link_flags -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV"
 link_flags="$link_flags --preload-file $build/game-files@/"
 mkdir -p "$build/game-files"
+# The first link comes before the game's own files are staged, and some
+# Emscripten releases refuse to pack an empty folder.
+: >"$build/game-files/placeholder"
 
 # Emscripten's C library has the threads (-pthread, above). CMake's own
 # test for them fails under some CMake releases, so it is told.
