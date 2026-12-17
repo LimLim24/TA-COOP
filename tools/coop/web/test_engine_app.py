@@ -95,7 +95,7 @@ class EngineAppServeTests(unittest.TestCase):
 
 
 class RoomEngineChoiceTests(unittest.TestCase):
-    """The room's "engine" mode (room.py) serves the page with the folder."""
+    """The room (room.py) serves the page with the folder."""
 
     def setUp(self):
         temp = TemporaryDirectory()
@@ -114,7 +114,7 @@ class RoomEngineChoiceTests(unittest.TestCase):
 
         said = []
         host = room.Room(engine_app=self.site)
-        shown = host.start(str(self.game), "engine", said.append)
+        shown = host.start(str(self.game), "solo", said.append)
         try:
             self.assertTrue(shown["solo"])
             self.assertEqual(shown["seats"](), {})
@@ -135,7 +135,7 @@ class RoomEngineChoiceTests(unittest.TestCase):
         finally:
             host.stop()
         self.assertIsNone(host.http)
-        self.assertTrue(any("original engine" in line for line in said))
+        self.assertTrue(any("The game is served" in line for line in said))
 
     def test_engine_mode_without_a_build_says_so(self):
         import room
@@ -143,7 +143,7 @@ class RoomEngineChoiceTests(unittest.TestCase):
         (self.site / "open-annihilation.wasm").unlink()
         host = room.Room(engine_app=self.site)
         with self.assertRaisesRegex(ValueError, "has not been built"):
-            host.start(str(self.game), "engine", lambda line: None)
+            host.start(str(self.game), "solo", lambda line: None)
         host.stop()
 
 

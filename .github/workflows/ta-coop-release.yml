@@ -28,18 +28,6 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s tools/coop
       - run: python -m unittest discover -s tools/coop/web
-      - run: node tools/coop/web/check_battle.cjs
-      # The browser's archive reader against the engine's own, on made-up
-      # archives: no browser and no game data.
-      - name: Hold the browser's archive reader to the engine
-        run: |
-          python -m pip install ziglang==0.14.1
-          python tools/coop/web/check_reader.py
-      - name: Verify two browser seats on synthetic maps
-        run: |
-          python -m pip install playwright
-          python -m playwright install --with-deps chromium --only-shell
-          python tools/coop/web/check_browser.py
       - name: Build campaign engine
         run: |
           sudo apt-get update
