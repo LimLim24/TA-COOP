@@ -17,6 +17,8 @@ Choose **Options → Graphics → Classic** or **Remastered**. The button beside
 
 Remastered draws units, effects and selection markers at up to twice the resolution on each axis, capped at 8,294,400 pixels, and adds soft shadows beneath visible, completed ground models. It adds mild terrain contrast, moving highlights on submerged map cells, brief explosion lighting and sparks. Selection corners and health bars have dark outlines, and low health turns red below 25%. Switching back restores the original terrain pixels. The underlying map, models and menu artwork still come from the installed game. Try Classic if large battles slow down.
 
+Remastered gives units four stable metal finishes and brings out seams in their existing artwork. It enlarges small build pictures and uses model previews for missing or identical pictures when the corresponding model is available. Terrain shading varies over several distances, anchored to the map so the pattern stays in place during a pan. A separate browser worker processes the latest view. During rapid scrolling the original terrain can appear briefly before the detail arrives.
+
 Run `CHROMIUM=/path/to/chromium python tools/coop/web/check_graphics.py` with Playwright for a synthetic comparison. With installed archives, the real-map run of `check_visuals.py` also writes paired battlefield images and JSON with the camera, tick and median and 95th percentile drawing times to the chosen screenshots folder. These measure canvas drawing calls, excluding display and simulation time. Keep captures local.
 
 ## Computer opponents

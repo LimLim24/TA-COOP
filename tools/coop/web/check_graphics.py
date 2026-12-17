@@ -14,6 +14,10 @@ from server import Handler, RoomServer
 
 def compare_graphics(page, shots, stem):
     """Capture both battlefield layers synchronously at the same simulation tick."""
+    initial = page.evaluate("atlas.remastered")
+    page.evaluate("atlas.setGraphics(true)")
+    page.wait_for_function("el('field').dataset.detail === 'ready'", timeout=10000)
+    page.evaluate("value => atlas.setGraphics(value)", initial)
     pair = page.evaluate(
         """n => {
           const original=atlas.remastered, view=atlas.view();
@@ -72,6 +76,46 @@ def check():
         assert page.locator('[data-action="graphics"]').is_visible()
         page.reload()
         assert page.evaluate("atlas.remastered")
+        # Two units sharing a placeholder should get their own model pictures.
+        assets = page.evaluate("""async () => {
+          const sent=[];
+          unitArt.reset(message=>sent.push(message));
+          unitArt.picture("alpha");
+          const serial=sent[0].art.serial;
+          const image=(w,h,tone)=>{
+            const rgba=new Uint8ClampedArray(w*h*4);
+            for(let i=0;i<rgba.length;i+=4)rgba.set([tone,tone,tone,255],i);
+            rgba[3]=0;
+            return {width:w,height:h,rgba,originX:4,originY:4};
+          };
+          const icon=image(32,32,120);
+          for(const picture of ["alpha","beta","gamma"])
+            unitArt.receive({serial,picture,image:picture==="gamma"?null:icon});
+          for(const [model,tone] of [["a",80],["b",155]])
+            unitArt.receive({serial,model,team:0,image:image(8,128,tone)});
+          const a=unitArt.picture("alpha",true,"a").canvas;
+          const b=unitArt.picture("beta",true,"b").canvas;
+          const fallback=unitArt.picture("gamma",true,"b").canvas;
+          unitArt.receive({serial,picture:"delta",image:image(32,32,165)});
+          const unique=unitArt.picture("delta",true,"a").canvas;
+          const plain=unitArt.picture("delta",false,"a").canvas;
+          const model=unitArt.model("a",0);
+          const one=unitArt.heading(model,0,1), two=unitArt.heading(model,0,2);
+          const pose={poseWords:[1],root:[0,0,0]};
+          const keys=[];
+          for(const finish of [1,2,0]){
+            unitArt.pose(10,"a",0,pose,2,0,0,finish);
+            await Promise.resolve();
+            const item=sent.at(-1).poses.list[0];
+            keys.push(item.key);
+            unitArt.receivePoses({serial,answers:[{key:item.key,image:null}]});
+          }
+          return [a.width,a.toDataURL()!==b.toDataURL(),fallback.width,unique.width,
+            plain.width,one!==two && one.toDataURL()!==two.toDataURL(),
+            one===unitArt.heading(model,0,1),one.getContext("2d").getImageData(0,0,1,1).data[3],
+            new Set(keys).size];
+        }""")
+        assert assets == [128, True, 128, 64, 32, True, True, 0, 3], assets
         page.evaluate("""() => {
           TaMenu.close();
           document.body.append(el("viewport"));
@@ -92,7 +136,8 @@ def check():
           const g=c.getContext("2d");
           g.fillStyle="#00ccff";
           g.fillRect(0,0,c.width,c.height);
-          unitArt.model=()=>({canvas:c,originX:16,originY:16});
+          const art={canvas:c,originX:16,originY:16};
+          unitArt.model=()=>art;
           atlas.start(p);
           const u=game.sim.units[0];
           u.t.known=true;
@@ -102,7 +147,7 @@ def check():
         }""")
         # Supply a worker frame with one contrast edge and a flat patch.
         # Verify that a round trip leaves the original bytes intact.
-        result = page.evaluate("""() => {
+        result = page.evaluate("""async () => {
           const {width:w,height:h}=atlas.view();
           const bytes=new Uint8ClampedArray(w*h*4);
           for(let i=0;i<bytes.length;i+=4){
@@ -115,6 +160,8 @@ def check():
           atlas.receive({...window.lastFrame,bytes:bytes.buffer});
           const first=read();
           atlas.setGraphics(true);
+          while(el("field").dataset.detail==="pending")
+            await new Promise(requestAnimationFrame);
           const enhanced=read();
           atlas.setGraphics(false);
           const restored=read();
@@ -122,7 +169,8 @@ def check():
           return {first,enhanced,restored};
         }""")
         assert result["first"] == result["restored"] == [70, 70, 170, 170], result
-        assert result["enhanced"] == [70, 64, 176, 170], result
+        a, b, c, d = result["enhanced"]
+        assert 4 <= a - b <= 8 and 4 <= c - d <= 8 and c - b > 100, result
         probe = """() => {
           const c=el("pins"), ctx=c.getContext("2d");
           return [atlas.view(),stateChecksum(game.sim),game.models,c.width,c.height,

@@ -89,6 +89,106 @@ const unitArt = (() => {
       );
     return canvas;
   }
+  // Cache just the headings actually displayed. Four finishes can share
+  // the original atlas without keeping four complete copies of every sheet.
+  const frames = new Map(),
+    pictureOwners = new Map();
+  let framePixels = 0,
+    sheetId = 0;
+  function heading(art, index, finish) {
+    const w = art.canvas.width,
+      h = art.canvas.height / HEADINGS;
+    if (!w || !Number.isInteger(h) || h <= 0 || w * h > 1048576) return null;
+    art.sheetId ??= ++sheetId;
+    const key = art.sheetId + "/" + index + "/" + finish;
+    if (frames.has(key)) {
+      const hit = frames.get(key);
+      frames.delete(key);
+      frames.set(key, hit);
+      return hit;
+    }
+    const pixels = art.canvas.getContext("2d").getImageData(0, index * h, w, h);
+    surfaceDetail(pixels.data, w, h, finish);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d").putImageData(pixels, 0, 0);
+    frames.set(key, canvas);
+    framePixels += w * h;
+    while (framePixels > 4194304 || frames.size > 1024) {
+      const [oldest, old] = frames.entries().next().value;
+      frames.delete(oldest);
+      framePixels -= old.width * old.height;
+    }
+    return canvas;
+  }
+
+  // Identify shared placeholder pictures regardless of request order.
+  function recordPicture(unit, image) {
+    let hash = 2166136261;
+    for (const byte of image.rgba) hash = Math.imul(hash ^ byte, 16777619);
+    const signature = image.width + "/" + image.height + "/" + hash;
+    const original = pictureOwners.get(signature);
+    if (original && original !== unit) {
+      held.get("picture:" + original).duplicate = true;
+      held.get("picture:" + unit).duplicate = true;
+    } else pictureOwners.set(signature, unit);
+  }
+  function portrait(unit, remastered, object) {
+    const key = "picture:" + unit;
+    const source = ask(key, { picture: unit });
+    if (!remastered) return source;
+    const entry = held.get(key);
+    if (!source && !entry.missing) return null;
+    if (object && (entry.duplicate || entry.missing)) {
+      if (entry.preview) return entry.preview;
+      const art = ask("model:" + object + ":0", { model: object, team: 0 });
+      if (art) {
+        const model = heading(art, 2, 1);
+        if (model) {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 128;
+          const ctx = canvas.getContext("2d");
+          const light = ctx.createRadialGradient(52, 45, 0, 64, 64, 86);
+          light.addColorStop(0, "#58666c");
+          light.addColorStop(1, "#10191c");
+          ctx.fillStyle = light;
+          ctx.fillRect(0, 0, 128, 128);
+          const scale = 112 / Math.max(model.width, model.height);
+          const w = model.width * scale,
+            h = model.height * scale;
+          ctx.imageSmoothingQuality = "high";
+          ctx.shadowColor = "#000a";
+          ctx.shadowBlur = 6;
+          ctx.shadowOffsetY = 5;
+          ctx.drawImage(model, (128 - w) / 2, (128 - h) / 2, w, h);
+          entry.preview = { canvas };
+          return entry.preview;
+        }
+      }
+    }
+    if (
+      !source ||
+      !source.canvas.width ||
+      !source.canvas.height ||
+      source.canvas.width > 256 ||
+      source.canvas.height > 256
+    )
+      return source;
+    if (!entry.enlarged) {
+      const canvas = document.createElement("canvas");
+      const w = (canvas.width = source.canvas.width * 2),
+        h = (canvas.height = source.canvas.height * 2);
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(source.canvas, 0, 0, w, h);
+      const pixels = ctx.getImageData(0, 0, w, h);
+      surfaceDetail(pixels.data, w, h, 0);
+      ctx.putImageData(pixels, 0, 0);
+      entry.enlarged = { canvas };
+    }
+    return entry.enlarged;
+  }
   function ask(key, want) {
     const known = held.get(key);
     if (known) return known.ready ? known : null;
@@ -108,6 +208,9 @@ const unitArt = (() => {
     },
     // A new worker: forget everything the last one drew.
     reset(send) {
+      frames.clear();
+      pictureOwners.clear();
+      framePixels = 0;
       held = new Map();
       for (const entry of posed.values()) entry.bitmap?.close?.();
       posed = new Map();
@@ -136,11 +239,16 @@ const unitArt = (() => {
     // (engine_host.js): its root turn and piece words. `every` is the
     // least milliseconds between two new pictures of the unit, so that a
     // far view, where the motion barely shows, asks for few.
-    pose(id, object, team, e, samples, every = 0, now = 0) {
+    pose(id, object, team, e, samples, every = 0, now = 0, finish = 0) {
       if (!e.poseWords || !post) return null;
       let unit = poseOf.get(id);
-      if (!unit || unit.object !== object) {
-        unit = { object, root: e.root, last: null, at: -1e9 };
+      if (
+        !unit ||
+        unit.object !== object ||
+        unit.finish !== finish ||
+        unit.team !== team
+      ) {
+        unit = { object, finish, team, root: e.root, last: null, at: -1e9 };
         poseOf.set(id, unit);
       }
       // A new root turn once a word of it moved shift_threshold or more.
@@ -158,6 +266,8 @@ const unitArt = (() => {
       if (unit.last && unit.last.samples === samples && now - unit.at < every)
         return unit.last;
       const key =
+        finish +
+        "/" +
         object +
         "/" +
         team +
@@ -183,6 +293,7 @@ const unitArt = (() => {
           object,
           team,
           samples,
+          finish,
           root: unit.root,
           pieces: e.poseWords,
         });
@@ -235,11 +346,13 @@ const unitArt = (() => {
         url: null,
         missing: !image,
       });
+      if (answer.picture && image) recordPicture(answer.picture, image);
       if (!image) held.get(key).ready = false;
       this.changed?.();
     },
     // A unit's build picture canvas, or null for now.
-    picture: (unit) => ask("picture:" + unit, { picture: unit }),
+    picture: portrait,
+    heading,
     // A model's headings in one canvas, or null for now.
     model: (object, team) =>
       ask("model:" + object + ":" + team, { model: object, team }),

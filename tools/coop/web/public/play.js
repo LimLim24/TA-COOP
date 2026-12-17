@@ -811,7 +811,7 @@ function playBattle(p, c) {
     for (const op of ["move", "attack", "patrol", "guard"])
       el(op).classList.toggle("on", armed === op);
     const menu = a.length === 1 && tab === "build" ? menuOf(u) : [];
-    const key = menu.length ? u.name + ":" + page : "";
+    const key = menu.length ? u.name + ":" + page + ":" + atlas.remastered : "";
     if (lastMenu !== key) {
       lastMenu = key;
       buildMenu(u, menu);
@@ -855,7 +855,7 @@ function playBattle(p, c) {
         count = document.createElement("b");
       btn.dataset.product = name;
       btn.title = t.title + (t.description ? " · " + t.description : "");
-      const art = unitArt.picture(name);
+      const art = unitArt.picture(name, atlas.remastered, t.object);
       if (art) {
         const icon = document.createElement("canvas");
         icon.width = art.canvas.width;
@@ -961,7 +961,7 @@ function playBattle(p, c) {
   // A unit's model, in the heading nearest its last move (the model faces
   // the bottom of the screen at heading 0 and turns clockwise with it), or
   // null when it is to be drawn as a symbol.
-  function sprite(u, scale) {
+  function sprite(u, scale, finish) {
     if (symbols || scale < SYMBOL_SCALE || !u.t.known) return null;
     // On the engine, the model as the unit's script poses it (units.js),
     // the headings below until its first picture comes.
@@ -975,6 +975,7 @@ function playBattle(p, c) {
         far ? 1 : 2,
         far ? POSE_FAR_EVERY : 0,
         performance.now(),
+        finish,
       );
       if (posed) return { posed };
     }
@@ -1121,7 +1122,8 @@ function playBattle(p, c) {
       mini.fillRect(u.x * v.u - 2, u.y * v.v - 2, 4, 4);
       if (!onScreen(u)) continue;
       const chosen = chosenIds.has(u.id);
-      const drawn = sprite(u, v.scale);
+      const finish = v.remastered ? 1 + (u.id % 4) : 0;
+      const drawn = sprite(u, v.scale, finish);
       const half = Math.max(
         5,
         ((Math.max(...u.t.footprint) * 16) / 2) * v.scale,
@@ -1144,10 +1146,11 @@ function playBattle(p, c) {
           const fw = art.canvas.width,
             fh = art.canvas.height / unitArt.HEADINGS,
             k = v.scale / unitArt.SAMPLES;
+          const detail = finish && unitArt.heading(art, heading, finish);
           ctx.drawImage(
-            art.canvas,
+            detail || art.canvas,
             0,
-            heading * fh,
+            detail ? 0 : heading * fh,
             fw,
             fh,
             x(u) - art.originX * k,
