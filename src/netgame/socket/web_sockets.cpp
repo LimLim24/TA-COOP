@@ -32,7 +32,7 @@ struct WireAddress {
     uint8_t ip[4]{};
     uint16_t port{};
 };
-}
+} // namespace
 
 // clang-format off
 EM_JS(int, oa_web_net_open, (int stream), {
@@ -150,7 +150,7 @@ void write_address(const WireAddress& from, sockaddr* address, socklen_t* length
     *length = sizeof in;
 }
 
-}
+} // namespace
 
 int open(int family, int type, int) noexcept {
     if (family != AF_INET || (type != SOCK_STREAM && type != SOCK_DGRAM)) {
@@ -212,9 +212,8 @@ ssize_t sendto(
     return answer < 0 ? fail(answer) : answer;
 }
 
-ssize_t recvfrom(
-    int fd, void* data, size_t bytes, int, sockaddr* address, socklen_t* length
-) noexcept {
+ssize_t
+recvfrom(int fd, void* data, size_t bytes, int, sockaddr* address, socklen_t* length) noexcept {
     WireAddress from;
     const int answer = oa_web_net_recvfrom(fd, data, static_cast<int>(bytes), from.ip, &from.port);
     if (answer < 0)
@@ -244,7 +243,7 @@ int poll_once(pollfd* entries, nfds_t count) noexcept {
     return ready;
 }
 
-}
+} // namespace
 
 int poll(pollfd* entries, nfds_t count, int wait_ms) noexcept {
     // What the other pages sent reaches this page only while the game has
@@ -349,4 +348,4 @@ void freeifaddrs(ifaddrs* listed) noexcept {
     delete reinterpret_cast<Listed*>(listed);
 }
 
-}
+} // namespace oa::netgame::web

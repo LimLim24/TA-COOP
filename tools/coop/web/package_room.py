@@ -66,7 +66,8 @@ def build(with_engine=True):
                 out.write(
                     WEB / "engine-app" / name, (ENGINE_APP / name).relative_to(ROOT)
                 )
-        out.write(WEB / "engine-app/serve.py", "tools/coop/web/engine-app/serve.py")
+        for name in ("serve.py", "page_network.py"):
+            out.write(WEB / "engine-app" / name, f"tools/coop/web/engine-app/{name}")
         for name in RUNTIME:
             path = WEB / name
             out.write(path, path.relative_to(ROOT))
@@ -88,7 +89,16 @@ start copies your game files into the browser, which takes a minute; later
 starts reuse them. Click in the game for full screen; F11 leaves and
 returns.
 
-It runs on this computer only. End room in the window stops it.
+Play on this computer is single player. End room in the window stops it.
+
+Host a friend needs Tailscale on this computer only (tailscale.com); on
+first use the window shows Tailscale's approval page. The window then
+shows a link for your friend. They open it in Chrome or Edge 137 or newer,
+type a name and click Play; you do the same in the tab that opens for you.
+You both arrive in the game's battle room: tick Go, and the host clicks
+Start Game. Anyone with the link can join and can download your game
+files, so send it only to the person you are playing with. End room stops
+sharing; the next room has a new link.
 
 Game files are not included. Source and licence information:
 https://github.com/LimLim24/TA-COOP/tree/main

@@ -860,6 +860,39 @@ function openNetwork() {
   });
 }
 
+// This browser's seat in the game the server offers: "solo" on this
+// computer alone, or "host" or "guest" in an invited game (serve.py).
+let seat = "solo";
+async function findSeat() {
+  try {
+    const answer = await (
+      await fetch("seat.json", { cache: "no-store" })
+    ).json();
+    if (answer.seat === "host" || answer.seat === "guest") seat = answer.seat;
+  } catch {}
+  if (seat === "solo") return;
+  $("seattext").textContent =
+    seat === "host"
+      ? "You are hosting. Play opens the battle room; your friend joins it there."
+      : "You are joining. Play takes you to the host's battle room.";
+  let kept = "";
+  try {
+    kept = localStorage.getItem("oa-player-name") || "";
+  } catch {}
+  $("name").value = kept || (seat === "host" ? "Host" : "Guest");
+  $("seat").hidden = false;
+}
+
+// The name the battle room shows: at most 16 characters, as the game allows.
+function playerName() {
+  const typed = $("name").value.replace(/\s+/g, " ").trim().slice(0, 16);
+  const name = typed || (seat === "host" ? "Host" : "Guest");
+  try {
+    localStorage.setItem("oa-player-name", name);
+  } catch {}
+  return name;
+}
+
 async function play() {
   $("play").disabled = true;
   if ($("fullscreen").checked && !params.has("autoplay")) {
@@ -918,6 +951,15 @@ async function play() {
       if (!globalThis.oaNet)
         note("page: no pages' network; single player only");
       const args = ["--game-dir", GAME_DIR];
+      // An invited game goes straight to the battle room: the host's page
+      // makes the game and a guest's joins it at the host's address on the
+      // pages' network, where the relay always puts the host first.
+      if (seat !== "solo" && globalThis.oaNet) {
+        const name = playerName();
+        if (seat === "host") args.push("--host", "--game-name", "TA-COOP");
+        else args.push("--join", "10.77.0.1");
+        args.push("--player-name", name);
+      }
       args.push("--skip-intro", ...extra);
       note(`page: open-annihilation ${args.join(" ")}`);
       $("start").hidden = true;
@@ -953,6 +995,7 @@ $("forget").addEventListener("click", forget);
   }
   if (!document.createElement("canvas").getContext("webgl2"))
     note("page: no WebGL 2 here; the game draws with SDL's software renderer");
+  await findSeat();
   await keepOffered();
   const kept = await refresh();
   window.oaState = "ready";

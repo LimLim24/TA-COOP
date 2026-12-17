@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Serve the original engine, built for the browser, to the host's own browser.
+"""Serve the original engine, built for the browser, to the host and to invited friends.
 
 The host sees one window (room_window.py) and no console: every line this
 prints, and every line Tailscale prints, goes to the window.
@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -90,9 +91,9 @@ def stop(proc):
             proc.wait()
 
 
-# How the host plays: the original engine in this computer's browser
-# (engine-app/serve.py).
-MODES = ("solo",)
+# How the host plays the original engine in the browser (engine-app/serve.py):
+# alone on this computer, or with friends who are sent a link.
+MODES = ("solo", "online")
 
 
 class Room:
@@ -114,18 +115,45 @@ class Room:
         import serve as engine_app
 
         site = self.engine_app or engine_app.SITE
+        online = mode == "online"
+        access = None
+        if online:
+            # One secret link for the host and one for the guests.
+            access = engine_app.Access(
+                {secrets.token_urlsafe(24): "host", secrets.token_urlsafe(24): "guest"}
+            )
         say("Starting the game over " + folder)
-        http, origin = engine_app.start(Path(folder), site)
+        http, origin = engine_app.start(Path(folder), site, access=access)
         http.service = "engine-app"  # so stop() shuts it down
         with self.lock:
             self.http = http
         say("The game is served at " + origin)
+        if not online:
+            return dict(
+                rows=[],
+                note="The game opens in Chrome or Edge 137 or newer. The first start copies your archives into the browser.",
+                open=origin,
+                seats=dict,
+                solo=True,
+            )
+        proc, public = start_funnel(origin.rstrip("/"), say)
+        with self.lock:
+            self.proc = proc
+        access.hosts.add(public.split("//", 1)[1].rsplit(":", 1)[0].lower())
+        links = {seat: secret for secret, seat in access.invites.items()}
+
+        def seats():
+            if self.proc and self.proc.poll() is not None:
+                raise ValueError("The Tailscale connection ended, so the room closed.")
+            return {}
+
         return dict(
-            rows=[],
-            note="The game opens in Chrome or Edge 137 or newer. The first start copies your archives into the browser.",
-            open=origin,
-            seats=dict,
-            solo=True,
+            rows=[("Link for your friend", f"{public}/?k={links['guest']}")],
+            note="Send your friend the link. Anyone who has it can join and can download your game files, so send it only to them. Both of you need Chrome or Edge 137 or newer.",
+            # The host plays at this computer's own address, where the
+            # browser already keeps the archives from playing alone.
+            open=f"{origin}?k={links['host']}",
+            seats=seats,
         )
 
     def stop(self):

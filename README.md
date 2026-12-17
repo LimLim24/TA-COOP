@@ -13,11 +13,12 @@ with the 3.1 update, such as the GOG edition.
 
 ## Where it is at
 
-- **Works now:** single player on the host's own computer: the main menu,
-  skirmish against computer players and the campaigns your copy holds.
-- **Being built:** two players, each in their own browser, with the game
-  served from one computer. The engine has network play; carrying it
-  through the browser is the work in progress.
+- **Single player:** the main menu, skirmish against computer players and
+  the campaigns your copy holds.
+- **Two players:** the host sends a friend a link, and both land in the
+  game's own battle room, each in their own browser. Up to ten can join.
+  The engine's network play is carried between the browsers through the
+  host's computer.
 - **Removed:** an earlier hand-made copy of the game that redrew the
   battlefield in the page. The engine itself replaced it.
 
@@ -40,9 +41,26 @@ newer. Firefox and Safari cannot run it yet.
 
 Leave the TA-COOP window open while you play. **End room** stops the game.
 
+## Play with a friend
+
+Only the host's computer needs [Tailscale](https://tailscale.com/), which
+makes a private link to it over the internet.
+
+1. In the TA-COOP window, choose **Host a friend** and press **Open room**.
+   On first use the window shows Tailscale's approval page.
+2. The window shows a link for your friend. Send it only to them: anyone
+   with the link can join and can download your game files.
+3. Your friend opens the link in Chrome or Edge 137 or newer, types a name
+   and presses **Play**. Their browser copies the game files first.
+4. You press **Play** in the tab the window opened for you.
+5. You both arrive in the battle room. Each ticks **Go**, and the host
+   presses **Start Game**.
+
 ## Known limits
 
-- It runs on the host's own computer only, until two-player play is built.
+- Two-player play has been checked with two browsers on one Linux machine:
+  joining, starting a match, orders and chat. It has not been checked over
+  Tailscale between two computers, or on Windows.
 - The Windows package is checked on Windows only as far as opening and
   closing its window. The game itself is checked in Chrome on Linux.
 - Only Chrome and Edge 137 or newer can run it.

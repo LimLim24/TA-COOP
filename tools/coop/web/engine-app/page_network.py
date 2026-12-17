@@ -6,7 +6,7 @@ A browser has no sockets of the kind the game's network play uses, so the
 game built for the browser (src/netgame/socket/web_sockets.cpp) sends what
 it would have put on the network through a WebSocket to this relay, which
 serve.py answers at /net. Every page that connects is one machine on a
-network of their own, 10.77.0.0/24: the relay carries datagrams (to one
+network of their own, 10.77.0.0/24 (the host's page is 10.77.0.1): the relay carries datagrams (to one
 address, or to all for the game search) and connections between them, and
 nothing reaches or comes from anywhere else.
 
@@ -120,9 +120,15 @@ class Relay:
         self.lock = threading.Lock()
         self.pages = {}
 
-    def join(self, wfile):
+    def join(self, wfile, host=None):
+        """A new page's place: the host's is always the first address.
+
+        host is True for the host's page, False for a guest's (which never
+        takes the first address) and None where the first to arrive hosts.
+        """
         with self.lock:
-            for last in range(1, MOST_PAGES + 1):
+            first = 2 if host is False else 1
+            for last in range(first, (1 if host else MOST_PAGES) + 1):
                 ip = NETWORK + bytes((last,))
                 if ip not in self.pages:
                     page = self.pages[ip] = Page(ip, wfile)
@@ -207,13 +213,13 @@ class Relay:
             if link:
                 link[0].send(b"\x06" + struct.pack(">I", link[1]))
 
-    def serve(self, handler):
+    def serve(self, handler, host=None):
         """Answer one /net request on an http.server handler until it ends."""
         key = handler.headers.get("Sec-WebSocket-Key")
         if handler.headers.get("Upgrade", "").lower() != "websocket" or not key:
             handler.send_error(400)
             return
-        page = self.join(handler.wfile)
+        page = self.join(handler.wfile, host)
         if page is None:
             handler.send_error(503)
             return

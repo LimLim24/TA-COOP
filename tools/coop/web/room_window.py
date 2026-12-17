@@ -260,7 +260,7 @@ class RoomWindow:
         self._heading(
             "01   /   SET UP",
             "Battle room",
-            "Choose the game archives, then play.",
+            "Choose the game archives, then play alone or host a friend.",
         )
         self._caption(self.body, "Game archives").pack(fill="x")
         line = tk.Frame(self.body, bg=CARD)
@@ -292,7 +292,12 @@ class RoomWindow:
                 (
                     "solo",
                     "Play on this computer",
-                    "The original game in your browser, full screen: its own menus, skirmish and campaign. Chrome or Edge 137 or newer.",
+                    "The original game in your browser, full screen: its own menus, skirmish and campaign.",
+                ),
+                (
+                    "online",
+                    "Host a friend",
+                    "A link for your friend through Tailscale. You both land in the game's battle room. They can download your game files.",
                 ),
             )
         ):
@@ -325,7 +330,7 @@ class RoomWindow:
                 anchor="w",
                 justify="left",
                 font=self.font(9),
-                wraplength=self.px(330 if small else 460),
+                wraplength=self.px(330 if small else 215),
             )
             if small:
                 head.pack(side="left", padx=(self.px(12), 0), pady=self.px(6))
@@ -542,7 +547,7 @@ class RoomWindow:
         bar = tk.Frame(self.body, bg=CARD)
         bar.pack(fill="x", pady=(self.px(12), 0))
         self._button(
-            bar, "Open game  →" if solo else "Open my room  →", show, primary=True
+            bar, "Open game  →" if solo else "Open my game  →", show, primary=True
         ).pack(side="left", fill="x", expand=True)
         self._button(bar, "End room", self.close).pack(
             side="left", padx=(self.px(8), 0)
@@ -648,18 +653,13 @@ def _preview(screen):
             dict(
                 rows=[
                     (
-                        "Guest link",
-                        "https://server.example.ts.net:10000/#Q2hhbmdlTWVQbGVhc2U",
-                    ),
-                    ("Room password", "3fa91c-77b0e2-c41d09"),
-                    (
-                        "Your private link",
-                        "https://server.example.ts.net:10000/#T25seUZvckhvc3Q",
+                        "Link for your friend",
+                        "https://server.example.ts.net:10000/?k=Q2hhbmdlTWVQbGVhc2U",
                     ),
                 ],
-                note="Send the guest link and password separately. Keep your private link to yourself.",
+                note="Send your friend the link. Anyone who has it can join and can download your game files, so send it only to them. Both of you need Chrome or Edge 137 or newer.",
                 open="https://example.invalid/",
-                seats=lambda: {"host": ("Jess", "ready"), "guest": ("", "offline")},
+                seats=dict,
                 lines=[
                     "Available on the internet:",
                     "https://server.example.ts.net:10000",
