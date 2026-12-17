@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# The browser room's Windows ZIP and single EXE, built as a release builds
-# them and played on Windows over made-up archives: the room's window, single
-# player and the local two-player preview in the runner's Chrome, and a clean
-# exit. Windows minutes cost twice Linux ones, so it runs only for the room.
+# The Windows ZIP and single EXE, without the game's build (which takes
+# longer than this job may), started on Windows: the window opens from the
+# script and from the EXE, and closing it leaves nothing running. Windows
+# minutes cost twice Linux ones, so it runs only for the room.
 name: Windows browser room
 on:
   pull_request:
@@ -23,38 +23,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build the archive reader and the fixture writers
-        timeout-minutes: 8
-        run: |
-          python -m pip install ziglang==0.14.1 playwright==1.63.0
-          PYTHON=python bash tools/coop/web/build.sh --native
       - name: Build the ZIP and the single EXE as a release does
         timeout-minutes: 6
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nsis
-          # The engine's simulation cannot start on made-up archives, and
-          # building it takes longer than this job may: the room plays the
-          # script rules here, as it does without the engine.
           python tools/coop/web/package_room.py --without-engine
           mkdir payload
           unzip -q TA-COOP-Browser-Battles.zip -d payload
           makensis -V2 -DPAYLOAD="$PWD/payload" -DOUTPUT="$PWD/TA-COOP-Browser-Battles.exe" tools/coop/web/battle_room.nsi
-      - name: Write made-up archives
-        timeout-minutes: 2
-        run: python tools/coop/web/check_windows.py fixture made-up-archives
       - uses: actions/upload-artifact@v4
         with:
           name: windows-room-package
           path: |
             TA-COOP-Browser-Battles.zip
             TA-COOP-Browser-Battles.exe
-          if-no-files-found: error
-          retention-days: 3
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-room-archives
-          path: made-up-archives
           if-no-files-found: error
           retention-days: 3
   windows:
@@ -71,30 +54,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install the check's browser driver
+      - name: Install what the check needs
         timeout-minutes: 4
-        run: python -m pip install playwright==1.63.0 psutil==7.2.2 "pillow>=11"
+        run: python -m pip install psutil==7.2.2 "pillow>=11"
       - uses: actions/download-artifact@v4
         with:
           name: windows-room-package
           path: package
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-room-archives
-          path: made-up archives
       - name: Extract the ZIP
         timeout-minutes: 3
         shell: pwsh
         run: Expand-Archive package\TA-COOP-Browser-Battles.zip -DestinationPath "$env:RUNNER_TEMP\TA COOP room"
-      - name: Play the room on Windows
+      - name: Start the room on Windows
         timeout-minutes: 15
         shell: pwsh
         run: |
-          python tools/coop/web/check_windows.py run `
+          python tools/coop/web/check_windows.py `
             --package "$env:RUNNER_TEMP\TA COOP room" `
             --zip package\TA-COOP-Browser-Battles.zip `
             --exe package\TA-COOP-Browser-Battles.exe `
-            --folder "made-up archives" `
             --out windows-room-evidence
           if ($LASTEXITCODE -ne 0) { throw "Windows room check failed" }
       - uses: actions/upload-artifact@v4

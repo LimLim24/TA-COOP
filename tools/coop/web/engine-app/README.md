@@ -2,10 +2,7 @@
 
 This folder builds the game itself, the `oa-game` program with its own
 renderer, screens, menus and input, for WebAssembly, and starts it in a page
-over the player's own Total Annihilation folder. It is the next step after
-[the engine's simulation in WebAssembly](../engine/README.md), whose tracker
-says what works and what does not. The alpha page in `tools/coop/web/public`
-is unchanged.
+over the player's own Total Annihilation folder.
 
 | File | What it is |
 |---|---|

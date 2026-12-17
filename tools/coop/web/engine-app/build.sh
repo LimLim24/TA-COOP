@@ -12,9 +12,8 @@
 # headers the game's threads need, and check.py plays it in headless Chrome.
 #
 # What the build takes, each pinned and fetched from GitHub or PyPI alone:
-# - Emscripten 4.0.0 over the distribution's LLVM 20, with Binaryen 121, as
-#   tools/coop/web/engine/build.sh sets it up; an emcc 4.0.0 on PATH, or
-#   named by EMCC, is used instead.
+# - Emscripten 4.0.0 over the distribution's LLVM 20, with Binaryen 121; an
+#   emcc 4.0.0 on PATH, or named by EMCC, is used instead.
 # - SDL 3.4.16 with the engine's patches (tools/sdl-patches), its release
 #   archive from GitHub, checked against the pin in tools/bootstrap_sdl.py.
 # - zlib 1.3.1, the engine's pinned source.
@@ -46,7 +45,7 @@ site=$build/site
 wasm_deps=$deps/wasm
 mkdir -p "$deps" "$wasm_deps" "$build"
 
-# Emscripten, as tools/coop/web/engine/build.sh sets it up.
+# Emscripten.
 emcc=${EMCC:-$(command -v emcc || true)}
 if [ -n "$emcc" ] && "$emcc" --version 2>/dev/null | head -1 | grep -Fq -e " $emscripten_version " -e " $emscripten_version-git "; then
   emscripten=$(dirname "$(readlink -f "$emcc")")

@@ -328,6 +328,33 @@ async function enterFullScreen() {
   }
 }
 
+// The browser drops full screen when Escape is held, when it shows a prompt
+// of its own and sometimes when another window takes over, and gives it back
+// only at a press. So while the player wants it, the next click in the game
+// takes it again; F11 says whether they want it.
+let wantFullScreen = false;
+function keepFullScreen() {
+  wantFullScreen = true;
+  window.addEventListener(
+    "pointerdown",
+    () => {
+      if (wantFullScreen && !document.fullscreenElement) enterFullScreen();
+    },
+    { capture: true },
+  );
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "F11" || event.repeat) return;
+      event.preventDefault();
+      wantFullScreen = !document.fullscreenElement;
+      if (wantFullScreen) enterFullScreen();
+      else document.exitFullscreen();
+    },
+    { capture: true },
+  );
+}
+
 // The archive reader: a worker that holds the kept files open and reads
 // from them synchronously, which only a worker may. The game reads its files
 // on the page's thread, through Emscripten's file system, and cannot wait
@@ -556,7 +583,10 @@ function keepUserFolder(FS, known) {
 
 async function play() {
   $("play").disabled = true;
-  if ($("fullscreen").checked && !params.has("autoplay")) enterFullScreen();
+  if ($("fullscreen").checked && !params.has("autoplay")) {
+    enterFullScreen();
+    keepFullScreen();
+  }
   window.oaState = "loading";
   mark("play");
   const busyText = startBusyIndicator();

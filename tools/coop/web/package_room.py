@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Bundle the browser test server with portable Windows Python and no player data."""
+"""Bundle the window and the engine page with portable Windows Python and no player data."""
 
 from pathlib import Path
 import sys
@@ -12,20 +12,9 @@ ROOT = WEB.parents[2]
 sys.path.insert(0, str(WEB.parent))
 from package_windows import PYTHON, obtain
 
-sys.path.insert(0, str(WEB))
-from server import ENGINE, ENGINE_FILES, STATIC
-
-# The room's programs beside the page files server.py serves: never tests,
-# checks or game data.
-RUNTIME = (
-    "room.py",
-    "room_window.py",
-    "battle.py",
-    "hud_room.py",
-    "server.py",
-    "music.py",
-    "README.md",
-)
+# The window and what starts the game's server: never tests, checks or game
+# data.
+RUNTIME = ("room.py", "room_window.py", "README.md")
 
 # The engine app's build (engine-app/build.sh) and the page files its build
 # copies beside them, where engine-app/serve.py serves them.
@@ -47,21 +36,12 @@ start "" "python\pythonw.exe" -E -s -B "tools\coop\web\room.py"
 
 
 def build(with_engine=True):
-    # The engine's simulation (engine/build.sh), so packaged rooms play on
-    # it: the room finds it in build-web/engine-wasm beside the reader.
-    # Without it (--without-engine, for checks over made-up archives, on
-    # which the engine cannot start anyway) battles play the script rules.
-    engine = [ENGINE / file for file, _ in ENGINE_FILES.values()] if with_engine else []
-    missing = [str(path) for path in engine if not path.is_file()]
-    if missing:
-        raise SystemExit(
-            "Build the engine first (bash tools/coop/web/engine/build.sh --wasm-only): "
-            + ", ".join(missing)
-        )
     # The original engine's own game for the browser (engine-app/build.sh),
-    # which the room's "engine" choice serves (engine-app/serve.py): its
-    # page from the sources and its build's script, module and packed files
-    # (fonts and licences, no game data).
+    # which the room serves (engine-app/serve.py): its page from the sources
+    # and its build's script, module and packed files (fonts and licences,
+    # no game data). Without it (--without-engine, for the Windows check,
+    # whose job cannot wait for the build) the window opens and Play says
+    # the game is not built.
     app = [ENGINE_APP / name for name in ENGINE_APP_BUILT] if with_engine else []
     missing = [str(path) for path in app if not path.is_file()]
     if missing:
@@ -77,10 +57,8 @@ def build(with_engine=True):
     with zipfile.ZipFile(
         "TA-COOP-Browser-Battles.zip", "w", zipfile.ZIP_DEFLATED
     ) as out:
-        for name in ("LICENSE", "COPYRIGHT", "build-web/reader.wasm"):
+        for name in ("LICENSE", "COPYRIGHT"):
             out.write(ROOT / name, name)
-        for path in engine:
-            out.write(path, path.relative_to(ROOT))
         for path in app:
             out.write(path, path.relative_to(ROOT))
         if app:
@@ -88,8 +66,8 @@ def build(with_engine=True):
                 out.write(
                     WEB / "engine-app" / name, (ENGINE_APP / name).relative_to(ROOT)
                 )
-            out.write(WEB / "engine-app/serve.py", "tools/coop/web/engine-app/serve.py")
-        for name in RUNTIME + tuple("public/" + file for file, _ in STATIC.values()):
+        out.write(WEB / "engine-app/serve.py", "tools/coop/web/engine-app/serve.py")
+        for name in RUNTIME:
             path = WEB / name
             out.write(path, path.relative_to(ROOT))
         with tarfile.open(runtime) as archive:
@@ -99,58 +77,19 @@ def build(with_engine=True):
         out.writestr("Start battle room.cmd", START.replace("\n", "\r\n"))
         out.writestr(
             "Start here.txt",
-            """TA-COOP   /   Browser Battles alpha for Windows x64
+            """TA-COOP for Windows x64
 
-Extract the whole folder on your Windows server. Run Start battle room.cmd.
-Choose the folder of game archives, then how to play.
+Extract the whole folder. Run Start battle room.cmd. Choose the folder of
+your Total Annihilation game files and click Play.
 
-Single player: play against the computer on this computer. Click Play and
-the game opens in your browser, already signed in. No password, no
-Tailscale, nothing shared. Open game in the window opens it again.
+The game opens in Chrome or Edge 137 or newer (not Firefox or Safari): the
+original engine, with its own menus, skirmish and campaign. The first
+start copies your game files into the browser, which takes a minute; later
+starts reuse them. Click in the game for full screen; F11 leaves and
+returns.
 
-Experimental, the original engine in your browser: the game's own engine
-with its own menus, skirmish and campaign, in Chrome or Edge 137 or newer
-(not Firefox or Safari). Choose it and click Play. The first start copies
-your archives into the browser, which takes a minute; later starts reuse
-them. It runs on this computer only.
+It runs on this computer only. End room in the window stops it.
 
-Host online: choose a folder both players may download and keep. Only the
-server needs Tailscale. If Tailscale needs first-time Funnel approval, the
-window shows its address. Local two-player preview tries the two-player
-room on this computer only.
-
-Keep your private link. Send the guest link and password separately.
-Each player opens their link in Chrome or Edge, types their display name
-and the shared password. Join and load game prepares the local files.
-
-The login page is public while the internet room is running. Anyone with
-both secrets can take a free seat and download files. Sign out to switch
-devices. End room stops sharing. Restart for new links and a new password.
-Use Clear local files before signing out to remove cached downloads.
-
-The game's main menu opens first: Single, then Campaign or Skirmish,
-starts single player; Options, then Audio, sets the music. Press Escape to
-close the menu, and Menu in the header opens it again. In a local preview,
-select Prepare this computer and wait for the check.
-
-Online, the host chooses a map and mode once both players have prepared
-their files. Single player prepares files and suggests a map automatically.
-Use Campaign co-op on a mission with starting units, Allied skirmish for
-two bases against AI, or Deathmatch for a duel. Click Start battle.
-Left-click selects, and left-click on the ground or an enemy orders the
-selection. Drag to select several. Right-click drops the selection.
-Arrow keys or the minimap move the view. Select a commander to build.
-Music plays from the music folder beside your archives, if there is one,
-or from files you pick under Music.
-Battles play on the engine's own simulation: its pathfinding, weapons,
-economy, features and wrecks, and its computer player in skirmish. Units
-are drawn as their scripts pose them, inside the game's own interface
-from your art. Single, then Skirmish opens the skirmish setup screen;
-Single, then Campaign opens every campaign your archives hold, with each
-mission's briefing and narration, and the mission's own conditions decide
-it. In single player, Save keeps the game in this browser and the saved
-games list Load. The = and - keys change the game speed for both players,
-and Enter opens chat between the two seats.
 Game files are not included. Source and licence information:
 https://github.com/LimLim24/TA-COOP/tree/main
 """ + PYTHON,

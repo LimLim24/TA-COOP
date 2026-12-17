@@ -3,8 +3,7 @@
 """The host's window: choose the archives, play alone or open a room, end it.
 
 One window in the browser room's colours takes the place of the console and
-the system dialogs. It has three screens: setup (Single player or Host
-online), opening (with the lines Tailscale prints, so a first-time approval
+the system dialogs. It has three screens: setup, opening (with the lines Tailscale prints, so a first-time approval
 address is not lost) and open (for a room: links, password, who is
 connected; for single player: the game's browser tab). The window only draws
 and asks; room.py gives it the work to run. Run this file for a preview of
@@ -73,7 +72,7 @@ class RoomWindow:
     """The window and its three screens.
 
     `start(folder, mode, say)` runs on a worker thread, with `mode` one of
-    "solo", "online", "local" and "engine", reports lines through `say` and returns
+    room.MODES, reports lines through `say` and returns
     what the open screen shows: a dict with `rows` (label, value pairs),
     `note`, `open` (the address the host's browser goes to, or a callable
     making a fresh one), `seats` (a callable giving each seat's name and
@@ -261,7 +260,7 @@ class RoomWindow:
         self._heading(
             "01   /   SET UP",
             "Battle room",
-            "Choose the game archives, then play alone or host a friend online.",
+            "Choose the game archives, then play.",
         )
         self._caption(self.body, "Game archives").pack(fill="x")
         line = tk.Frame(self.body, bg=CARD)
@@ -292,23 +291,8 @@ class RoomWindow:
             (
                 (
                     "solo",
-                    "Single player",
-                    "Play against the computer on this computer. No password, no Tailscale, nothing shared.",
-                ),
-                (
-                    "online",
-                    "Host online",
-                    "Invite one friend through a temporary Tailscale Funnel. Anyone with a link and the password can download and keep the archives.",
-                ),
-                (
-                    "local",
-                    "Local two-player preview",
-                    "This computer only: open the room in two browser profiles to try it.",
-                ),
-                (
-                    "engine",
-                    "Experimental: the original engine in your browser",
-                    "The game's own engine, menus and campaign in Chrome or Edge 137+.",
+                    "Play on this computer",
+                    "The original game in your browser, full screen: its own menus, skirmish and campaign. Chrome or Edge 137 or newer.",
                 ),
             )
         ):
@@ -341,7 +325,7 @@ class RoomWindow:
                 anchor="w",
                 justify="left",
                 font=self.font(9),
-                wraplength=self.px(330 if small else 215),
+                wraplength=self.px(330 if small else 460),
             )
             if small:
                 head.pack(side="left", padx=(self.px(12), 0), pady=self.px(6))
@@ -423,10 +407,10 @@ class RoomWindow:
 
     def show_opening(self):
         self._clear()
-        if self.mode in ("solo", "engine"):
+        if self.mode == "solo":
             self._heading(
                 "02   /   OPENING",
-                "Starting single player…",
+                "Starting the game…",
                 "Reading the archives. The game opens in your browser.",
             )
         else:

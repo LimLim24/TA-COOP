@@ -1,6 +1,6 @@
 # Two-player campaign co-op
 
-[Browser prototype and Fable handoff](web/README.md) • Two invitation links and a shared password. Browser alpha with simplified campaign battles, allied skirmish and deathmatch.
+[The game in the browser](web/README.md) • The original engine running in Chrome or Edge.
 
 ## Install the Windows app
 
