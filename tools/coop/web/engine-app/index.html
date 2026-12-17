@@ -7,7 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Open Annihilation</title>
+    <title>TA-COOP</title>
     <style>
       html,
       body {
@@ -26,6 +26,9 @@ SPDX-License-Identifier: GPL-3.0-only
         height: 100vh;
         outline: none;
       }
+      /* The panel before the game starts: dark steel with bevelled edges,
+         in the manner of the game's own menus. Nothing here is the game's
+         art. */
       #start {
         position: fixed;
         inset: 0;
@@ -35,50 +38,121 @@ SPDX-License-Identifier: GPL-3.0-only
         gap: 14px;
         padding: 24px;
         text-align: center;
-        background: #111;
-      }
-      #start[hidden],
-      #start [hidden] {
-        display: none;
+        color: #c8dcec;
+        font:
+          15px/1.4 "Trebuchet MS",
+          "Segoe UI",
+          sans-serif;
+        background: #05070a
+          radial-gradient(ellipse at 50% 35%, #16222e 0, #05070a 70%);
       }
       #start h1 {
         margin: 0;
-        font-size: 28px;
-        letter-spacing: 0.04em;
+        font-size: 30px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: #fff;
+      }
+      #start h1 small {
+        display: block;
+        font-size: 12px;
+        letter-spacing: 0.4em;
+        color: #7fe3ff;
       }
       #start p {
         margin: 0;
         max-width: 36em;
         line-height: 1.45;
       }
+      #start .panel {
+        display: grid;
+        gap: 12px;
+        justify-items: center;
+        min-width: min(420px, 86vw);
+        padding: 22px 26px;
+        background: linear-gradient(#27323d, #161d25);
+        border: 2px solid;
+        border-color: #6f8496 #1b242d #10161c #5b6f80;
+        box-shadow:
+          0 0 0 1px #000,
+          0 18px 50px #000b;
+      }
+      /* After the panel's own display, so a hidden one stays hidden. */
+      #start[hidden],
+      #start [hidden] {
+        display: none;
+      }
       #start button,
       #start label.button {
-        font: inherit;
-        padding: 10px 22px;
+        font:
+          bold 15px "Trebuchet MS",
+          sans-serif;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        padding: 11px 22px;
+        min-width: 17em;
         cursor: pointer;
-        border: 1px solid #6a6;
-        border-radius: 4px;
-        background: #263;
-        color: #fff;
+        color: #eaf7ff;
+        background: linear-gradient(#4a5d6e, #2a3743);
+        border: 2px solid;
+        border-color: #93a9bb #1b242d #10161c #7b90a2;
+      }
+      #start button:hover:not(:disabled),
+      #start label.button:hover {
+        background: linear-gradient(#587086, #324250);
+      }
+      #start button:active:not(:disabled) {
+        border-color: #10161c #7b90a2 #93a9bb #1b242d;
       }
       #start button:disabled {
-        opacity: 0.5;
+        opacity: 0.45;
         cursor: default;
+      }
+      #start button.main {
+        color: #06222c;
+        background: linear-gradient(#9cecff, #4fb8d8);
+        border-color: #d8f8ff #1d5a6e #134352 #b4f0ff;
+      }
+      #start button.main:hover:not(:disabled) {
+        background: linear-gradient(#b8f3ff, #62c8e6);
+      }
+      #start input[type="text"] {
+        width: 12em;
+        padding: 7px 10px;
+        margin-left: 8px;
+        background: #05090d;
+        color: #dff6ff;
+        font:
+          16px Consolas,
+          "Courier New",
+          monospace;
+        border: 2px solid;
+        border-color: #0c1116 #56697a #6f8496 #10161c;
+        outline: none;
+      }
+      #start .label {
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #9fb6c8;
       }
       #start .small {
         font-size: 13px;
-        color: #999;
+        color: #7d92a3;
       }
       #start .small button {
-        font-size: 13px;
+        font: inherit;
+        letter-spacing: 0;
+        text-transform: none;
+        min-width: 0;
         padding: 0;
         border: 0;
         background: none;
-        color: #9c9;
+        color: #7fe3ff;
         text-decoration: underline;
       }
       #unsupported {
-        color: #f96;
+        color: #ffb199;
       }
       #status {
         min-height: 1.5em;
@@ -86,7 +160,7 @@ SPDX-License-Identifier: GPL-3.0-only
       progress {
         width: 22em;
         height: 10px;
-        accent-color: #6c6;
+        accent-color: #7fe3ff;
       }
       /* Drawn over the game when it has not shown a frame for a while: a
          worker paints the spinner, so it turns while the game is busy. */
@@ -108,12 +182,12 @@ SPDX-License-Identifier: GPL-3.0-only
     ></canvas>
     <canvas id="busy" width="220" height="44"></canvas>
     <section id="start">
-      <h1>Open Annihilation</h1>
+      <h1><small>TA-COOP</small>Total Annihilation</h1>
       <p id="unsupported" hidden>
         This needs Chrome or Edge 137 or newer on a computer. Other browsers
         cannot run the game yet.
       </p>
-      <div id="choose" hidden>
+      <div id="choose" class="panel" hidden>
         <p>
           The game plays from your own copy of Total Annihilation. Choose its
           folder once: the game's files are kept in this browser and never sent
@@ -131,29 +205,29 @@ SPDX-License-Identifier: GPL-3.0-only
           /></label>
         </p>
       </div>
-      <div id="ready" hidden>
-        <p id="seat" hidden style="margin-bottom: 12px">
-          <span id="seattext"></span><br />
-          <label
+      <div id="ready" class="panel" hidden>
+        <p id="seat" hidden>
+          <label class="label"
             >Your name
             <input
               id="name"
+              type="text"
               maxlength="16"
               autocomplete="off"
               spellcheck="false"
           /></label>
         </p>
-        <p>
-          <button id="play">Play</button>
-        </p>
-        <p class="small" style="margin-top: 10px">
+        <button id="play" class="main">Play</button>
+        <button id="host" hidden>Host a multiplayer game</button>
+        <button id="join" hidden disabled>Join a game</button>
+        <p id="seattext" class="small" hidden></p>
+        <p class="small">
           <label
-            ><input id="fullscreen" type="checkbox" checked /> Full screen (lets
-            Escape and Ctrl+number reach the game; F11 leaves and
-            returns)</label
+            ><input id="fullscreen" type="checkbox" checked /> Full screen (F11
+            leaves and returns)</label
           >
         </p>
-        <p class="small" style="margin-top: 6px">
+        <p class="small">
           <button id="forget">Use a different folder</button>
         </p>
       </div>

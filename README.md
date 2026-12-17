@@ -15,30 +15,47 @@ with the 3.1 update, such as the GOG edition.
 
 - **Single player:** the main menu, skirmish against computer players and
   the campaigns your copy holds.
-- **Two players:** the host sends a friend a link, and both land in the
-  game's own battle room, each in their own browser. Up to ten can join.
-  The engine's network play is carried between the browsers through the
-  host's computer.
+- **Multiplayer:** everyone plays from one computer, the server, each in
+  their own browser. One hosts a game from the page and the others join
+  it, in the game's own battle room. Up to ten can connect.
 - **Removed:** an earlier hand-made copy of the game that redrew the
   battlefield in the page. The engine itself replaced it.
 
-## Start playing on Windows
+## Start the server on Windows
 
-You need Windows, your Total Annihilation folder, and Chrome or Edge 137 or
-newer. Firefox and Safari cannot run it yet.
+The server is the computer that has your Total Annihilation folder. It
+needs Windows, and [Tailscale](https://tailscale.com/) if other computers
+are to reach it.
 
 1. Get **TA-COOP-Browser-Battles.exe** from the
    [latest release](https://github.com/LimLim24/TA-COOP/releases/latest).
 2. Double-click it. Windows may warn that it is unsigned: choose **More
    info**, then **Run anyway**.
-3. In the TA-COOP window, choose your Total Annihilation folder. It is
-   remembered for next time.
-4. Press **Play**. The game opens in your browser.
-5. The first time, the browser keeps a copy of your game files, which takes
-   about a minute. Later starts reuse that copy.
-6. Click in the game for full screen. F11 leaves full screen and returns.
+3. Choose your Total Annihilation folder. It is remembered for next time.
+4. Press **Start the server**. On first use the window shows Tailscale's
+   approval page.
+5. The window shows a **link** and a **password**. Give both to the people
+   you are playing with, and only to them: with these they can download
+   your game files. The password stays the same each time.
 
-Leave the TA-COOP window open while you play. **End room** stops the game.
+Leave the window open while anyone plays. **Stop the server** ends it.
+Without Tailscale the game still plays on the server itself.
+
+## Play
+
+You need Chrome or Edge 137 or newer. Firefox and Safari cannot run it yet.
+
+1. Open the link and type the password. On the server itself, press **Play
+   on this computer** in the window instead.
+2. The first time, the browser copies the game files, which takes about a
+   minute. Later starts reuse that copy.
+3. Type your name, then choose:
+   - **Play alone** for the game's own menu: skirmish and the campaigns.
+   - **Host a multiplayer game** to open a battle room.
+   - **Join …'s game** once someone is hosting.
+4. In the battle room each player ticks **Go**, and the host presses
+   **Start Game**.
+5. Click in the game for full screen. F11 leaves full screen and returns.
 
 ## Updates
 
@@ -47,25 +64,11 @@ release is on GitHub it becomes **Update to …**: click it and the window
 downloads the new EXE, checks it against GitHub's checksum, puts it in the
 old one's place and restarts. It only looks at this repository's releases.
 
-## Play with a friend
-
-Only the host's computer needs [Tailscale](https://tailscale.com/), which
-makes a private link to it over the internet.
-
-1. In the TA-COOP window, choose **Host a friend** and press **Open room**.
-   On first use the window shows Tailscale's approval page.
-2. The window shows a link for your friend. Send it only to them: anyone
-   with the link can join and can download your game files.
-3. Your friend opens the link in Chrome or Edge 137 or newer, types a name
-   and presses **Play**. Their browser copies the game files first.
-4. You press **Play** in the tab the window opened for you.
-5. You both arrive in the battle room. Each ticks **Go**, and the host
-   presses **Start Game**.
-
 ## Known limits
 
 - Two-player play has been checked with two browsers on one Linux machine:
-  joining, starting a match, orders and chat. It has not been checked over
+  signing in, hosting, joining, starting a match, orders and chat. It has
+  not been checked over
   Tailscale between two computers, or on Windows.
 - The Windows package is checked on Windows only as far as opening and
   closing its window. The game itself is checked in Chrome on Linux.

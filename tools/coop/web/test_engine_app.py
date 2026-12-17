@@ -94,8 +94,8 @@ class EngineAppServeTests(unittest.TestCase):
                 serve.start(self.game, Path(empty), port=0)
 
 
-class RoomEngineChoiceTests(unittest.TestCase):
-    """The room (room.py) serves the page with the folder."""
+class RoomTests(unittest.TestCase):
+    """The room (room.py): the server, its link and its password."""
 
     def setUp(self):
         temp = TemporaryDirectory()
@@ -109,46 +109,100 @@ class RoomEngineChoiceTests(unittest.TestCase):
         self.game.mkdir()
         (self.game / "TOTALA1.HPI").write_bytes(b"HAPI fixture")
 
-    def test_engine_mode_serves_the_page_isolated_on_loopback(self):
+    def get(self, port, path, cookie=None):
+        connection = HTTPConnection("127.0.0.1", port)
+        connection.request("GET", path, headers={"Cookie": cookie} if cookie else {})
+        response = connection.getresponse()
+        body = response.read()
+        connection.close()
+        return response, body
+
+    def test_with_a_link_it_shows_the_link_and_the_password(self):
         import room
 
-        said = []
-        host = room.Room(engine_app=self.site)
-        shown = host.start(str(self.game), "solo", said.append)
+        class Link:
+            def poll(self):
+                return None
+
+            def terminate(self):
+                pass
+
+            def wait(self, timeout=None):
+                return 0
+
+        host = room.Room(
+            engine_app=self.site,
+            funnel=lambda local, say: (Link(), "https://server.example.ts.net:10000"),
+            password="Storm-Ridge-482",
+        )
+        shown = host.start(str(self.game), lambda line: None)
         try:
-            self.assertTrue(shown["solo"])
-            self.assertEqual(shown["seats"](), {})
-            self.assertTrue(shown["open"].startswith("http://127.0.0.1:"))
-            self.assertEqual(host.http.server_address[0], "127.0.0.1")
-            connection = HTTPConnection("127.0.0.1", host.http.server_address[1])
-            connection.request("GET", "/game-files.json")
-            response = connection.getresponse()
-            self.assertEqual(response.status, 200)
             self.assertEqual(
-                response.getheader("Cross-Origin-Embedder-Policy"), "require-corp"
+                shown["rows"],
+                [
+                    ("Link", "https://server.example.ts.net:10000"),
+                    ("Password", "Storm-Ridge-482"),
+                ],
             )
+            shown["watch"]()
+            port = host.http.server_address[1]
+            self.assertEqual(host.http.server_address[0], "127.0.0.1")
+            # A stranger gets the sign-in page and nothing else.
+            response, body = self.get(port, "/")
+            self.assertIn(b"Sign in", body)
+            self.assertEqual(self.get(port, "/game-files.json")[0].status, 403)
+            # This computer's own browser is let in by its address.
+            self.assertTrue(shown["open"].startswith(f"http://127.0.0.1:{port}/?k="))
+            response, _ = self.get(port, shown["open"].split(str(port), 1)[1])
+            self.assertEqual(response.status, 303)
+            cookie = response.getheader("Set-Cookie").split(";")[0]
+            response, body = self.get(port, "/game-files.json", cookie)
+            self.assertEqual(json.loads(body)["files"][0]["name"], "totala1.hpi")
             self.assertEqual(
                 response.getheader("Cross-Origin-Opener-Policy"), "same-origin"
             )
-            self.assertIn("totala1.hpi", response.read().decode())
-            connection.close()
         finally:
             host.stop()
-        self.assertIsNone(host.http)
-        self.assertTrue(any("The game is served" in line for line in said))
 
-    def test_engine_mode_without_a_build_says_so(self):
+    def test_without_tailscale_it_still_plays_on_this_computer(self):
+        import room
+
+        def no_link(local, say):
+            raise ValueError("Install and sign in to Tailscale on this server first.")
+
+        said = []
+        host = room.Room(engine_app=self.site, funnel=no_link, password="A-B-123")
+        shown = host.start(str(self.game), said.append)
+        try:
+            self.assertEqual(len(shown["rows"]), 1)
+            self.assertIn("Tailscale", shown["rows"][0][1])
+            self.assertTrue(any("No link" in line for line in said))
+            shown["watch"]()
+            port = host.http.server_address[1]
+            response, _ = self.get(port, shown["open"].split(str(port), 1)[1])
+            self.assertEqual(response.status, 303)
+        finally:
+            host.stop()
+
+    def test_an_unbuilt_engine_app_says_what_to_run(self):
         import room
 
         (self.site / "open-annihilation.wasm").unlink()
         host = room.Room(engine_app=self.site)
-        with self.assertRaisesRegex(ValueError, "has not been built"):
-            host.start(str(self.game), "solo", lambda line: None)
-        host.stop()
+        with self.assertRaisesRegex(ValueError, "build.sh"):
+            host.start(str(self.game), lambda line: None)
+
+    def test_a_password_is_three_parts_and_new_each_time(self):
+        import room
+
+        made = {room.new_password() for _ in range(20)}
+        self.assertGreater(len(made), 15)
+        for password in made:
+            self.assertRegex(password, r"^[A-Z][a-z]+-[A-Z][a-z]+-[0-9]{3}$")
 
 
-class InvitedGame(unittest.TestCase):
-    """A server with invitations answers only a browser that came by a link."""
+class SignIn(unittest.TestCase):
+    """A server with a password answers only a browser that has signed in."""
 
     def setUp(self):
         self.temp = TemporaryDirectory()
@@ -161,61 +215,96 @@ class InvitedGame(unittest.TestCase):
         self.game = root / "game"
         self.game.mkdir()
         (self.game / "totala1.hpi").write_bytes(b"HAPI archive")
-        self.access = serve.Access({"host-secret": "host", "guest-secret": "guest"})
+        self.access = serve.Access("Storm-Ridge-482", local_key="local-key")
         self.server, _ = serve.start(self.game, self.site, port=0, access=self.access)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.port = self.server.server_address[1]
 
-    def get(self, path, cookie=None, host=None):
+    def ask(self, method, path, cookie=None, host=None, body=None):
         connection = HTTPConnection("127.0.0.1", self.port)
         headers = {"Host": host or f"127.0.0.1:{self.port}"}
         if cookie:
             headers["Cookie"] = cookie
-        connection.request("GET", path, headers=headers)
+        if body is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
-        body = response.read()
+        data = response.read()
         connection.close()
-        return response, body
+        return response, data
 
-    def test_nothing_is_served_without_a_link(self):
+    def sign_in(self, password, host=None):
+        return self.ask("POST", "/sign-in", body="password=" + password, host=host)
+
+    def test_a_stranger_sees_only_the_sign_in_page(self):
+        response, body = self.ask("GET", "/")
+        self.assertEqual(response.status, 200)
+        self.assertIn(b'action="/sign-in"', body)
+        self.assertNotIn(b"Storm", body)
         for path in (
-            "/",
             "/index.html",
+            "/app.js",
             "/game-files.json",
             "/game-files/totala1.hpi",
             "/net",
             "/seat.json",
+            "/hosts.json",
         ):
-            self.assertEqual(self.get(path)[0].status, 403, path)
-        self.assertEqual(self.get("/?k=wrong")[0].status, 403)
-        self.assertEqual(self.get("/", cookie="oa_seat=wrong")[0].status, 403)
+            self.assertEqual(self.ask("GET", path)[0].status, 403, path)
+        self.assertEqual(self.ask("GET", "/", cookie="oa_session=made-up")[1], body)
 
-    def test_a_link_gives_its_seat(self):
-        for secret, seat in (("host-secret", "host"), ("guest-secret", "guest")):
-            response, _ = self.get(f"/?k={secret}")
-            self.assertEqual(response.status, 303)
-            self.assertEqual(response.getheader("Location"), "/")
-            cookie = response.getheader("Set-Cookie")
-            self.assertIn("HttpOnly", cookie)
-            self.assertNotIn("Secure", cookie)  # this computer's own address
-            kept = cookie.split(";")[0]
-            response, body = self.get("/seat.json", cookie=kept)
-            self.assertEqual(json.loads(body), {"seat": seat})
-            self.assertEqual(self.get("/", cookie=kept)[1], b"page")
-            self.assertEqual(
-                self.get("/game-files/totala1.hpi", cookie=kept)[1], b"HAPI archive"
-            )
+    def test_the_password_signs_a_browser_in(self):
+        response, body = self.sign_in("wrong")
+        self.assertEqual(response.status, 401)
+        self.assertIn(b"not the password", body)
+        response, _ = self.sign_in("%20storm-ridge-482%20")  # as a person types it
+        self.assertEqual(response.status, 303)
+        cookie = response.getheader("Set-Cookie")
+        self.assertIn("HttpOnly", cookie)
+        kept = cookie.split(";")[0]
+        self.assertEqual(self.ask("GET", "/", cookie=kept)[1], b"page")
+        self.assertEqual(
+            json.loads(self.ask("GET", "/seat.json", cookie=kept)[1]),
+            {"seat": "player"},
+        )
+        self.assertEqual(
+            json.loads(self.ask("GET", "/hosts.json", cookie=kept)[1]), {"hosts": []}
+        )
+        self.assertEqual(
+            self.ask("GET", "/game-files/totala1.hpi", cookie=kept)[1], b"HAPI archive"
+        )
 
-    def test_another_name_is_answered_only_once_it_is_the_rooms(self):
+    def test_guessing_is_stopped_for_a_while(self):
+        for _ in range(serve.Access.TRIES):
+            self.assertIsNone(self.access.sign_in("guess", now=100.0))
+        self.assertIsNone(self.access.sign_in("Storm-Ridge-482", now=101.0))
+        self.assertTrue(
+            self.access.sign_in("Storm-Ridge-482", now=100.0 + serve.Access.WINDOW + 1)
+        )
+
+    def test_the_local_key_works_at_this_computers_address_alone(self):
         name = "server.example.ts.net:10000"
-        self.assertEqual(self.get("/?k=guest-secret", host=name)[0].status, 403)
         self.access.hosts.add("server.example.ts.net")
-        response, _ = self.get("/?k=guest-secret", host=name)
+        response, body = self.ask("GET", "/?k=local-key", host=name)
+        self.assertIn(b"Sign in", body)
+        self.assertIsNone(response.getheader("Set-Cookie"))
+        response, _ = self.ask("GET", "/?k=local-key")
+        self.assertEqual(response.status, 303)
+        self.assertNotIn("Secure", response.getheader("Set-Cookie"))
+        self.assertEqual(
+            self.ask("GET", "/?k=wrong")[0].status, 200
+        )  # the sign-in page
+
+    def test_another_name_is_answered_only_once_it_is_the_servers(self):
+        name = "server.example.ts.net:10000"
+        self.assertEqual(self.sign_in("Storm-Ridge-482", host=name)[0].status, 403)
+        self.access.hosts.add("server.example.ts.net")
+        response, _ = self.sign_in("Storm-Ridge-482", host=name)
         self.assertEqual(response.status, 303)
         self.assertIn("Secure", response.getheader("Set-Cookie"))
 
-    def test_a_server_for_this_computer_alone_has_one_seat(self):
+    def test_a_server_without_a_password_asks_nothing(self):
         server, _ = serve.start(self.game, self.site, port=0)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -249,17 +338,30 @@ class PagesNetwork(unittest.TestCase):
         self.net = page_network
         self.relay = page_network.Relay()
 
-    def page(self, host=None):
+    def page(self):
         wire = self.Wire()
-        return self.relay.join(wire, host), wire
+        return self.relay.join(wire), wire
 
-    def test_the_host_is_always_first_and_a_guest_never_is(self):
-        guest, _ = self.page(host=False)
-        self.assertEqual(guest.ip, bytes((10, 77, 0, 2)))
-        host, _ = self.page(host=True)
-        self.assertEqual(host.ip, bytes((10, 77, 0, 1)))
-        self.assertIsNone(self.page(host=True)[0])
-        self.assertEqual(self.page(host=False)[0].ip, bytes((10, 77, 0, 3)))
+    def test_each_page_has_its_own_address_and_a_left_one_is_free_again(self):
+        a, _ = self.page()
+        b, _ = self.page()
+        self.assertEqual((a.ip, b.ip), (bytes((10, 77, 0, 1)), bytes((10, 77, 0, 2))))
+        self.relay.leave(a)
+        self.assertEqual(self.page()[0].ip, bytes((10, 77, 0, 1)))
+
+    def test_a_page_says_when_it_hosts(self):
+        a, _ = self.page()
+        b, _ = self.page()
+        self.assertEqual(self.relay.hosting(), [])
+        self.relay.handle(b, b"\x0aJess")
+        self.assertEqual(
+            self.relay.hosting(), [{"address": "10.77.0.2", "name": "Jess"}]
+        )
+        self.relay.handle(b, b"\x0a")
+        self.assertEqual(self.relay.hosting(), [])
+        self.relay.handle(b, b"\x0aJess")
+        self.relay.leave(b)
+        self.assertEqual(self.relay.hosting(), [])
 
     def test_a_search_reaches_every_other_page_that_listens_for_it(self):
         a, wire_a = self.page()
