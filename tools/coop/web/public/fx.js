@@ -831,10 +831,12 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
       return;
     }
     box.hidden = false;
-    if (panelFor !== u.id || !box.querySelector("canvas")) {
-      panelFor = u.id;
+    const art = unitArt.picture(u.name, atlas.remastered, u.t.object);
+    const key = art?.canvas || u.id;
+    if (panelFor !== key || !box.querySelector("canvas")) {
+      panelFor = key;
       box.replaceChildren();
-      const art = unitArt.picture(u.name);
+
       if (art) {
         const icon = document.createElement("canvas");
         icon.width = art.canvas.width;

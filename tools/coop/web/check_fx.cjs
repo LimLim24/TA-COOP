@@ -275,10 +275,9 @@ console.log(
     );
     const frame = { w: 32, h: 32, x: 16, y: 16, scale: 1, id: 1 };
     terrain.render(frame);
-    assert.equal(result.enhanced, null);
-    terrain.render({ ...frame, remastered: true });
-    assert.equal(result.enhanced.byteLength, 32 * 32 * 4);
-    assert.notEqual(result.enhanced, result.bytes);
+    assert.equal(result.bytes.byteLength, 32 * 32 * 4);
+    assert.equal(result.x, 16);
+    assert.equal(result.scale, 1);
     assert.deepEqual([...terrain.water({ width: 2, height: 2, sea: 10 })], [9]);
     assert.equal(terrain.water({ width: 3, height: 2, sea: 10 }), null);
   }
@@ -327,3 +326,47 @@ console.log(
   assert.equal(glows, 32);
 }
 console.log("Terrain water masks, lighting budget and visibility passed");
+
+// The same repeated tile gets different shading at different world positions,
+// but overlapping views agree at both normal and fractional zoom.
+{
+  const fs = require("node:fs"),
+    vm = require("node:vm");
+  const { terrainDetail, surfaceDetail } = vm.runInNewContext(
+    fs.readFileSync(require.resolve("./public/atlas.js"), "utf8") +
+      "\n({terrainDetail,surfaceDetail})",
+  );
+  const w = 320,
+    h = 100;
+  const src = new Uint8ClampedArray(w * h * 4).fill(124);
+  for (let i = 3; i < src.length; i += 4) src[i] = 255;
+  for (const scale of [1, 1.25, 0.5]) {
+    const draw = (x) =>
+      terrainDetail(src, w, h, { x, y: 1200, scale, map: "Tiled" });
+    const first = draw(600),
+      second = draw(632);
+    const shift = 32 * scale;
+    let varied = 0;
+    for (let y = 2; y < h - 2; y++)
+      for (let x = 2; x < w - shift - 2; x++) {
+        const i = (y * w + x) * 4;
+        assert.equal(first[i + 4 * shift], second[i]);
+        if (first[i] !== second[i]) varied++;
+      }
+    assert(varied > (w * h) / 2);
+    assert.deepEqual(draw(600), first);
+  }
+  const colours = new Set();
+  for (let finish = 1; finish <= 4; finish++) {
+    const sprite = new Uint8ClampedArray(9 * 9 * 4).fill(120);
+    sprite.set([255, 20, 10, 255], 40);
+    sprite.set([0, 0, 0, 0], 44);
+    surfaceDetail(sprite, 9, 9, finish);
+    colours.add(sprite.slice(160, 163).join(","));
+    assert.deepEqual([...sprite.slice(40, 48)], [255, 20, 10, 255, 0, 0, 0, 0]);
+  }
+  assert.equal(colours.size, 4);
+}
+console.log(
+  "Map variation, fractional pan stability and model finishes passed",
+);

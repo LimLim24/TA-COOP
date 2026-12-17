@@ -328,7 +328,7 @@ function openTerrain(map) {
       }
     return out;
   }
-  function render({ w, h, x, y, scale, id, remastered }, preview = false) {
+  function render({ w, h, x, y, scale, id }, preview = false) {
     if (
       !Number.isInteger(w) ||
       !Number.isInteger(h) ||
@@ -366,12 +366,9 @@ function openTerrain(map) {
       }
     }
     if (preview) return frame;
-    const enhanced = remastered
-      ? terrainDetail(new Uint8ClampedArray(frame.buffer), w, h).buffer
-      : null;
     postMessage(
-      { frame: { map, w, h, id, bytes: frame.buffer, enhanced } },
-      enhanced ? [frame.buffer, enhanced] : [frame.buffer],
+      { frame: { map, w, h, id, x, y, scale, bytes: frame.buffer } },
+      [frame.buffer],
     );
   }
   // Both TNT layouts store elevation in the first byte of each 16px
@@ -500,6 +497,8 @@ async function poses(want) {
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) throw e;
     }
+    if (image?.width && image.height && pose.finish)
+      surfaceDetail(image.rgba, image.width, image.height, pose.finish);
     answers.push({
       key: pose.key,
       image:

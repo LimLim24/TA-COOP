@@ -21,6 +21,7 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
   }
   const graphics = get("graphics");
   function labelGraphics() {
+    document.documentElement.classList.toggle("remastered", remastered);
     graphics.textContent = remastered ? "Remastered" : "Classic";
     graphics.setAttribute("aria-pressed", String(remastered));
     graphics.setAttribute("aria-label", "Remastered graphics");
@@ -138,7 +139,7 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
     busy = true;
     request({
       map: world.map,
-      frame: { w, h, x, y, scale, remastered, id: ++serial },
+      frame: { w, h, x, y, scale, id: ++serial },
     });
   }
   // Render the transparent battlefield layer at up to two samples per
@@ -156,22 +157,63 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
     ctx.setTransform(pins.width / width, 0, 0, pins.height / height, 0, 0);
     if (remastered) ctx.imageSmoothingQuality = "high";
   }
-  // The worker computes the enhanced copy while scrolling. Only a switch
-  // from Classic before the next frame needs to compute it on the page.
-  let terrainFrame = null;
+  // Keep detail processing off the game worker. Present the base frame
+  // immediately and coalesce pans to one in-flight job and the newest view.
+  let terrainFrame = null,
+    detailWorker = null,
+    pending = null,
+    unavailable = false;
+  function failedDetail() {
+    detailWorker?.terminate();
+    detailWorker = null;
+    pending = null;
+    unavailable = true;
+    field.dataset.detail = "unavailable";
+  }
+  function requestDetail() {
+    if (
+      !terrainFrame ||
+      terrainFrame.enhanced ||
+      !remastered ||
+      pending ||
+      unavailable
+    )
+      return;
+    try {
+      if (!detailWorker) {
+        detailWorker = new Worker("/atlas.js", { name: "ta-terrain" });
+        detailWorker.onerror = failedDetail;
+        detailWorker.onmessage = ({ data }) => {
+          const ready = pending;
+          pending = null;
+          if (ready && ready === terrainFrame && ready.id === data.id) {
+            ready.enhanced = data.enhanced;
+            if (remastered) drawTerrain();
+          } else requestDetail();
+        };
+      }
+      pending = terrainFrame;
+      // Keep the raw bytes for immediate Classic switching.
+      detailWorker.postMessage(pending);
+    } catch {
+      failedDetail();
+    }
+  }
   function drawTerrain() {
     if (!terrainFrame) return;
-    const { w, h, bytes } = terrainFrame;
-    if (remastered && !terrainFrame.enhanced)
-      terrainFrame.enhanced = terrainDetail(
-        new Uint8ClampedArray(bytes),
-        w,
-        h,
-      ).buffer;
+    const { w, h, bytes, enhanced } = terrainFrame;
     const data = new Uint8ClampedArray(
-      remastered ? terrainFrame.enhanced : bytes,
+      remastered && enhanced ? enhanced : bytes,
     );
     field.getContext("2d").putImageData(new ImageData(data, w, h), 0, 0);
+    field.dataset.detail = !remastered
+      ? "classic"
+      : enhanced
+        ? "ready"
+        : unavailable
+          ? "unavailable"
+          : "pending";
+    requestDetail();
   }
   function resize() {
     if (!world) return;
@@ -325,6 +367,10 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
   new ResizeObserver(resize).observe(field);
   function reset() {
     terrainFrame = null;
+    detailWorker?.terminate();
+    detailWorker = pending = null;
+    unavailable = false;
+    delete field.dataset.detail;
     world = null;
     drag = null;
     dirty = busy = false;
@@ -409,32 +455,169 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
   };
 }
 
-// Shared with worker.js. Work across the assembled tiles so tile borders
+if (
+  typeof self !== "undefined" &&
+  self.name === "ta-terrain" &&
+  typeof document === "undefined"
+) {
+  self.onmessage = ({ data }) => {
+    const { bytes, w, h, id } = data;
+    const enhanced = terrainDetail(
+      new Uint8ClampedArray(bytes),
+      w,
+      h,
+      data,
+    ).buffer;
+    self.postMessage({ id, enhanced }, [enhanced]);
+  };
+}
+
+// Work across the assembled tiles so tile borders
 // receive the same small contrast adjustment as interior pixels.
-function terrainDetail(src, w, h) {
-  const dst = src.slice(),
-    row = w * 4;
-  // The same correction on all channels preserves the original hue.
-  // Avoid the black margin where the map ends.
-  const luma = (i) => src[i] + 2 * src[i + 1] + src[i + 2];
+function terrainDetail(src, w, h, camera) {
+  const variation = camera?.scale ? groundVariation(camera, w, h) : null;
+  const dst = src.slice();
+  if (w < 3 || h < 3) return dst;
+  // Cache luminance for three scanlines. Use -1 for the transparent apron.
+  let above = new Int16Array(w),
+    current = new Int16Array(w),
+    below = new Int16Array(w);
+  function read(line, y) {
+    for (let x = 0, i = y * w * 4; x < w; x++, i += 4)
+      line[x] = src[i + 3] ? src[i] + 2 * src[i + 1] + src[i + 2] : -1;
+  }
+  read(above, 0);
+  read(current, 1);
   for (let y = 1; y < h - 1; y++) {
-    const end = (y + 1) * row - 4;
-    for (let i = y * row + 4; i < end; i += 4) {
-      if (
-        !src[i + 3] ||
-        !src[i - row + 3] ||
-        !src[i + row + 3] ||
-        !src[i - 1] ||
-        !src[i + 7]
-      )
-        continue;
-      const detail =
-        4 * luma(i) - luma(i - row) - luma(i + row) - luma(i - 4) - luma(i + 4);
-      const boost = Math.max(-8, Math.min(8, Math.round(detail / 64)));
-      dst[i] += boost;
-      dst[i + 1] += boost;
-      dst[i + 2] += boost;
+    read(below, y + 1);
+    const tint = variation?.(y);
+    for (let x = 1, i = (y * w + 1) * 4; x < w - 1; x++, i += 4) {
+      const l = current[x],
+        a = above[x],
+        b = below[x],
+        c = current[x - 1],
+        d = current[x + 1];
+      if ((l | a | b | c | d) < 0) continue;
+      const boost = Math.max(
+        -8,
+        Math.min(8, (4 * l - a - b - c - d + 32) >> 6),
+      );
+      const tone = tint ? tint[x] : 0;
+      const shade = (tone * Math.min(128, l, 1020 - l)) >> 7;
+      dst[i] = src[i] + boost + shade + (shade >> 3);
+      dst[i + 1] = src[i + 1] + boost + shade;
+      dst[i + 2] = src[i + 2] + boost + shade - (shade >> 2);
     }
+    const old = above;
+    above = current;
+    current = below;
+    below = old;
   }
   return dst;
+}
+// Smooth, map-seeded variation breaks up repeated 32px tiles. Evaluate
+// only the lattice rows in view. Both ends of a pan sample the same world
+// coordinates, including when a camera crosses a tile boundary.
+function groundVariation({ x, y, scale, map }, w, h) {
+  let seed = 5381;
+  for (const c of map || "") seed = Math.imul(seed, 33) ^ c.charCodeAt(0);
+  const hash = (x, y) => {
+    let n = seed ^ Math.imul(x, 374761393) ^ Math.imul(y, 668265263);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 2147483648 - 1;
+  };
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const bands = [];
+  const out = new Float32Array(w);
+  for (const [size, strength] of [
+    [193, 16],
+    [53, 10],
+    [13, 5],
+  ]) {
+    const amplitude = strength * Math.min(1, (scale * size) / 4);
+    const start = (x - w / 2 / scale) / size,
+      base = Math.floor(start);
+    const count = Math.ceil(w / scale / size) + 3;
+    // A very distant view must never allocate a whole world-sized row.
+    if (count > 16384 || scale * size < 1) continue;
+    const weight = new Float32Array(w),
+      cell = new Uint16Array(w);
+    for (let i = 0; i < w; i++) {
+      const at = start + i / scale / size;
+      cell[i] = Math.floor(at) - base;
+      weight[i] = smooth(at - Math.floor(at));
+    }
+    let previous = NaN;
+    const lo = new Float32Array(count),
+      hi = new Float32Array(count),
+      line = new Float32Array(count);
+    bands.push((j) => {
+      const at = (y + (j - h / 2) / scale) / size,
+        row = Math.floor(at);
+      if (row !== previous) {
+        for (let k = 0; k < count; k++) {
+          lo[k] = hash(base + k, row) * amplitude;
+          hi[k] = hash(base + k, row + 1) * amplitude;
+        }
+        previous = row;
+      }
+      const f = smooth(at - row);
+      for (let k = 0; k < count; k++) line[k] = lo[k] + (hi[k] - lo[k]) * f;
+      for (let i = 0; i < w; i++) {
+        const k = cell[i];
+        out[i] += line[k] + (line[k + 1] - line[k]) * weight[i];
+      }
+    });
+  }
+  return (j) => {
+    out.fill(0);
+    for (const add of bands) add(j);
+    return out;
+  };
+}
+
+// Pick up plate edges and seams from neighbouring opaque pixels. A unit's
+// finish is fixed across animation frames. Preserve saturated team markings,
+// silhouettes and alpha, and never sample the next heading in a sprite sheet.
+function surfaceDetail(data, w, h, finish) {
+  const src = data.slice(),
+    row = 4 * w;
+  const lum = (i) => (src[i] + src[i + 1] * 2 + src[i + 2]) / 4;
+  for (let y = 1; y < h - 1; y++)
+    for (let i = y * row + 4; i < (y + 1) * row - 4; i += 4) {
+      if (!src[i + 3]) continue;
+      const r = src[i],
+        g = src[i + 1],
+        b = src[i + 2];
+      const saturation = Math.max(r, g, b) - Math.min(r, g, b);
+      if (saturation > 85) continue;
+      const center = lum(i);
+      const left = src[i - 1] ? lum(i - 4) : center,
+        right = src[i + 7] ? lum(i + 4) : center;
+      const top = src[i - row + 3] ? lum(i - row) : center,
+        bottom = src[i + row + 3] ? lum(i + row) : center;
+      const edge = center - (left + right + top + bottom) / 4;
+      const rim =
+        !src[i - row + 3] || !src[i - 1]
+          ? 14
+          : !src[i + row + 3] || !src[i + 7]
+            ? -12
+            : 0;
+      const relief = Math.max(
+        -19,
+        Math.min(19, edge * 0.54 + (bottom - top + right - left) * 0.05 + rim),
+      );
+      const mid =
+        Math.min(1, center / 60, (255 - center) / 60) * (1 - saturation / 86);
+      // Vary the response of light and dark panels without adding noise
+      // tied to screen pixels, which would slide as a turret rotates.
+      const panel = (center - 128) / 128;
+      const tone =
+        finish === 1 ? 8 + panel * 6 : finish === 2 ? -9 + panel * 8 : 0;
+      const warmth = finish === 3 ? 8 : finish === 4 ? -7 : 0;
+      const value = relief + mid * tone;
+      data[i] += value + mid * warmth;
+      data[i + 1] += value;
+      data[i + 2] += value - mid * warmth;
+    }
 }

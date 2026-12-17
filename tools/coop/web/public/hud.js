@@ -377,7 +377,7 @@ const taHud = (() => {
     scale = Math.max(0.5, box.height / SOURCE_HEIGHT);
     dom.viewport.style.setProperty("--hud-scale", String(scale));
     const across = Math.ceil(box.width / scale);
-    size(dom.side, COLUMN, SOURCE_HEIGHT);
+    size(dom.side, COLUMN, SOURCE_HEIGHT, atlas.remastered ? 2 : 1);
     size(dom.top, Math.max(1, across - COLUMN), BAR);
     size(dom.bottom, Math.max(1, across - COLUMN), BAR);
     size(dom.messages, Math.max(1, across - COLUMN), SOURCE_HEIGHT - 2 * BAR);
@@ -385,9 +385,9 @@ const taHud = (() => {
     draw();
   }
 
-  function size(canvas, width, height) {
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
+  function size(canvas, width, height, factor = 1) {
+    if (canvas.width !== width * factor) canvas.width = width * factor;
+    if (canvas.height !== height * factor) canvas.height = height * factor;
     canvas.style.width = width * scale + "px";
     canvas.style.height = height * scale + "px";
   }
@@ -560,7 +560,11 @@ const taHud = (() => {
   }
 
   function drawSide(art) {
+    const factor = atlas.remastered ? 2 : 1;
+    if (dom.side.width !== COLUMN * factor)
+      size(dom.side, COLUMN, SOURCE_HEIGHT, factor);
     const ctx = dom.side.getContext("2d");
+    ctx.setTransform(factor, 0, 0, factor, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, COLUMN, SOURCE_HEIGHT);
@@ -607,7 +611,11 @@ const taHud = (() => {
   // src/ui/gui-layout).
   function drawBuildButton(ctx, g, name, font) {
     if (!name) return;
-    const picture = unitArt.picture(name);
+    const picture = unitArt.picture(
+      name,
+      atlas.remastered,
+      play.sim.typeOf(name).object,
+    );
     const placing = play.placing() === name;
     const held = pressed === g || placing;
     if (picture) {

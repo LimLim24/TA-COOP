@@ -1151,3 +1151,8 @@ body.solo #room:has(#live:not([hidden])) div.players {
   flex-wrap: wrap;
   margin-top: 1rem;
 }
+
+.remastered #choices button[data-product] canvas,
+.remastered .unitInfo canvas {
+  image-rendering: auto;
+}
