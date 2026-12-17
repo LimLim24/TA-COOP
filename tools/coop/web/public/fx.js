@@ -416,16 +416,16 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
     const at = (a) => (typeof a === "number" ? a : a.x);
     const down = (a) => (typeof a === "number" ? a : a.y);
     return [
-      (a) => (at(a) - v.x) * v.scale + ctx.canvas.width / 2,
-      (a) => (down(a) - v.y) * v.scale + ctx.canvas.height / 2,
+      (a) => (at(a) - v.x) * v.scale + (v.width ?? ctx.canvas.width) / 2,
+      (a) => (down(a) - v.y) * v.scale + (v.height ?? ctx.canvas.height) / 2,
     ];
   }
   function under(ctx, v, extractor = false) {
     const [X, Y] = screen(ctx, v);
     view = v;
     const scale = v.scale,
-      w = ctx.canvas.width,
-      h = ctx.canvas.height;
+      w = v.width ?? ctx.canvas.width,
+      h = v.height ?? ctx.canvas.height;
     const ticks = Math.floor(now() * FX_TICKS_PER_SECOND);
     const left = v.x - w / scale / 2 - 64,
       right = v.x + w / scale / 2 + 64,

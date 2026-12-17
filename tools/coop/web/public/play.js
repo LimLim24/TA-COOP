@@ -1001,6 +1001,7 @@ function playBattle(p, c) {
   // frame.
   function seen() {
     if (!c.fog) return () => true;
+    if (sim.kind === "engine") return (u) => sim.visible(u, i);
     const SQUARE = 256;
     const grid = new Map();
     let reach = 0;
@@ -1023,9 +1024,32 @@ function playBattle(p, c) {
       return false;
     };
   }
+  // Reuse one feathered contact patch across ground units. It is painted
+  // only after the visibility, camera and sprite checks have passed.
+  let contact;
+  function shadow(ctx, x, y, radius) {
+    if (!contact) {
+      contact = document.createElement("canvas");
+      contact.width = contact.height = 96;
+      const g = contact.getContext("2d");
+      const shade = g.createRadialGradient(48, 48, 0, 48, 48, 48);
+      shade.addColorStop(0, "rgba(5,9,13,0.56)");
+      shade.addColorStop(0.55, "rgba(5,9,13,0.35)");
+      shade.addColorStop(1, "rgba(5,9,13,0)");
+      g.fillStyle = shade;
+      g.fillRect(0, 0, 96, 96);
+    }
+    ctx.drawImage(
+      contact,
+      x - radius * 1.1,
+      y - radius * 0.36,
+      radius * 2.5,
+      radius * 1.3,
+    );
+  }
   function paint(ctx, mini, v) {
-    const x = (u) => (u.x - v.x) * v.scale + ctx.canvas.width / 2,
-      y = (u) => (u.y - v.y) * v.scale + ctx.canvas.height / 2;
+    const x = (u) => (u.x - v.x) * v.scale + (v.width ?? ctx.canvas.width) / 2,
+      y = (u) => (u.y - v.y) * v.scale + (v.height ?? ctx.canvas.height) / 2;
     const ring = (u, r, color) => {
       ctx.strokeStyle = color;
       ctx.beginPath();
@@ -1037,7 +1061,12 @@ function playBattle(p, c) {
     // The engine's own fog where it gives its sight grid (hud.js).
     if (c.fog && !taHud.fog(ctx, mini, v, p.world)) {
       ctx.fillStyle = "#06101bb0";
-      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.fillRect(
+        0,
+        0,
+        v.width ?? ctx.canvas.width,
+        v.height ?? ctx.canvas.height,
+      );
       ctx.globalCompositeOperation = "destination-out";
       ctx.fillStyle = "black";
       for (const u of sim.units)
@@ -1065,8 +1094,8 @@ function playBattle(p, c) {
       chosenIds = new Set(ids);
     // Units off the view are only dotted on the minimap.
     const margin = 96 / v.scale,
-      halfW = ctx.canvas.width / v.scale / 2 + margin,
-      halfH = ctx.canvas.height / v.scale / 2 + margin;
+      halfW = (v.width ?? ctx.canvas.width) / v.scale / 2 + margin,
+      halfH = (v.height ?? ctx.canvas.height) / v.scale / 2 + margin;
     const order = sim.units
       .filter(shown)
       .sort(
@@ -1100,6 +1129,7 @@ function playBattle(p, c) {
       if (drawn) {
         const { art, heading, posed } = drawn;
         if (!u.done) ctx.globalAlpha = 0.35 + 0.5 * u.progress;
+        if (v.remastered && u.done && !u.t.flies) shadow(ctx, x(u), y(u), half);
         if (posed) {
           match.posed++;
           const k = v.scale / posed.samples;
@@ -1219,8 +1249,8 @@ function playBattle(p, c) {
         fits === undefined ? "#ffcd5955" : fits ? "#3fd46a55" : "#ff505055";
       ctx.strokeStyle =
         fits === undefined ? "#ffcd59" : fits ? "#3fd46a" : "#ff5050";
-      const left = (s.left - v.x) * v.scale + ctx.canvas.width / 2,
-        top = (s.top - v.y) * v.scale + ctx.canvas.height / 2;
+      const left = (s.left - v.x) * v.scale + (v.width ?? ctx.canvas.width) / 2,
+        top = (s.top - v.y) * v.scale + (v.height ?? ctx.canvas.height) / 2;
       ctx.fillRect(
         left,
         top,

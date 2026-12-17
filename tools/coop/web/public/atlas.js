@@ -11,6 +11,35 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
     pins = get("pins"),
     mini = get("minimap"),
     bounds = get("bounds");
+  // Display preferences stay on this browser, outside the shared match.
+  const preference = "ta-coop.graphics";
+  let remastered = false;
+  try {
+    remastered = localStorage.getItem(preference) === "remastered";
+  } catch {
+    // Private windows can disable storage.
+  }
+  const graphics = get("graphics");
+  function labelGraphics() {
+    graphics.textContent = remastered ? "Remastered" : "Classic";
+    graphics.setAttribute("aria-pressed", String(remastered));
+    graphics.setAttribute("aria-label", "Remastered graphics");
+  }
+  labelGraphics();
+  function setGraphics(enabled) {
+    remastered = enabled;
+    labelGraphics();
+    try {
+      localStorage.setItem(preference, enabled ? "remastered" : "classic");
+    } catch {
+      // Keep the choice for this page.
+    }
+    if (world) {
+      resizeOverlay();
+      overlay();
+    }
+  }
+  graphics.onclick = () => setGraphics(!remastered);
   let world = null,
     scale = 1,
     min = 1,
@@ -40,7 +69,16 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
       (field.width / scale) * u,
       (field.height / scale) * v,
     );
-    render(ctx, box, { x, y, scale, u, v });
+    render(ctx, box, {
+      x,
+      y,
+      scale,
+      u,
+      v,
+      width: field.width,
+      height: field.height,
+      remastered,
+    });
     if (drag?.area && drag.end) {
       ctx.save();
       ctx.translate(field.width / 2, field.height / 2);
@@ -99,14 +137,30 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
     busy = true;
     request({ map: world.map, frame: { w, h, x, y, scale, id: ++serial } });
   }
+  // Render the transparent battlefield layer at up to two samples per
+  // logical pixel, bounded by a 4K buffer. Leave clicks, zoom, terrain
+  // requests and the minimap in their original coordinate system.
+  function resizeOverlay() {
+    const { width, height } = field;
+    if (!width || !height) return;
+    const density = remastered
+      ? Math.min(2, Math.sqrt(8294400 / (width * height)))
+      : 1;
+    pins.width = Math.floor(width * density);
+    pins.height = Math.floor(height * density);
+    const ctx = pins.getContext("2d");
+    ctx.setTransform(pins.width / width, 0, 0, pins.height / height, 0, 0);
+    if (remastered) ctx.imageSmoothingQuality = "high";
+  }
   function resize() {
     if (!world) return;
     const w = field.clientWidth,
       h = field.clientHeight;
     if (!w || !h) return;
     const ratio = Math.min(1, Math.sqrt(3000000 / (w * h)));
-    pins.width = field.width = Math.floor(w * ratio);
-    pins.height = field.height = Math.floor(h * ratio);
+    field.width = Math.floor(w * ratio);
+    field.height = Math.floor(h * ratio);
+    resizeOverlay();
     min = Math.min(field.width / world.width, field.height / world.height);
     scale = fit ? min : Math.max(scale, min);
     paint();
@@ -261,6 +315,10 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
   }
   return {
     reset,
+    setGraphics,
+    get remastered() {
+      return remastered;
+    },
     start(p) {
       get("hint").textContent =
         p.warning || "Drag to pan · Scroll to zoom · Click to pin";

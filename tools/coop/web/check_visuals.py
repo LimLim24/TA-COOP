@@ -28,6 +28,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 import room
+from check_graphics import compare_graphics
 from check_browser import simplified_if_refused
 
 WEB = Path(__file__).resolve().parent
@@ -309,6 +310,7 @@ def check_real(folder, chromium, name, shots):
                     "list => list.map((b) => b.dataset.product)"
                 )
                 page.screenshot(path=str(shots / f"{name}-{side}-start.png"))
+                compare_graphics(page, shots, f"{name}-{side}-start")
                 # The computer's army comes for the commander: watch it there.
                 page.keyboard.press("Home")
                 try:
@@ -321,6 +323,7 @@ def check_real(folder, chromium, name, shots):
                 except Exception:
                     print("  no shots within three minutes", flush=True)
                 page.screenshot(path=str(shots / f"{name}-{side}-combat.png"))
+                compare_graphics(page, shots, f"{name}-{side}-combat")
                 try:
                     wait(page, "() => game.field.status().wrecks > 0", timeout=180000)
                     page.wait_for_timeout(1500)
@@ -339,6 +342,7 @@ def check_real(folder, chromium, name, shots):
                 total = crowd(page, CROWD)
                 many = frame_time(page)
                 page.screenshot(path=str(shots / f"{name}-{side}-crowd.png"))
+                compare_graphics(page, shots, f"{name}-{side}-crowd")
                 print(
                     f"{name} as {side}: own units {own}, commander menu {len(products)} "
                     f"({', '.join(products[:6])}...), {field[0]} features, missing {field[1]}; "

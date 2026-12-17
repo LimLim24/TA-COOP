@@ -309,6 +309,14 @@ select {
   padding: 0;
   font-size: 18px;
 }
+#tools #graphics {
+  width: 106px;
+  font-size: 14px;
+}
+#graphics[aria-pressed="true"] {
+  border-color: #e7be71;
+  color: #ffda91;
+}
 #tools #fit {
   font-size: 14px;
 }

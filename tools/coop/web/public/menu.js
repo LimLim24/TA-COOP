@@ -94,9 +94,18 @@ const TaMenu = (() => {
         ["EXIT", "back", "BACK", "B", "Back to the main menu"],
       ],
     ],
+    graphics: [
+      "Graphics",
+      [
+        ["SINGLE", "classic", "CLASSIC", "C", "Classic graphics"],
+        ["MULTI", "remastered", "REMASTERED", "R", "Remastered graphics"],
+        ["EXIT", "back", "BACK", "B", "Back to options"],
+      ],
+    ],
     options: [
       "Options",
       [
+        ["INTRO", "graphics", "GRAPHICS", "G", "Graphics"],
         ["SINGLE", "audio", "AUDIO", "A", "Audio: music and sound volume"],
         [
           "MULTI",
@@ -391,7 +400,10 @@ const TaMenu = (() => {
     page = name;
     root.dataset.page = name;
     const [heading, entries] = PAGES[name];
-    title.textContent = heading;
+    title.textContent =
+      name === "graphics"
+        ? "Graphics · " + (atlas.remastered ? "Remastered" : "Classic")
+        : heading;
     status.textContent = "";
     note.textContent = art?.usable
       ? ""
@@ -410,6 +422,12 @@ const TaMenu = (() => {
       button.dataset.key = letter;
       button.dataset.help = help;
       button.setAttribute("aria-label", help);
+      if (name === "graphics" && action !== "back")
+        button.setAttribute(
+          "aria-pressed",
+          String((action === "remastered") === atlas.remastered),
+        );
+      else button.removeAttribute("aria-pressed");
       button.lastChild.textContent = text;
       const record = art?.usable ? art.buttons[where] : null;
       place(button, record ? record.rect : PLACES[where]);
@@ -440,7 +458,14 @@ const TaMenu = (() => {
         return show(action);
       case "join":
         return close();
+      case "graphics":
+        return show(action, atlas.remastered ? "remastered" : "classic");
+      case "classic":
+      case "remastered":
+        atlas.setGraphics(action === "remastered");
+        return show("graphics", action);
       case "back":
+        if (page === "graphics") return show("options", "graphics");
         return show(seat === "guest" ? "guest" : "main", page);
       case "quit":
         // Single player has no sign-in to leave: the window ends the room.

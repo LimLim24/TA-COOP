@@ -11,6 +11,14 @@
 
 Run `python tools/coop/web/check_coop_campaign.py` after building the native fixtures, browser reader and WebAssembly simulation. It verifies a guest-issued winning order, matching checksums and both players entering mission two.
 
+## Battlefield graphics
+
+Choose **Options → Graphics → Classic** or **Remastered**. The button beside zoom shows the current mode and switches it immediately. Classic is the default. Each browser remembers its choice for this site when local storage is available. Teammates can use different settings.
+
+Remastered draws units, effects and selection markers at up to twice the resolution on each axis, capped at 8,294,400 pixels, and adds soft shadows beneath visible, completed ground models. Terrain and interface artwork stay unchanged. Try Classic if large battles slow down.
+
+Run `CHROMIUM=/path/to/chromium python tools/coop/web/check_graphics.py` with Playwright for a synthetic comparison. With installed archives, the real-map run of `check_visuals.py` also writes paired battlefield images and JSON with the camera, tick and median and 95th percentile drawing times to the chosen screenshots folder. These measure canvas drawing calls, excluding display and simulation time. Keep captures local.
+
 ## Computer opponents
 
 In **Single → Skirmish** or **Multi → Allied**, the host chooses **Computer style**. New skirmishes default to **Adaptive**. Pick **Classic** for the previous behaviour. Difficulty still controls the underlying game and how often the adaptive controller makes decisions. Campaigns and deathmatches keep their existing rules.
