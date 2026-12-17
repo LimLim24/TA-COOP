@@ -77,7 +77,11 @@ def check():
           document.body.append(el("viewport"));
           el("viewport").style.cssText="width:800px;height:600px";
           seat="host";
-          worker={postMessage(){}};
+          worker={postMessage({frame}){
+            if(!frame)return;
+            window.lastFrame=frame;
+            atlas.receive({...frame,bytes:new ArrayBuffer(frame.w*frame.h*4)});
+          }};
           const p={world:{width:4000,height:4000},map:"Test",width:128,height:128,
                    scenario:{schemas:[],header:{},catalog:null}};
           game=playBattle(p,{mode:"skirmish",solo:true,host:"ARM",guest:"CORE",
@@ -96,6 +100,29 @@ def check():
           atlas.focus(u.x,u.y);
           el("plus").click();
         }""")
+        # Supply a worker frame with one contrast edge and a flat patch.
+        # Verify that a round trip leaves the original bytes intact.
+        result = page.evaluate("""() => {
+          const {width:w,height:h}=atlas.view();
+          const bytes=new Uint8ClampedArray(w*h*4);
+          for(let i=0;i<bytes.length;i+=4){
+            const value=(i/4)%w<w/2?70:170;
+            bytes.set([value,value,value,255],i);
+          }
+          const read=()=>Array.from(el("field").getContext("2d")
+            .getImageData(w/2-2,10,4,1).data).filter((_,k)=>k%4===0);
+          atlas.setGraphics(false);
+          atlas.receive({...window.lastFrame,bytes:bytes.buffer});
+          const first=read();
+          atlas.setGraphics(true);
+          const enhanced=read();
+          atlas.setGraphics(false);
+          const restored=read();
+          atlas.setGraphics(true);
+          return {first,enhanced,restored};
+        }""")
+        assert result["first"] == result["restored"] == [70, 70, 170, 170], result
+        assert result["enhanced"] == [70, 64, 176, 170], result
         probe = """() => {
           const c=el("pins"), ctx=c.getContext("2d");
           return [atlas.view(),stateChecksum(game.sim),game.models,c.width,c.height,

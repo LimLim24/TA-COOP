@@ -15,7 +15,7 @@ Run `python tools/coop/web/check_coop_campaign.py` after building the native fix
 
 Choose **Options → Graphics → Classic** or **Remastered**. The button beside zoom shows the current mode and switches it immediately. Classic is the default. Each browser remembers its choice for this site when local storage is available. Teammates can use different settings.
 
-Remastered draws units, effects and selection markers at up to twice the resolution on each axis, capped at 8,294,400 pixels, and adds soft shadows beneath visible, completed ground models. Terrain and interface artwork stay unchanged. Try Classic if large battles slow down.
+Remastered draws units, effects and selection markers at up to twice the resolution on each axis, capped at 8,294,400 pixels, and adds soft shadows beneath visible, completed ground models. It adds mild terrain contrast, moving highlights on submerged map cells, brief explosion lighting and sparks. Selection corners and health bars have dark outlines, and low health turns red below 25%. Switching back restores the original terrain pixels. The underlying map, models and menu artwork still come from the installed game. Try Classic if large battles slow down.
 
 Run `CHROMIUM=/path/to/chromium python tools/coop/web/check_graphics.py` with Playwright for a synthetic comparison. With installed archives, the real-map run of `check_visuals.py` also writes paired battlefield images and JSON with the camera, tick and median and 95th percentile drawing times to the chosen screenshots folder. These measure canvas drawing calls, excluding display and simulation time. Keep captures local.
 

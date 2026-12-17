@@ -276,7 +276,10 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
     const weapon =
       effects?.weapons?.[String(info?.explodeas || "").toLowerCase()];
     if (weapon) explode(weapon, u);
-    else bursts.push({ x: u.x, y: u.y, start: now() });
+    else {
+      bursts.push({ x: u.x, y: u.y, start: now() });
+      if (bursts.length > BURST_LIMIT) bursts.shift();
+    }
     // A finished unit leaves its wreck (Corpse); a frame leaves none.
     const corpse = info?.corpse?.toLowerCase();
     const def = corpse && effects.features?.[corpse];
@@ -344,7 +347,7 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
         { x: target.x, y: target.y },
       );
     }
-    for (const u of sim.dead) died(u);
+    for (const u of sim.dead) if (sim.visible(u, me)) died(u);
     work();
   }
   // The engine's events since its last state (engine_sim.js observe): its
@@ -420,6 +423,57 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
       (a) => (down(a) - v.y) * v.scale + (v.height ?? ctx.canvas.height) / 2,
     ];
   }
+  // Sparse highlights stay anchored to the map during camera movement.
+  // Draw behind fog and require all four corners to be below sea level.
+  function ripples(ctx, v, X, Y, left, top, right, bottom) {
+    const { water, width, height, sea } = field;
+    const wet = (i) => water[i >> 3] & (1 << (i & 7));
+    const lift = sea / 2;
+    const time = (sim.settled ?? sim.tick) / 10;
+    const step = v.scale < 0.7 ? 8 : 4;
+    const first = (n) => Math.max(0, Math.floor(n / (16 * step)) * step);
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-over";
+    ctx.strokeStyle = "#c7f4ff";
+    ctx.lineWidth = Math.min(1.6, v.scale * 1.1);
+    let budget = 320;
+    for (
+      let z = first(top + lift);
+      z < Math.min(height - 1, (bottom + lift) / 16);
+      z += step
+    ) {
+      for (
+        let x = first(left);
+        x < Math.min(width - 1, right / 16);
+        x += step
+      ) {
+        const seed =
+          (Math.imul(x + 1, 73856093) ^ Math.imul(z + 1, 19349663)) >>> 0;
+        const c = x + ((seed >>> 8) % step),
+          r = z + ((seed >>> 16) % step);
+        if (c >= width - 1 || r >= height - 1) continue;
+        const i = r * width + c;
+        if (!wet(i) || !wet(i + 1) || !wet(i + width) || !wet(i + width + 1))
+          continue;
+        const phase = time * (1.1 + (seed % 7) * 0.1) + (seed % 251);
+        const light = Math.sin(phase);
+        if (light < 0) continue;
+        const px = X(c * 16 + 8 + Math.cos(phase) * 2),
+          py = Y(r * 16 + 8 - lift);
+        const length = (3 + light * 3) * v.scale;
+        ctx.globalAlpha = light * 0.26;
+        ctx.beginPath();
+        ctx.moveTo(px - length, py);
+        ctx.quadraticCurveTo(px, py - v.scale, px + length, py);
+        ctx.stroke();
+        if (!--budget) {
+          ctx.restore();
+          return;
+        }
+      }
+    }
+    ctx.restore();
+  }
   function under(ctx, v, extractor = false) {
     const [X, Y] = screen(ctx, v);
     view = v;
@@ -431,6 +485,14 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
       right = v.x + w / scale / 2 + 64,
       top = v.y - h / scale / 2 - 64,
       bottom = v.y + h / scale / 2 + 96;
+    if (
+      v.remastered &&
+      field?.water &&
+      !showMetal &&
+      !extractor &&
+      v.scale >= 0.4
+    )
+      ripples(ctx, v, X, Y, left, top, right, bottom);
     let drawn = 0;
     if (field || engine)
       for (const [def, cx, cz, lift] of placedFeatures()) {
@@ -615,11 +677,51 @@ function battlefieldView(p, sim, me, catalog, difficulty) {
           dot(ctx, X(head), Y(head) - arc * scale, scale);
       } else dot(ctx, X(head), Y(head) - arc * scale, scale);
     }
+    // A short-lived halo and cooling sparks behind the original animation.
+    // Bound the extra work independently of the number of active bursts.
+    let lights = 32;
     // Explosions: the sequence once through; without one, a flash.
     for (let j = bursts.length - 1; j >= 0; j--) {
       const b = bursts[j];
       const ticks = Math.floor((t - b.start) * FX_TICKS_PER_SECOND);
       const sheet = b.archive && unitArt.sheet(b.archive, b.sequence);
+      if (
+        v.remastered &&
+        lights &&
+        ticks < 12 &&
+        inView(b) &&
+        sim.visible(b, me)
+      ) {
+        lights--;
+        const x = X(b),
+          y = Y(b),
+          age = ((t - b.start) * FX_TICKS_PER_SECOND) / 12;
+        const r = (22 + age * 30) * scale;
+        ctx.save();
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r);
+        glow.addColorStop(0, "#fff4bd");
+        glow.addColorStop(0.4, "#ff902e99");
+        glow.addColorStop(1, "#ff570000");
+        ctx.globalAlpha = 0.65 * (1 - age) ** 2;
+        ctx.fillStyle = glow;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        ctx.strokeStyle = "#ffcc69";
+        ctx.globalAlpha = 1 - age;
+        ctx.lineWidth = Math.max(1, scale);
+        ctx.beginPath();
+        for (let k = 0; k < 7; k++) {
+          const angle = k * 2.4 + b.x + b.y;
+          const speed = scale * (24 + 8 * (k % 4));
+          const dx = Math.cos(angle) * speed,
+            dy = Math.sin(angle) * speed;
+          const endX = x + dx * age,
+            endY = y + dy * age + 20 * scale * age * age;
+          ctx.moveTo(endX - dx * 0.09, endY - dy * 0.09);
+          ctx.lineTo(endX, endY);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
       if (sheet) {
         const frame = frameAt(sheet, ticks, false);
         if (frame === null) {
