@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <emscripten.h>
+#include <initializer_list>
 #include <new>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -89,6 +90,9 @@ EM_JS(int, oa_web_net_address, (uint8_t* ip), {
     if (!globalThis.oaNet || !globalThis.oaNet.ip) return -5;
     HEAPU8.set(globalThis.oaNet.ip, ip);
     return 0;
+});
+EM_ASYNC_JS(void, oa_web_net_wait, (int milliseconds), {
+    await new Promise(function (resolve) { setTimeout(resolve, milliseconds); });
 });
 // clang-format on
 
@@ -219,9 +223,9 @@ ssize_t recvfrom(
     return answer;
 }
 
-int poll(pollfd* entries, nfds_t count, int) noexcept {
-    // Never waits: what the other pages sent arrives between frames, when
-    // the game has handed the page's thread back to the browser.
+namespace {
+
+int poll_once(pollfd* entries, nfds_t count) noexcept {
     int ready = 0;
     for (nfds_t i = 0; i < count; ++i) {
         const int state = oa_web_net_state(entries[i].fd);
@@ -236,6 +240,27 @@ int poll(pollfd* entries, nfds_t count, int) noexcept {
             found |= POLLNVAL;
         entries[i].revents = found;
         ready += found != 0 ? 1 : 0;
+    }
+    return ready;
+}
+
+}
+
+int poll(pollfd* entries, nfds_t count, int wait_ms) noexcept {
+    // What the other pages sent reaches this page only while the game has
+    // handed the page's thread back to the browser, so a wait hands it back
+    // a few milliseconds at a time: a loop that waits for an answer would
+    // otherwise spin until its time ran out with the answer still unseen.
+    constexpr int slice_ms = 4;
+    int ready = poll_once(entries, count);
+    const double start = emscripten_get_now();
+    while (ready == 0 && wait_ms != 0) {
+        const double waited = emscripten_get_now() - start;
+        if (wait_ms > 0 && waited >= wait_ms)
+            break;
+        const double left = wait_ms > 0 ? wait_ms - waited : slice_ms;
+        oa_web_net_wait(left < slice_ms ? static_cast<int>(left) + 1 : slice_ms);
+        ready = poll_once(entries, count);
     }
     return ready;
 }

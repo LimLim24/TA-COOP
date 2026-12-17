@@ -607,6 +607,18 @@ function openNetwork() {
       return;
     }
     link.binaryType = "arraybuffer";
+    // ?nettrace keeps a line per message in window.oaNetTrace, for checks.
+    const tracing = params.has("nettrace");
+    if (tracing) window.oaNetTrace = [];
+    const trace = (way, bytes) => {
+      if (!tracing || window.oaNetTrace.length > 4000) return;
+      const head = [...bytes.subarray(0, 14)].map((b) =>
+        b.toString(16).padStart(2, "0"),
+      );
+      window.oaNetTrace.push(
+        `${(performance.now() / 1000).toFixed(1)} ${way} op=${bytes[0]} len=${bytes.length} ${head.join("")}`,
+      );
+    };
     const sockets = new Map();
     const links = new Map(); // a connection's number on the relay -> its socket
     const ports = { 0: new Set(), 1: new Set() }; // bound, by datagram or stream
@@ -632,6 +644,7 @@ function openNetwork() {
         else out.set(part, at);
         at += part.size ?? part.length;
       }
+      trace("out", out);
       link.send(out);
     };
     const freePort = (kind) => {
@@ -781,6 +794,7 @@ function openNetwork() {
     };
     link.onmessage = (event) => {
       const data = new Uint8Array(event.data);
+      trace("in", data);
       const view = new DataView(event.data);
       const op = data[0];
       if (op === 0) {
