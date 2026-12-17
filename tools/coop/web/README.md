@@ -25,6 +25,19 @@ Extract TA-COOP-Browser-Battles.zip to a fresh folder for `PAYLOAD`. The
 Windows browser room workflow builds both without the game (its build takes
 longer than the job may) and starts them on a Windows runner.
 
+## Releases and updates
+
+`VERSION` holds the version, `vMAJOR.MINOR.PATCH`. Changing it on main runs
+the Browser game release workflow, which builds the game for the browser
+from nothing, packages the ZIP and the EXE with that version inside
+(`version.txt`) and publishes them as a GitHub release. The window
+(`room_window.py`) asks GitHub for the newest stable release at its start
+and offers a newer one: `tools/coop/updates.py` downloads the EXE, checks
+its size and SHA-256 against the release's, and puts it in the running
+EXE's place, which `battle_room.nsi` tells the window through
+`TA_COOP_EXE`. Started from the extracted ZIP, the window opens the
+release's page instead.
+
 ## Checks
 
 ```sh

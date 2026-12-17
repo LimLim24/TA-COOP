@@ -112,6 +112,12 @@ path = "src/app/automation/tests/vectors/**.bin"
 SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
 SPDX-License-Identifier = "GPL-3.0-only"
 
+# The browser game's version: one line, read by its release workflow.
+[[annotations]]
+path = "tools/coop/web/VERSION"
+SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
+SPDX-License-Identifier = "GPL-3.0-only"
+
 # The changes the build makes to the pinned SDL release (tools/sdl-patches).
 # Each patch holds lines of the SDL file it changes, whose authors that file
 # names, and the change, which the project's authors offer to SDL under

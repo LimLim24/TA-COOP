@@ -15,8 +15,11 @@ import math
 import os
 import queue
 import re
+import subprocess
 import sys
+import tempfile
 import threading
+import webbrowser
 from pathlib import Path
 
 
@@ -31,6 +34,7 @@ def _point_tk_at_its_scripts():
 _point_tk_at_its_scripts()
 import tkinter as tk
 from tkinter import filedialog
+from tkinter import messagebox
 from tkinter import font as tkfont
 
 # The browser room's palette (public/style.css).
@@ -49,6 +53,22 @@ ALERT = "#ffc4a2"
 GREEN = "#7fd6a0"
 
 ADDRESS = re.compile(r"https://[^\s]+")
+
+# The packaged build's version (package_room.py writes version.txt at the
+# package's root) and the release download that replaces it. A checkout has
+# no version and never looks for updates.
+UPDATE_ASSET = "TA-COOP-Browser-Battles.exe"
+try:
+    VERSION = (Path(__file__).resolve().parents[3] / "version.txt").read_text().strip()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import updates as UPDATES
+
+    UPDATES.version(VERSION)
+except (OSError, ImportError, ValueError):
+    VERSION, UPDATES = "development build", None
+# The single EXE the player started, which hands its own path on
+# (battle_room.nsi); unset when the extracted ZIP was started instead.
+RUNNING_EXE = os.environ.get("TA_COOP_EXE") or None
 
 
 def recent_folder():
@@ -80,7 +100,7 @@ class RoomWindow:
     whatever start began; it is called once, from the window's thread.
     """
 
-    def __init__(self, start, stop):
+    def __init__(self, start, stop, look_for_update=False):
         self.start, self.stop = start, stop
         self.events = queue.Queue()
         self.room = None
@@ -101,6 +121,10 @@ class RoomWindow:
         self._frame()
         self.show_setup()
         self.root.after(100, self._drain)
+        self.update = None  # (tag, url, size, sha256) of a newer release
+        self.updating = False
+        if look_for_update:
+            self._look_for_update()
 
     @staticmethod
     def _sharpen():
@@ -144,14 +168,23 @@ class RoomWindow:
         self.body.pack(
             fill="both", expand=True, padx=self.px(22), pady=(0, self.px(20))
         )
+        foot = tk.Frame(outer, bg=PAGE)
+        foot.pack(fill="x", pady=(self.px(8), 0))
         tk.Label(
-            outer,
+            foot,
             bg=PAGE,
             fg=MUTED,
             font=self.font(8),
             anchor="w",
             text="Game files are never included. End the room to stop sharing.",
-        ).pack(fill="x", pady=(self.px(8), 0))
+        ).pack(side="left")
+        # This build's version; it becomes the way to a newer one when
+        # GitHub has it (_look_for_update).
+        self.version_label = tk.Label(
+            foot, bg=PAGE, fg=MUTED, font=self.font(8), anchor="e", text=VERSION
+        )
+        self.version_label.pack(side="right")
+        self.version_label.bind("<Button-1>", lambda event: self._update_clicked())
 
     def _contours(self, canvas, width, height):
         """The browser room's contour lines, across the right of a heading."""
@@ -600,10 +633,109 @@ class RoomWindow:
                 elif kind in ("failed", "ended"):
                     self._halt()
                     self.show_setup(value)
+                elif kind == "update":
+                    self.update = value
+                    self._show_version()
+                elif kind == "updating":
+                    self.version_label.configure(text=value, fg=MUTED, cursor="")
+                elif kind == "updated":
+                    self._restart_into(value)
+                elif kind == "update failed":
+                    self.updating = False
+                    self._show_version()
+                    messagebox.showerror(
+                        "TA-COOP",
+                        "The update could not be installed. You can keep playing.\n\n"
+                        + value,
+                        parent=self.root,
+                    )
         except queue.Empty:
             pass
         if not self.closing:
             self.root.after(100, self._drain)
+
+    # Updates. A packaged build knows its version (version.txt, written by
+    # package_room.py) and asks GitHub once, at the start, for a newer
+    # stable release; a checkout has none and never asks.
+
+    def _look_for_update(self):
+        if not UPDATES:
+            return
+        if RUNNING_EXE:
+            UPDATES.clear_replaced(RUNNING_EXE)
+
+        def look():
+            try:
+                found = UPDATES.latest(VERSION, UPDATE_ASSET)
+            except Exception:  # offline, or no release: say nothing
+                return
+            if found:
+                self.events.put(("update", found))
+
+        threading.Thread(target=look, daemon=True).start()
+
+    def _show_version(self):
+        if self.update:
+            self.version_label.configure(
+                text=f"{VERSION}  ·  Update to {self.update[0]}  →",
+                fg=AMBER,
+                cursor="hand2",
+            )
+        else:
+            self.version_label.configure(text=VERSION, fg=MUTED, cursor="")
+
+    def _update_clicked(self):
+        if not self.update or self.updating:
+            return
+        tag = self.update[0]
+        if self.room is not None:
+            messagebox.showinfo(
+                "TA-COOP", "End the room first, then update.", parent=self.root
+            )
+            return
+        if not RUNNING_EXE:
+            # Run from the extracted ZIP: there is no one file to replace.
+            webbrowser.open(f"https://github.com/{UPDATES.REPO}/releases/tag/{tag}")
+            return
+        if not messagebox.askyesno(
+            "TA-COOP",
+            f"Download {tag} from GitHub and restart TA-COOP?",
+            parent=self.root,
+        ):
+            return
+        self.updating = True
+        update = self.update
+
+        def install():
+            try:
+                with tempfile.TemporaryDirectory(
+                    dir=Path(RUNNING_EXE).parent, prefix="TA-COOP update "
+                ) as work:
+                    new = UPDATES.download(
+                        update,
+                        work,
+                        lambda n: self.events.put(
+                            ("updating", f"Downloading {tag}  ·  {n}%")
+                        ),
+                        UPDATE_ASSET,
+                    )
+                    UPDATES.replace_running(new, RUNNING_EXE)
+            except Exception as error:
+                self.events.put(("update failed", str(error)))
+            else:
+                self.events.put(("updated", RUNNING_EXE))
+
+        threading.Thread(target=install, daemon=True).start()
+
+    def _restart_into(self, exe):
+        """Start the new build and close this one."""
+        try:
+            subprocess.Popen([exe], cwd=str(Path(exe).parent), close_fds=True)
+        except OSError as error:
+            self.updating = False
+            messagebox.showerror("TA-COOP", str(error), parent=self.root)
+            return
+        self.close()
 
     def _halt(self):
         self.room = None
