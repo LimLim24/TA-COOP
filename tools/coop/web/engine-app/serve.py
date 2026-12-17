@@ -23,9 +23,13 @@ import http.server
 import json
 import re
 import shutil
+import sys
 import threading
 from pathlib import Path
 from urllib.parse import unquote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import page_network  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 SITE = ROOT / "build-web" / "engine-app" / "site"
@@ -67,8 +71,9 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         ".data": "application/octet-stream",
     }
 
-    def __init__(self, *args, offered=None, **kwargs):
+    def __init__(self, *args, offered=None, network=None, **kwargs):
         self.offered = offered or {}
+        self.network = network
         super().__init__(*args, **kwargs)
 
     def end_headers(self):
@@ -90,6 +95,9 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         # visit is never confirmed by date, which an older build may share.
         del self.headers["If-Modified-Since"]
         path = unquote(self.path.split("?", 1)[0])
+        if path == "/net" and self.network is not None:
+            self.network.serve(self)
+            return
         if path == "/game-files.json" and self.offered:
             files = [
                 {"name": name, "size": source.stat().st_size}
@@ -129,7 +137,10 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
 def make_server(site, port, game_dir=None):
     """A server for site on 127.0.0.1; port 0 takes a free one."""
     handler = functools.partial(
-        IsolatedHandler, directory=str(site), offered=game_files(game_dir)
+        IsolatedHandler,
+        directory=str(site),
+        offered=game_files(game_dir),
+        network=page_network.Relay(),
     )
     return http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
 

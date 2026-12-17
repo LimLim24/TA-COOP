@@ -43,6 +43,10 @@ using native_socket = SOCKET;
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef __EMSCRIPTEN__
+// A page has no sockets: the calls below go to the pages' own network.
+#include "web_sockets.hpp"
+#endif
 using socket_len = socklen_t;
 using native_socket = int;
 #endif
