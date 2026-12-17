@@ -184,16 +184,20 @@ link_flags="$link_flags -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV"
 link_flags="$link_flags --preload-file $build/game-files@/"
 mkdir -p "$build/game-files"
 
+# Emscripten's C library has the threads (-pthread, above). CMake's own
+# test for them fails under some CMake releases, so it is told.
 "$emscripten/emcmake" cmake -S . -B "$build/cmake" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DOA_SELF_CHECKS=OFF -DOA_SCREEN_READER=OFF \
   -DOA_BONEYARDS=OFF -DOA_PROCESS_SPAWNING=OFF -DOA_NATIVE_FOLDER_DIALOG=OFF -DOA_SELF_UPDATE=OFF \
   "-DOA_PACKAGER_NAME=a web browser" \
+  -DCMAKE_HAVE_LIBC_PTHREAD=1 \
   "-DCMAKE_C_FLAGS=$web_flags" "-DCMAKE_CXX_FLAGS=$web_flags" \
   "-DCMAKE_EXE_LINKER_FLAGS=$link_flags" \
   "-DCMAKE_PREFIX_PATH=$sdl_install;$freetype_install" \
   "-DCMAKE_FIND_ROOT_PATH=$sdl_install;$freetype_install;$zlib_install" \
   "-DZLIB_INCLUDE_DIR=$zlib_install/include" "-DZLIB_LIBRARY=$zlib_install/lib/libz.a" \
-  "-DOA_TEXT_FONTS_DIR=$deps/text-fonts" >"$build/configure.log"
+  "-DOA_TEXT_FONTS_DIR=$deps/text-fonts" >"$build/configure.log" ||
+  { tail -40 "$build/configure.log" >&2; exit 1; }
 
 # The files that travel with the game, staged beside it by its own build
 # steps, are packed into open-annihilation.data at the next link.

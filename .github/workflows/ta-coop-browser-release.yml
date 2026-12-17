@@ -10,7 +10,16 @@ name: Browser game release
 on:
   push:
     branches: [main]
-    paths: ["tools/coop/web/VERSION"]
+    paths:
+      - tools/coop/web/VERSION
+      - tools/coop/web/engine-app/build.sh
+      - .github/workflows/ta-coop-browser-release.yml
+  # A change to the build itself is built, and not published, before it
+  # is merged.
+  pull_request:
+    paths:
+      - tools/coop/web/engine-app/build.sh
+      - .github/workflows/ta-coop-browser-release.yml
   workflow_dispatch:
 permissions:
   contents: read
@@ -84,7 +93,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Publish the release
-        if: steps.version.outputs.released != 'yes'
+        if: steps.version.outputs.released != 'yes' && github.event_name != 'pull_request'
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
