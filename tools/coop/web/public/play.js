@@ -1190,6 +1190,13 @@ function playBattle(p, c) {
           ctx.lineTo(cx, cy);
           ctx.lineTo(cx, cy - sy * arm);
         }
+        if (v.remastered) {
+          ctx.save();
+          ctx.lineWidth += 2;
+          ctx.strokeStyle = "#071018cc";
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.stroke();
         const next = showRoute(chosenIds.size, u.id, routeLeader) && u.queue[0];
         if (next && next.x !== undefined) {
@@ -1202,10 +1209,16 @@ function playBattle(p, c) {
         }
       }
       if (chosen || u.hp < u.max) {
+        if (v.remastered) {
+          ctx.fillStyle = "#050b11de";
+          ctx.fillRect(x(u) - half - 1, y(u) - half - 8, 2 * half + 2, 5);
+        }
         ctx.fillStyle = u.done
-          ? u.hp > u.max / 2
-            ? "#5fe36b"
-            : "#ffcd59"
+          ? v.remastered && u.hp < u.max / 4
+            ? "#ff745b"
+            : u.hp > u.max / 2
+              ? "#5fe36b"
+              : "#ffcd59"
           : "#9fd0ff";
         ctx.fillRect(
           x(u) - half,

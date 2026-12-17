@@ -36,6 +36,7 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
     }
     if (world) {
       resizeOverlay();
+      drawTerrain();
       overlay();
     }
   }
@@ -135,7 +136,10 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
       return;
     }
     busy = true;
-    request({ map: world.map, frame: { w, h, x, y, scale, id: ++serial } });
+    request({
+      map: world.map,
+      frame: { w, h, x, y, scale, remastered, id: ++serial },
+    });
   }
   // Render the transparent battlefield layer at up to two samples per
   // logical pixel, bounded by a 4K buffer. Leave clicks, zoom, terrain
@@ -152,12 +156,30 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
     ctx.setTransform(pins.width / width, 0, 0, pins.height / height, 0, 0);
     if (remastered) ctx.imageSmoothingQuality = "high";
   }
+  // The worker computes the enhanced copy while scrolling. Only a switch
+  // from Classic before the next frame needs to compute it on the page.
+  let terrainFrame = null;
+  function drawTerrain() {
+    if (!terrainFrame) return;
+    const { w, h, bytes } = terrainFrame;
+    if (remastered && !terrainFrame.enhanced)
+      terrainFrame.enhanced = terrainDetail(
+        new Uint8ClampedArray(bytes),
+        w,
+        h,
+      ).buffer;
+    const data = new Uint8ClampedArray(
+      remastered ? terrainFrame.enhanced : bytes,
+    );
+    field.getContext("2d").putImageData(new ImageData(data, w, h), 0, 0);
+  }
   function resize() {
     if (!world) return;
     const w = field.clientWidth,
       h = field.clientHeight;
     if (!w || !h) return;
     const ratio = Math.min(1, Math.sqrt(3000000 / (w * h)));
+    terrainFrame = null;
     field.width = Math.floor(w * ratio);
     field.height = Math.floor(h * ratio);
     resizeOverlay();
@@ -302,6 +324,7 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
   };
   new ResizeObserver(resize).observe(field);
   function reset() {
+    terrainFrame = null;
     world = null;
     drag = null;
     dirty = busy = false;
@@ -378,15 +401,40 @@ function makeAtlas(request, mark, render, boxSelect, hover = () => {}) {
         paint();
         return;
       }
-      field
-        .getContext("2d")
-        .putImageData(
-          new ImageData(new Uint8ClampedArray(frame.bytes), frame.w, frame.h),
-          0,
-          0,
-        );
+      terrainFrame = frame;
+      drawTerrain();
       field.dataset.map = frame.map;
       field.dataset.frame = String(++stamp);
     },
   };
+}
+
+// Shared with worker.js. Work across the assembled tiles so tile borders
+// receive the same small contrast adjustment as interior pixels.
+function terrainDetail(src, w, h) {
+  const dst = src.slice(),
+    row = w * 4;
+  // The same correction on all channels preserves the original hue.
+  // Avoid the black margin where the map ends.
+  const luma = (i) => src[i] + 2 * src[i + 1] + src[i + 2];
+  for (let y = 1; y < h - 1; y++) {
+    const end = (y + 1) * row - 4;
+    for (let i = y * row + 4; i < end; i += 4) {
+      if (
+        !src[i + 3] ||
+        !src[i - row + 3] ||
+        !src[i + row + 3] ||
+        !src[i - 1] ||
+        !src[i + 7]
+      )
+        continue;
+      const detail =
+        4 * luma(i) - luma(i - row) - luma(i + row) - luma(i - 4) - luma(i + 4);
+      const boost = Math.max(-8, Math.min(8, Math.round(detail / 64)));
+      dst[i] += boost;
+      dst[i + 1] += boost;
+      dst[i + 2] += boost;
+    }
+  }
+  return dst;
 }

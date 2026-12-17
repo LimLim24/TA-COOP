@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 // SPDX-License-Identifier: GPL-3.0-only
 "use strict";
-importScripts("/reader.js", "/opponent.js", "/engine_host.js");
+importScripts("/atlas.js", "/reader.js", "/opponent.js", "/engine_host.js");
 let inviteHeaders = {};
 async function get(path) {
   const response = await fetch(path, { headers: inviteHeaders });
@@ -182,6 +182,8 @@ function picture(map) {
     p.scenario = scenario(map);
     p.world = { width: terrain.width, height: terrain.height };
     p.battlefield = battlefield(map);
+    if (p.battlefield?.sea > 0 && !Number(p.scenario.header.lavaworld))
+      p.battlefield.water = terrain.water(p.battlefield);
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) throw error;
     p.warning = error.message;
@@ -326,7 +328,7 @@ function openTerrain(map) {
       }
     return out;
   }
-  function render({ w, h, x, y, scale, id }, preview = false) {
+  function render({ w, h, x, y, scale, id, remastered }, preview = false) {
     if (
       !Number.isInteger(w) ||
       !Number.isInteger(h) ||
@@ -364,11 +366,40 @@ function openTerrain(map) {
       }
     }
     if (preview) return frame;
-    postMessage({ frame: { map, w, h, id, bytes: frame.buffer } }, [
-      frame.buffer,
-    ]);
+    const enhanced = remastered
+      ? terrainDetail(new Uint8ClampedArray(frame.buffer), w, h).buffer
+      : null;
+    postMessage(
+      { frame: { map, w, h, id, bytes: frame.buffer, enhanced } },
+      enhanced ? [frame.buffer, enhanced] : [frame.buffer],
+    );
   }
-  return { map, width, height, render };
+  // Both TNT layouts store elevation in the first byte of each 16px
+  // plot. Keep only one bit per plot, even on the largest sea maps.
+  function water({ width: w, height: h, sea }) {
+    const start = field(16),
+      stride = field(0) === 0x2000 ? 4 : 8;
+    if (
+      !sea ||
+      sea > 255 ||
+      w !== field(4) ||
+      h !== field(8) ||
+      w > 4096 ||
+      h > 4096 ||
+      start < 64 ||
+      start + w * h * stride > size
+    )
+      return null;
+    const mask = new Uint8Array(Math.ceil((w * h) / 8));
+    for (let i = 0; i < w * h; i += 65536) {
+      const count = Math.min(65536, w * h - i);
+      const cells = reader.range(path, start + i * stride, count * stride);
+      for (let k = 0; k < count; k++)
+        if (cells[k * stride] < sea) mask[(i + k) >> 3] |= 1 << (k & 7);
+    }
+    return mask;
+  }
+  return { map, width, height, render, water };
 }
 
 // Read the selected map's scenario and unit definitions from local mounts.

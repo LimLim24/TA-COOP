@@ -240,3 +240,90 @@ const site = (t, u) => ({
 console.log(
   "Battlefield effects: engine shots, bursts, removed units, reported features and spray; script shots and wrecks passed",
 );
+
+// Verify the worker on both TNT attribute layouts, without retail data.
+{
+  const vm = require("node:vm"),
+    fs = require("node:fs");
+  const source = ["./public/atlas.js", "./public/worker.js"]
+    .map((f) => fs.readFileSync(require.resolve(f), "utf8"))
+    .join("\n");
+  for (const [version, stride] of [
+    [0x2000, 4],
+    [0x1020, 8],
+  ]) {
+    const file = new Uint8Array(2048);
+    new Uint32Array(file.buffer).set([version, 2, 2, 64, 80, 1024, 1]);
+    [2, 12, 10, 3].forEach((h, k) => (file[80 + k * stride] = h));
+    const mock = {
+      find: () => file.length,
+      range: (path, start, len) =>
+        path.startsWith("palettes/")
+          ? new Uint8Array(1024)
+          : file.slice(start, start + len),
+    };
+    let result;
+    const terrain = vm.runInNewContext(
+      source + '\nreader=mock;openTerrain("Test")',
+      {
+        mock,
+        postMessage: ({ frame }) => (result = frame),
+        importScripts() {},
+        engineWorker() {},
+        onmessage: null,
+      },
+    );
+    const frame = { w: 32, h: 32, x: 16, y: 16, scale: 1, id: 1 };
+    terrain.render(frame);
+    assert.equal(result.enhanced, null);
+    terrain.render({ ...frame, remastered: true });
+    assert.equal(result.enhanced.byteLength, 32 * 32 * 4);
+    assert.notEqual(result.enhanced, result.bytes);
+    assert.deepEqual([...terrain.water({ width: 2, height: 2, sea: 10 })], [9]);
+    assert.equal(terrain.water({ width: 3, height: 2, sea: 10 }), null);
+  }
+}
+{
+  let waves = 0,
+    glows = 0;
+  const remastered = { ...view, remastered: true };
+  ctx.quadraticCurveTo = () => waves++;
+  ctx.createRadialGradient = () => {
+    glows++;
+    return { addColorStop() {} };
+  };
+  const water = new Uint8Array(8);
+  const sim = {
+    kind: "script",
+    tick: 1,
+    units: [],
+    shots: [],
+    dead: [],
+    visible: () => true,
+  };
+  const field = battlefieldView(
+    { ...page, battlefield: { ...page.battlefield, sea: 10, water } },
+    sim,
+    0,
+    null,
+    0,
+  );
+  field.under(ctx, remastered);
+  assert.equal(waves, 0);
+  water.fill(255);
+  field.under(ctx, view);
+  assert.equal(waves, 0);
+  for (sim.tick = 1; sim.tick < 40; sim.tick++) field.under(ctx, remastered);
+  assert(waves > 0);
+  sim.dead = Array.from({ length: 60 }, () => ({ x: 60, y: 60, name: "test" }));
+  field.step();
+  field.over(ctx, view);
+  assert.equal(glows, 0);
+  sim.visible = () => false;
+  field.over(ctx, remastered);
+  assert.equal(glows, 0);
+  sim.visible = () => true;
+  field.over(ctx, remastered);
+  assert.equal(glows, 32);
+}
+console.log("Terrain water masks, lighting budget and visibility passed");
