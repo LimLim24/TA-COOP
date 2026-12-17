@@ -11,6 +11,9 @@ Section
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File /r "${PAYLOAD}/*"
+  ; The window replaces this file with a newer release when the player asks
+  ; (room_window.py), so it is told where the file is.
+  System::Call 'Kernel32::SetEnvironmentVariable(t "TA_COOP_EXE", t "$EXEPATH")'
   ClearErrors
   ; pythonw directly, with no command window: the room's window is all the
   ; host sees. The working folder is the payload's, set above.

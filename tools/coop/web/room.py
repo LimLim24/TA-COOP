@@ -180,7 +180,7 @@ def main():
 
     room = Room()
     try:
-        RoomWindow(room.start, room.stop).run()
+        RoomWindow(room.start, room.stop, look_for_update=True).run()
     finally:
         room.stop()
 

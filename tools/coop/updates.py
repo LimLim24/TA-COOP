@@ -22,7 +22,12 @@ def version(tag):
     return tuple(map(int, tag.lstrip("v").split(".")))
 
 
-def available(release, current):
+def available(release, current, asset_name=ASSET):
+    """The newer stable release's (tag, url, size, sha256), or None.
+
+    asset_name is the file to look for: the desktop setup by default, or
+    another of the release's downloads (the browser game's single EXE).
+    """
     tag = release["tag_name"]
     if (
         release.get("draft")
@@ -30,9 +35,9 @@ def available(release, current):
         or version(tag) <= version(current)
     ):
         return None
-    url = f"https://github.com/{REPO}/releases/download/{tag}/{ASSET}"
+    url = f"https://github.com/{REPO}/releases/download/{tag}/{asset_name}"
     for asset in release["assets"]:
-        if asset["name"] != ASSET:
+        if asset["name"] != asset_name:
             continue
         digest = asset.get("digest") or ""
         size = asset["size"]
@@ -47,23 +52,25 @@ def available(release, current):
     raise ValueError("This release has no Windows installer yet.")
 
 
-def latest(current):
+def latest(current, asset_name=ASSET):
     request = Request(
         f"https://api.github.com/repos/{REPO}/releases/latest",
         headers={"User-Agent": "TA-COOP", "Accept": "application/vnd.github+json"},
     )
     try:
         with urlopen(request, timeout=8) as response:
-            return available(json.loads(response.read(2 * 1024**2)), current)
+            return available(
+                json.loads(response.read(2 * 1024**2)), current, asset_name
+            )
     except HTTPError as error:
         if error.code == 404:
             raise ValueError("No public release found yet.") from error
         raise
 
 
-def download(update, folder, report):
+def download(update, folder, report, name=ASSET):
     _, url, size, expected = update
-    path = Path(folder) / ASSET
+    path = Path(folder) / name
     digest = hashlib.sha256()
     received = 0
     with urlopen(
@@ -79,3 +86,32 @@ def download(update, folder, report):
     if received != size or digest.hexdigest() != expected:
         raise ValueError("Incomplete download or checksum mismatch.")
     return path
+
+
+def replace_running(new, running):
+    """Put the downloaded program in the running one's place.
+
+    Windows does not let a running program be overwritten, but does let it
+    be renamed, so the running one steps aside as NAME.old (removed by
+    clear_replaced at the next start) and the new one takes its name.
+    """
+    new, running = Path(new), Path(running)
+    aside = running.with_name(running.name + ".old")
+    aside.unlink(missing_ok=True)
+    running.rename(aside)
+    try:
+        new.replace(running)
+    except OSError:
+        aside.rename(running)
+        raise
+    return running
+
+
+def clear_replaced(running):
+    """Remove what replace_running left beside the program; True if it did."""
+    aside = Path(running).with_name(Path(running).name + ".old")
+    try:
+        aside.unlink()
+        return True
+    except OSError:
+        return False

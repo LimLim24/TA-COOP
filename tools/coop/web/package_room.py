@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Bundle the window and the engine page with portable Windows Python and no player data."""
 
+import os
 from pathlib import Path
 import sys
 import tarfile
@@ -11,6 +12,7 @@ WEB = Path(__file__).resolve().parent
 ROOT = WEB.parents[2]
 sys.path.insert(0, str(WEB.parent))
 from package_windows import PYTHON, obtain
+import updates
 
 # The window and what starts the game's server: never tests, checks or game
 # data.
@@ -59,6 +61,12 @@ def build(with_engine=True):
     ) as out:
         for name in ("LICENSE", "COPYRIGHT"):
             out.write(ROOT / name, name)
+        # The release this build belongs to, which the window compares with
+        # GitHub's newest; a build outside a release never offers an update.
+        tag = os.environ.get("RELEASE_TAG") or "v0.0.0"
+        updates.version(tag)
+        out.writestr("version.txt", tag)
+        out.write(ROOT / "tools/coop/updates.py", "tools/coop/updates.py")
         for path in app:
             out.write(path, path.relative_to(ROOT))
         if app:

@@ -27,9 +27,8 @@ with the 3.1 update, such as the GOG edition.
 You need Windows, your Total Annihilation folder, and Chrome or Edge 137 or
 newer. Firefox and Safari cannot run it yet.
 
-1. Get **TA-COOP-Browser-Battles.exe**. There is no published release yet:
-   build it as described under [For developers](#for-developers), or use a
-   copy someone has built for you.
+1. Get **TA-COOP-Browser-Battles.exe** from the
+   [latest release](https://github.com/LimLim24/TA-COOP/releases/latest).
 2. Double-click it. Windows may warn that it is unsigned: choose **More
    info**, then **Run anyway**.
 3. In the TA-COOP window, choose your Total Annihilation folder. It is
@@ -40,6 +39,13 @@ newer. Firefox and Safari cannot run it yet.
 6. Click in the game for full screen. F11 leaves full screen and returns.
 
 Leave the TA-COOP window open while you play. **End room** stops the game.
+
+## Updates
+
+The TA-COOP window shows its version at the bottom right. When a newer
+release is on GitHub it becomes **Update to …**: click it and the window
+downloads the new EXE, checks it against GitHub's checksum, puts it in the
+old one's place and restarts. It only looks at this repository's releases.
 
 ## Play with a friend
 

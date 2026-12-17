@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Publishes the browser game for Windows as a release: the single EXE and the
+# ZIP, with the original engine built for the browser inside. The version is
+# the one line of tools/coop/web/VERSION; changing it on main publishes that
+# version, and the room's window offers it to builds older than it
+# (tools/coop/updates.py). A version that is already released is left alone.
+name: Browser game release
+on:
+  push:
+    branches: [main]
+    paths: ["tools/coop/web/VERSION"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: browser-game-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    # The whole game is compiled for WebAssembly from nothing.
+    timeout-minutes: 330
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read the version
+        id: version
+        run: |
+          tag=$(tr -d '[:space:]' < tools/coop/web/VERSION)
+          python -c 'import sys; sys.path.insert(0, "tools/coop"); import updates; updates.version(sys.argv[1])' "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "released=yes" >> "$GITHUB_OUTPUT"
+            echo "::notice::$tag is already released; nothing to do."
+          fi
+      - name: Test the room
+        if: steps.version.outputs.released != 'yes'
+        run: |
+          python -m unittest discover -s tools/coop
+          python -m unittest discover -s tools/coop/web
+      - name: Install the build's tools
+        if: steps.version.outputs.released != 'yes'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build nsis
+          git clone --quiet --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.0
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.0
+      - name: Build the game for the browser
+        if: steps.version.outputs.released != 'yes'
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          bash tools/coop/web/engine-app/build.sh
+      - name: Package the ZIP and the single EXE
+        if: steps.version.outputs.released != 'yes'
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python tools/coop/web/package_room.py
+          payload="$RUNNER_TEMP/payload"
+          mkdir "$payload"
+          unzip -q TA-COOP-Browser-Battles.zip -d "$payload"
+          makensis -V2 -DPAYLOAD="$payload" -DOUTPUT="$PWD/TA-COOP-Browser-Battles.exe" tools/coop/web/battle_room.nsi
+          test "$(cat "$payload/version.txt")" = "$RELEASE_TAG"
+          test -s "$payload/build-web/engine-app/site/open-annihilation.wasm"
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.released != 'yes'
+        with:
+          name: browser-game
+          path: |
+            TA-COOP-Browser-Battles.zip
+            TA-COOP-Browser-Battles.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish the release
+        if: steps.version.outputs.released != 'yes'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" TA-COOP-Browser-Battles.exe TA-COOP-Browser-Battles.zip \
+            --target "$GITHUB_SHA" --title "TA-COOP $TAG" \
+            --notes "Total Annihilation in the browser, on the original engine. Run TA-COOP-Browser-Battles.exe on Windows and choose your own Total Annihilation folder; game files are not included. A build that is already installed offers this version from its window."

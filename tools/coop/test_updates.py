@@ -4,6 +4,7 @@
 
 import hashlib
 import io
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -54,3 +55,35 @@ class UpdateTests(unittest.TestCase):
                 updates, "urlopen", return_value=io.BytesIO(bad)
             ), self.assertRaises(ValueError):
                 updates.download(update, folder, lambda n: None)
+
+    def test_another_download_of_the_release(self):
+        name = "TA-COOP-Browser-Battles.exe"
+        with self.assertRaises(ValueError):
+            updates.available(self.release, "v0.0.0", name)
+        url = f"https://github.com/{updates.REPO}/releases/download/v1.10.0/{name}"
+        self.release["assets"].append(
+            dict(self.asset, name=name, browser_download_url=url)
+        )
+        update = updates.available(self.release, "v0.0.0", name)
+        self.assertEqual(update[:2], ("v1.10.0", url))
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            updates, "urlopen", return_value=io.BytesIO(self.data)
+        ):
+            path = updates.download(update, folder, lambda n: None, name)
+            self.assertEqual(path.name, name)
+
+    def test_the_new_program_takes_the_running_ones_place(self):
+        with tempfile.TemporaryDirectory() as folder:
+            running = Path(folder) / "game.exe"
+            new = Path(folder) / "download" / "game.exe"
+            new.parent.mkdir()
+            running.write_bytes(b"old")
+            new.write_bytes(b"new")
+            self.assertEqual(updates.replace_running(new, running), running)
+            self.assertEqual(running.read_bytes(), b"new")
+            self.assertEqual((Path(folder) / "game.exe.old").read_bytes(), b"old")
+            self.assertTrue(updates.clear_replaced(running))
+            self.assertFalse(updates.clear_replaced(running))
+            self.assertEqual(
+                sorted(p.name for p in Path(folder).iterdir()), ["download", "game.exe"]
+            )
