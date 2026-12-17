@@ -1122,8 +1122,12 @@ const taHud = (() => {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(
       fogPicture,
-      (0 - v.x) * v.scale + ctx.canvas.width / 2 - (cellX * v.scale) / 2,
-      (0 - v.y) * v.scale + ctx.canvas.height / 2 - (cellY * v.scale) / 2,
+      (0 - v.x) * v.scale +
+        (v.width ?? ctx.canvas.width) / 2 -
+        (cellX * v.scale) / 2,
+      (0 - v.y) * v.scale +
+        (v.height ?? ctx.canvas.height) / 2 -
+        (cellY * v.scale) / 2,
       width * cellX * v.scale,
       height * cellY * v.scale,
     );
@@ -1145,8 +1149,8 @@ const taHud = (() => {
     if (!sim.radar) return;
     for (const u of sim.units) {
       if (sim.visible(u, i) || !sim.radar(u, i)) continue;
-      const x = (u.x - v.x) * v.scale + ctx.canvas.width / 2,
-        y = (u.y - v.y) * v.scale + ctx.canvas.height / 2;
+      const x = (u.x - v.x) * v.scale + (v.width ?? ctx.canvas.width) / 2,
+        y = (u.y - v.y) * v.scale + (v.height ?? ctx.canvas.height) / 2;
       ctx.fillStyle = play.colour(u.i);
       ctx.strokeStyle = "#000";
       ctx.beginPath();
