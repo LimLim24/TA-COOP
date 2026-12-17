@@ -19,13 +19,18 @@ room starts it this way (start()).
 
 import argparse
 import functools
+import hmac
 import http.server
 import json
 import re
 import shutil
+import sys
 import threading
 from pathlib import Path
 from urllib.parse import unquote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import page_network  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
 SITE = ROOT / "build-web" / "engine-app" / "site"
@@ -57,6 +62,37 @@ def game_files(folder):
     return found
 
 
+class Access:
+    """Who may use a server that is reached from outside this computer.
+
+    invites maps a link's secret to its seat, "host" or "guest". A browser
+    that opens /?k=SECRET is given the secret as a cookie and sent to the
+    page; every other request must carry the cookie. hosts are the names the
+    server answers to besides this computer's own (the Tailscale name).
+    Without invites the server is for this computer alone, as before.
+    """
+
+    COOKIE = "oa_seat"
+
+    def __init__(self, invites=None, hosts=()):
+        self.invites = dict(invites or {})
+        self.hosts = set(hosts)
+
+    def seat_for(self, secret):
+        for known, seat in self.invites.items():
+            if secret and hmac.compare_digest(known.encode(), secret.encode()):
+                return seat
+        return None
+
+    def seat_of(self, headers):
+        """The seat a request's cookie names, None without a valid one."""
+        for part in (headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == self.COOKIE:
+                return self.seat_for(value)
+        return None
+
+
 class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
     """Static files with the isolation headers, never cached."""
 
@@ -67,8 +103,10 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         ".data": "application/octet-stream",
     }
 
-    def __init__(self, *args, offered=None, **kwargs):
+    def __init__(self, *args, offered=None, network=None, access=None, **kwargs):
         self.offered = offered or {}
+        self.network = network
+        self.access = access or Access()
         super().__init__(*args, **kwargs)
 
     def end_headers(self):
@@ -79,8 +117,34 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def _host_allowed(self):
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-        return host in ("127.0.0.1", "localhost")
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+        return host in ("127.0.0.1", "localhost") or host in self.access.hosts
+
+    def _seat(self):
+        """This request's seat: "solo" on a server without invitations."""
+        if not self.access.invites:
+            return "solo"
+        return self.access.seat_of(self.headers)
+
+    def _enter(self):
+        """Answer /?k=SECRET: keep a valid secret as a cookie and go to the page."""
+        query = self.path.partition("?")[2]
+        secret = next(
+            (part[2:] for part in query.split("&") if part.startswith("k=")), ""
+        )
+        if self.access.seat_for(secret) is None:
+            self.send_error(403, "This link is not an invitation to this game.")
+            return
+        local = (self.headers.get("Host") or "").startswith(("127.0.0.1", "localhost"))
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header(
+            "Set-Cookie",
+            f"{Access.COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict"
+            + ("" if local else "; Secure"),
+        )
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self):
         if not self._host_allowed():
@@ -90,6 +154,24 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         # visit is never confirmed by date, which an older build may share.
         del self.headers["If-Modified-Since"]
         path = unquote(self.path.split("?", 1)[0])
+        if self.access.invites and path == "/" and "k=" in self.path:
+            self._enter()
+            return
+        seat = self._seat()
+        if seat is None:
+            self.send_error(403, "Open the link the host sent you.")
+            return
+        if path == "/seat.json":
+            body = json.dumps({"seat": seat}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/net" and self.network is not None:
+            self.network.serve(self, host=seat == "host")
+            return
         if path == "/game-files.json" and self.offered:
             files = [
                 {"name": name, "size": source.stat().st_size}
@@ -117,7 +199,7 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_HEAD(self):
-        if not self._host_allowed():
+        if not self._host_allowed() or self._seat() is None:
             self.send_error(403)
             return
         super().do_HEAD()
@@ -126,12 +208,22 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def make_server(site, port, game_dir=None):
-    """A server for site on 127.0.0.1; port 0 takes a free one."""
+def make_server(site, port, game_dir=None, access=None):
+    """A server for site on 127.0.0.1; port 0 takes a free one.
+
+    It listens on this computer alone either way: with invitations (access)
+    it is a Tailscale link on this computer that carries the others to it.
+    """
     handler = functools.partial(
-        IsolatedHandler, directory=str(site), offered=game_files(game_dir)
+        IsolatedHandler,
+        directory=str(site),
+        offered=game_files(game_dir),
+        network=page_network.Relay(),
+        access=access,
     )
-    return http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.daemon_threads = True
+    return server
 
 
 def built(site=SITE):
@@ -139,7 +231,7 @@ def built(site=SITE):
     return (Path(site) / "open-annihilation.wasm").is_file()
 
 
-def start(game_dir, site=SITE, port=ROOM_PORT):
+def start(game_dir, site=SITE, port=ROOM_PORT, access=None):
     """Serve the game over game_dir in a thread; returns (server, address).
 
     Takes ROOM_PORT, where the browser keeps what it copied on the last
@@ -152,9 +244,9 @@ def start(game_dir, site=SITE, port=ROOM_PORT):
             "(tools/coop/web/engine-app/build.sh)."
         )
     try:
-        server = make_server(site, port, game_dir)
+        server = make_server(site, port, game_dir, access)
     except OSError:
-        server = make_server(site, 0, game_dir)
+        server = make_server(site, 0, game_dir, access)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/"
 

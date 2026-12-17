@@ -581,6 +581,318 @@ function keepUserFolder(FS, known) {
   window.oaSaveUserFolder = save;
 }
 
+// The pages' network. A page has no sockets of the kind the game's network
+// play uses, so the game built for the browser (web_sockets.cpp) calls
+// these in their place, and they carry its datagrams and connections
+// through this page's server (page_network.py) to the other pages playing.
+// Answers below zero are web_sockets.cpp's: again, in use, refused, reset,
+// bad socket, in progress, not connected.
+const NET = {
+  AGAIN: -1,
+  IN_USE: -2,
+  REFUSED: -3,
+  RESET: -4,
+  BAD: -5,
+  IN_PROGRESS: -6,
+  NOT_CONNECTED: -7,
+};
+function openNetwork() {
+  return new Promise((resolve) => {
+    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+    let link;
+    try {
+      link = new WebSocket(`${scheme}//${location.host}/net`);
+    } catch {
+      resolve(null);
+      return;
+    }
+    link.binaryType = "arraybuffer";
+    // ?nettrace keeps a line per message in window.oaNetTrace, for checks.
+    const tracing = params.has("nettrace");
+    if (tracing) window.oaNetTrace = [];
+    const trace = (way, bytes) => {
+      if (!tracing || window.oaNetTrace.length > 4000) return;
+      const head = [...bytes.subarray(0, 14)].map((b) =>
+        b.toString(16).padStart(2, "0"),
+      );
+      window.oaNetTrace.push(
+        `${(performance.now() / 1000).toFixed(1)} ${way} op=${bytes[0]} len=${bytes.length} ${head.join("")}`,
+      );
+    };
+    const sockets = new Map();
+    const links = new Map(); // a connection's number on the relay -> its socket
+    const ports = { 0: new Set(), 1: new Set() }; // bound, by datagram or stream
+    let nextFd = 1000;
+    let nextLink = 1;
+    let nextPort = 49152;
+    // A message: its operation, then byte arrays and the numbers u16 and
+    // u32 make, big-endian.
+    const u16 = (value) => ({ value, size: 2 });
+    const u32 = (value) => ({ value, size: 4 });
+    const pack = (op, ...parts) => {
+      const size = parts.reduce(
+        (sum, part) => sum + (part.size ?? part.length),
+        1,
+      );
+      const out = new Uint8Array(size);
+      const view = new DataView(out.buffer);
+      out[0] = op;
+      let at = 1;
+      for (const part of parts) {
+        if (part.size === 2) view.setUint16(at, part.value);
+        else if (part.size === 4) view.setUint32(at, part.value);
+        else out.set(part, at);
+        at += part.size ?? part.length;
+      }
+      trace("out", out);
+      link.send(out);
+    };
+    const freePort = (kind) => {
+      for (let tries = 0; tries < 16000; tries++) {
+        const port = nextPort;
+        nextPort = nextPort >= 65000 ? 49152 : nextPort + 1;
+        if (!ports[kind].has(port)) return port;
+      }
+      return 0;
+    };
+    const claim = (socket, port) => {
+      const kind = socket.stream ? 1 : 0;
+      if (!port) port = freePort(kind);
+      if (!port || ports[kind].has(port)) return false;
+      ports[kind].add(port);
+      socket.port = port;
+      if (!socket.stream) pack(1, u16(port));
+      return true;
+    };
+    const net = {
+      ip: null,
+      open(stream) {
+        if (link.readyState !== WebSocket.OPEN) return NET.BAD;
+        const fd = nextFd++;
+        sockets.set(fd, {
+          stream: !!stream,
+          port: 0,
+          state: "new", // new, listening, connecting, connected, refused, closed
+          queue: [], // bytes received, or datagrams
+          waiting: [], // accepted sockets not yet taken
+          link: 0,
+          peer: null,
+          ended: false, // the other end closed
+        });
+        return fd;
+      },
+      bind(fd, ip, port) {
+        const socket = sockets.get(fd);
+        if (!socket) return NET.BAD;
+        return claim(socket, port) ? 0 : NET.IN_USE;
+      },
+      listen(fd) {
+        const socket = sockets.get(fd);
+        if (!socket || !socket.stream) return NET.BAD;
+        if (!socket.port && !claim(socket, 0)) return NET.IN_USE;
+        socket.state = "listening";
+        pack(3, u16(socket.port));
+        return 0;
+      },
+      accept(fd) {
+        const socket = sockets.get(fd);
+        if (!socket) return NET.BAD;
+        return socket.waiting.length ? socket.waiting.shift() : NET.AGAIN;
+      },
+      connect(fd, ip, port) {
+        const socket = sockets.get(fd);
+        if (!socket || !socket.stream) return NET.BAD;
+        if (socket.state === "connected") return 0;
+        if (socket.state === "connecting") return NET.IN_PROGRESS;
+        if (socket.state === "refused") return NET.REFUSED;
+        if (!socket.port && !claim(socket, 0)) return NET.IN_USE;
+        socket.state = "connecting";
+        socket.link = nextLink++;
+        socket.peer = { ip, port };
+        links.set(socket.link, socket);
+        pack(4, u32(socket.link), ip, u16(port), u16(socket.port));
+        return NET.IN_PROGRESS;
+      },
+      send(fd, data) {
+        const socket = sockets.get(fd);
+        if (!socket) return NET.BAD;
+        if (socket.state === "connecting") return NET.AGAIN;
+        if (socket.state !== "connected") return NET.NOT_CONNECTED;
+        if (socket.ended) return NET.RESET;
+        pack(5, u32(socket.link), data);
+        return data.length;
+      },
+      recv(fd, most) {
+        const socket = sockets.get(fd);
+        if (!socket) return NET.BAD;
+        if (!socket.queue.length) {
+          if (socket.ended) return 0;
+          return socket.state === "connected" ? NET.AGAIN : NET.NOT_CONNECTED;
+        }
+        const first = socket.queue[0];
+        if (first.length <= most) {
+          socket.queue.shift();
+          return first;
+        }
+        socket.queue[0] = first.subarray(most);
+        return first.subarray(0, most);
+      },
+      sendto(fd, data, ip, port) {
+        const socket = sockets.get(fd);
+        if (!socket || socket.stream) return NET.BAD;
+        if (!socket.port && !claim(socket, 0)) return NET.IN_USE;
+        pack(2, ip, u16(port), u16(socket.port), data);
+        return data.length;
+      },
+      recvfrom(fd, most) {
+        const socket = sockets.get(fd);
+        if (!socket || socket.stream) return NET.BAD;
+        const got = socket.queue.shift();
+        if (!got) return NET.AGAIN;
+        // What does not fit is lost, as a datagram's is.
+        return { ...got, data: got.data.subarray(0, most) };
+      },
+      // 1 readable, 2 writable, 4 failed, 8 not a socket.
+      state(fd) {
+        const socket = sockets.get(fd);
+        if (!socket) return 8;
+        if (!socket.stream) return (socket.queue.length ? 1 : 0) | 2;
+        if (socket.state === "listening") return socket.waiting.length ? 1 : 0;
+        if (socket.state === "refused") return 2 | 4;
+        if (socket.state !== "connected") return 0;
+        return (socket.queue.length || socket.ended ? 1 : 0) | 2;
+      },
+      error(fd) {
+        const socket = sockets.get(fd);
+        if (!socket) return NET.BAD;
+        return socket.state === "refused" ? NET.REFUSED : 0;
+      },
+      name(fd, peer) {
+        const socket = sockets.get(fd);
+        if (!socket) return NET.BAD;
+        if (peer) return socket.peer ?? NET.NOT_CONNECTED;
+        return { ip: net.ip, port: socket.port };
+      },
+      close(fd) {
+        const socket = sockets.get(fd);
+        if (!socket) return NET.BAD;
+        sockets.delete(fd);
+        for (const waiting of socket.waiting) net.close(waiting);
+        if (socket.link) {
+          links.delete(socket.link);
+          if (link.readyState === WebSocket.OPEN) pack(6, u32(socket.link));
+        }
+        // An accepted socket shares its listener's port, which stays bound.
+        if (socket.port && !socket.accepted) {
+          ports[socket.stream ? 1 : 0].delete(socket.port);
+          const open = link.readyState === WebSocket.OPEN;
+          if (open && (socket.state === "listening" || !socket.stream))
+            pack(9, [socket.stream ? 3 : 1], u16(socket.port));
+        }
+        return 0;
+      },
+    };
+    link.onmessage = (event) => {
+      const data = new Uint8Array(event.data);
+      trace("in", data);
+      const view = new DataView(event.data);
+      const op = data[0];
+      if (op === 0) {
+        net.ip = data.slice(1, 5);
+        note(`page: on the pages' network as ${net.ip.join(".")}`);
+        resolve(net);
+      } else if (op === 2) {
+        const port = view.getUint16(7);
+        for (const socket of sockets.values())
+          if (
+            !socket.stream &&
+            socket.port === port &&
+            socket.queue.length < 512
+          )
+            socket.queue.push({
+              ip: data.slice(1, 5),
+              port: view.getUint16(5),
+              data: data.slice(9),
+            });
+      } else if (op === 4 || op === 7) {
+        const socket = links.get(view.getUint32(1));
+        if (socket) socket.state = op === 4 ? "connected" : "refused";
+        if (socket && op === 7) links.delete(socket.link);
+      } else if (op === 8) {
+        const port = view.getUint16(5);
+        const listener = [...sockets.values()].find(
+          (socket) => socket.state === "listening" && socket.port === port,
+        );
+        const number = view.getUint32(1);
+        if (!listener) {
+          pack(6, u32(number));
+          return;
+        }
+        const fd = nextFd++;
+        const accepted = {
+          stream: true,
+          port,
+          accepted: true,
+          state: "connected",
+          queue: [],
+          waiting: [],
+          link: number,
+          peer: { ip: data.slice(7, 11), port: view.getUint16(11) },
+          ended: false,
+        };
+        sockets.set(fd, accepted);
+        links.set(number, accepted);
+        listener.waiting.push(fd);
+      } else if (op === 5) {
+        const socket = links.get(view.getUint32(1));
+        if (socket) socket.queue.push(data.slice(5));
+      } else if (op === 6) {
+        const socket = links.get(view.getUint32(1));
+        if (socket) socket.ended = true;
+      }
+    };
+    link.onclose = () => {
+      for (const socket of sockets.values())
+        if (socket.stream) socket.ended = true;
+      resolve(null);
+    };
+    link.onerror = () => resolve(null);
+  });
+}
+
+// This browser's seat in the game the server offers: "solo" on this
+// computer alone, or "host" or "guest" in an invited game (serve.py).
+let seat = "solo";
+async function findSeat() {
+  try {
+    const answer = await (
+      await fetch("seat.json", { cache: "no-store" })
+    ).json();
+    if (answer.seat === "host" || answer.seat === "guest") seat = answer.seat;
+  } catch {}
+  if (seat === "solo") return;
+  $("seattext").textContent =
+    seat === "host"
+      ? "You are hosting. Play opens the battle room; your friend joins it there."
+      : "You are joining. Play takes you to the host's battle room.";
+  let kept = "";
+  try {
+    kept = localStorage.getItem("oa-player-name") || "";
+  } catch {}
+  $("name").value = kept || (seat === "host" ? "Host" : "Guest");
+  $("seat").hidden = false;
+}
+
+// The name the battle room shows: at most 16 characters, as the game allows.
+function playerName() {
+  const typed = $("name").value.replace(/\s+/g, " ").trim().slice(0, 16);
+  const name = typed || (seat === "host" ? "Host" : "Guest");
+  try {
+    localStorage.setItem("oa-player-name", name);
+  } catch {}
+  return name;
+}
+
 async function play() {
   $("play").disabled = true;
   if ($("fullscreen").checked && !params.has("autoplay")) {
@@ -633,7 +945,21 @@ async function play() {
       );
       const userFiles = await restoreUserFolder(FS);
       keepUserFolder(FS, userFiles);
+      // Before the game looks for its network: none (a server without the
+      // relay, or one that is full) leaves single player as it was.
+      globalThis.oaNet = await openNetwork();
+      if (!globalThis.oaNet)
+        note("page: no pages' network; single player only");
       const args = ["--game-dir", GAME_DIR];
+      // An invited game goes straight to the battle room: the host's page
+      // makes the game and a guest's joins it at the host's address on the
+      // pages' network, where the relay always puts the host first.
+      if (seat !== "solo" && globalThis.oaNet) {
+        const name = playerName();
+        if (seat === "host") args.push("--host", "--game-name", "TA-COOP");
+        else args.push("--join", "10.77.0.1");
+        args.push("--player-name", name);
+      }
       args.push("--skip-intro", ...extra);
       note(`page: open-annihilation ${args.join(" ")}`);
       $("start").hidden = true;
@@ -669,6 +995,7 @@ $("forget").addEventListener("click", forget);
   }
   if (!document.createElement("canvas").getContext("webgl2"))
     note("page: no WebGL 2 here; the game draws with SDL's software renderer");
+  await findSeat();
   await keepOffered();
   const kept = await refresh();
   window.oaState = "ready";

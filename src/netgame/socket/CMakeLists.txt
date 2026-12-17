@@ -6,3 +6,6 @@
 # socket functions. The system library they need on Windows is linked where
 # oa-netgame is defined, as every link of a target is.
 target_sources(oa-netgame PRIVATE socket_host.cpp overlay_route.cpp)
+if(EMSCRIPTEN)
+  target_sources(oa-netgame PRIVATE web_sockets.cpp)
+endif()
