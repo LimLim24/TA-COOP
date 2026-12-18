@@ -16,7 +16,7 @@ import updates
 
 # The window and what starts the game's server: never tests, checks or game
 # data.
-RUNTIME = ("room.py", "room_window.py", "README.md")
+RUNTIME = ("room.py", "room_window.py", "game_look.py", "README.md")
 
 # The engine app's build (engine-app/build.sh) and the page files its build
 # copies beside them, where engine-app/serve.py serves them.
@@ -107,7 +107,8 @@ The link needs Tailscale on this computer only (tailscale.com); on first
 use the window shows Tailscale's approval page. Without Tailscale the game
 still plays on this computer. Anyone with the link and the password can
 download your game files, so share them only with the people you play
-with. The password stays the same each time. Stop the server ends it.
+with. The password is new each time the server starts. Stop the server
+ends it.
 
 Game files are not included. Source and licence information:
 https://github.com/LimLim24/TA-COOP/tree/main

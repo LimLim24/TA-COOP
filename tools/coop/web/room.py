@@ -103,30 +103,24 @@ WORDS = (
 
 
 def new_password():
-    """A password like Storm-Ridge-482: about 22 bits, behind a limit on guesses."""
+    """A password like Storm-Ridge-482, from the system's own source of chance.
+
+    `secrets` draws on the operating system's generator (on Windows, the one
+    its own cryptography uses), so nothing in this file or about this
+    computer predicts it. About 22 bits, behind a limit on guesses.
+    """
     first, second = (secrets.choice(WORDS).capitalize() for _ in range(2))
     return f"{first}-{second}-{secrets.randbelow(900) + 100}"
 
 
-def kept_password():
-    """This computer's password, made once and kept, so a friend's stays good."""
+def forget_kept_password():
+    """Remove the password an earlier version kept between runs."""
     root = os.getenv("LOCALAPPDATA")
-    path = Path(root) / "TA-COOP" / "password.txt" if root else None
     try:
-        if path:
-            kept = path.read_text(encoding="utf8").strip()
-            if re.fullmatch(r"[A-Za-z]+-[A-Za-z]+-[0-9]{3}", kept):
-                return kept
+        if root:
+            (Path(root) / "TA-COOP" / "password.txt").unlink()
     except OSError:
         pass
-    password = new_password()
-    try:
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(password, encoding="utf8")
-    except OSError:
-        pass
-    return password
 
 
 class Room:
@@ -149,7 +143,10 @@ class Room:
         import serve as engine_app
 
         site = self.engine_app or engine_app.SITE
-        password = self.password or kept_password()
+        # A new password each time the server starts: one given out before
+        # stops working when the server stops.
+        password = self.password or new_password()
+        forget_kept_password()
         # This computer's own browser is signed in by a key in its address,
         # good for this run alone.
         access = engine_app.Access(password, local_key=secrets.token_urlsafe(24))

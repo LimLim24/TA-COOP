@@ -9,6 +9,7 @@ runs the engine itself.
 | [engine-app](engine-app/README.md) | The game page, the engine's browser build (`build.sh`), the server that gives the page its isolation headers and the player's game folder (`serve.py`), the relay between the pages of one game (`page_network.py`), and the check that plays it in Chrome (`check.py`). |
 | `room.py`                          | Starts `engine-app/serve.py` over the folder the host chose.                                                                                                                                                                                                             |
 | `room_window.py`                   | The host's window: choose the folder, start the server, hand out the link and the password. Run it alone for a preview of each screen: `python room_window.py [setup\|starting\|running]`.                                                                               |
+| `game_look.py`                     | Draws that window with the menu art of the chosen game folder: logo, boxes, pipes, buttons and lettering, read from the player's own archives each time. A folder without that art leaves the window plain. No art is kept here or in the package.                       |
 | `package_room.py`                  | The Windows ZIP: the window, the game's build and a portable Python. No game data.                                                                                                                                                                                       |
 | `battle_room.nsi`                  | Wraps the ZIP's files into the single EXE.                                                                                                                                                                                                                               |
 | `check_windows.py`                 | On Windows, starts the package from its script and from the EXE and checks the window opens and closes cleanly.                                                                                                                                                          |
@@ -62,7 +63,9 @@ limited, and a session is kept in a cookie. This computer's own browser is
 signed in by a key in its address, good at 127.0.0.1 alone. A Tailscale
 Funnel carries the others to the server, which still listens on this
 computer alone; without Tailscale it serves this computer only. The
-password is made once and kept beside the remembered folder.
+password is new each time the server starts, made from the operating
+system's own source of chance (`secrets`), so one given out before stops
+working when the server stops.
 
 On the page, Play alone starts the game at its menu. Host a multiplayer
 game starts it with `--host` and tells the relay the host's name; the other

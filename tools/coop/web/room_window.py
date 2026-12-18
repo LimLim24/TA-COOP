@@ -4,8 +4,10 @@
 
 One window with no console (a windowed Python has none) and three screens:
 set up, starting, and running, where the link and the password are shown
-for the people who will play. It is drawn as dark steel panels with bevelled
-edges, in the manner of the game's own menus; none of it is the game's art.
+for the people who will play. Where the chosen folder holds the game's menu
+art the window is drawn with it (game_look.py): the game's logo, boxes, pipes,
+buttons and lettering, read from the player's own files. Otherwise it is drawn
+plain, as dark steel panels with bevelled edges.
 
 Run it alone for a preview of a screen:
     python room_window.py [setup|starting|running]
@@ -38,6 +40,8 @@ from tkinter import font as tkfont
 from tkinter import messagebox
 import queue
 
+import game_look
+
 # Dark steel, pale blue lettering and one bright colour for what to press.
 PAGE = "#05070a"
 PANEL = "#1d2731"
@@ -53,6 +57,13 @@ AMBER = "#ffcf7a"
 ALERT = "#ffb199"
 
 ADDRESS = re.compile(r"https://[^\s]+")
+
+# What the game's look says under the link and the password while the
+# server runs.
+RUNNING_NOTE = (
+    "Click the link or the password to copy it. "
+    "Share them only with the people you play with."
+)
 
 # The packaged build's version (package_room.py writes version.txt at the
 # package's root) and the release download that replaces it. A checkout has
@@ -115,13 +126,12 @@ class RoomWindow:
         pick = lambda names: next((n for n in names if n in families), names[-1])
         self.sans = pick(("Trebuchet MS", "Segoe UI", "DejaVu Sans", "Helvetica"))
         self.mono = pick(("Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier"))
-        self.root.minsize(self.px(600), self.px(470))
         self.root.protocol("WM_DELETE_WINDOW", self.close)
-        self._frame()
-        self.show_setup()
-        self.root.after(100, self._drain)
         self.update = None  # (tag, url, size, sha256) of a newer release
         self.updating = False
+        self._dress(game_look.load(self.folder) if self.folder else None)
+        self.show_setup()
+        self.root.after(100, self._drain)
         if look_for_update:
             self._look_for_update()
 
@@ -141,7 +151,165 @@ class RoomWindow:
     def font(self, size, weight="normal", mono=False):
         return (self.mono if mono else self.sans, size, weight)
 
-    # The parts every screen is made of.
+    # The window in the game's own menu art, where the chosen folder has it:
+    # one picture, drawn afresh whenever what it shows changes, and clicked
+    # where its boxes and buttons are.
+
+    def _dress(self, look):
+        """Build the window's parts: the game's look where there is one, else the plain one."""
+        for child in self.root.winfo_children():
+            child.destroy()
+        self.look = look
+        if look is None:
+            self.root.resizable(True, True)
+            self.root.minsize(self.px(600), self.px(470))
+            self._frame()
+            self._show_version()
+            return
+        # The picture is shown at a whole multiple of its size, the largest
+        # the screen has room for, so that its lettering stays sharp.
+        self.zoom = max(
+            1,
+            min(
+                self.root.winfo_screenwidth() * 9 // 10 // game_look.WIDTH,
+                self.root.winfo_screenheight() * 8 // 10 // game_look.HEIGHT,
+            ),
+        )
+        width, height = game_look.WIDTH * self.zoom, game_look.HEIGHT * self.zoom
+        self.root.minsize(width, height)
+        self.root.geometry(f"{width}x{height}")
+        self.root.resizable(False, False)
+        self.canvas = tk.Canvas(
+            self.root, width=width, height=height, bg=PAGE, bd=0, highlightthickness=0
+        )
+        self.canvas.pack()
+        self.shown = self.canvas.create_image(0, 0, anchor="nw")
+        self.screen, self.note, self.foot = "setup", "", None
+        self.approval = None  # Tailscale's first-time approval page, once it is named
+        self.pressed = None  # the button held down
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.canvas.bind("<Motion>", self._hover)
+        self._show_version()
+
+    def _parts(self):
+        """What the picture shows now: the boxes' values, the buttons, and what each click does."""
+        rows = dict(self.room["rows"]) if self.screen == "running" else {}
+        boxes = [
+            ("Game Folder", self.folder or "No folder chosen", True),
+            ("Link To Play", rows.get("Link", ""), False),
+            ("Password", rows.get("Password", ""), False),
+        ]
+        if self.screen == "setup":
+            state = "Server stopped"
+            buttons = [
+                ("START SERVER", "red" if self.folder else "greyed", self._open),
+                ("CHOOSE FOLDER", "raised", self._choose),
+            ]
+            clicks = [self._choose, None, None]
+        elif self.screen == "starting":
+            state = "Starting"
+            address = self.approval
+            buttons = [
+                ("CANCEL", "raised", self.close),
+                address
+                and ("APPROVE LINK", "raised", lambda: webbrowser.open(address)),
+            ]
+            clicks = [None, None, None]
+        else:
+            state = "Server running"
+            room = self.room
+            buttons = [
+                ("PLAY HERE", "raised", lambda: webbrowser.open(room["open"])),
+                ("STOP SERVER", "green", self.close),
+            ]
+            clicks = [None] + [
+                (
+                    (lambda label=label: self._copy_value(label, rows[label]))
+                    if label in rows
+                    else None
+                )
+                for label in ("Link", "Password")
+            ]
+        return boxes, buttons, clicks, self.foot or f"{VERSION}    {state}"
+
+    def _paint(self):
+        boxes, buttons, _, foot = self._parts()
+        faces = [
+            button
+            and (
+                button[0],
+                (
+                    "pressed"
+                    if index == self.pressed and button[1] == "raised"
+                    else button[1]
+                ),
+            )
+            for index, button in enumerate(buttons)
+        ]
+        picture = self.look.picture(boxes, faces, self.note, foot)
+        image = tk.PhotoImage(master=self.root, data=picture.ppm(), format="ppm")
+        if self.zoom > 1:
+            image = image.zoom(self.zoom)
+        self.canvas.itemconfigure(self.shown, image=image)
+        self.image = image  # Tk shows a picture only while Python keeps it
+
+    def _under(self, event):
+        """What is at the pointer: ("button", index), ("box", index), ("foot", 0) or None."""
+        x, y = event.x // self.zoom, event.y // self.zoom
+        inside = lambda box: box[0] <= x < box[2] and box[1] <= y < box[3]
+        _, buttons, clicks, _ = self._parts()
+        for index, box in enumerate(game_look.BUTTONS):
+            if inside(box) and buttons[index] and buttons[index][1] != "greyed":
+                return "button", index
+        for index, box in enumerate(game_look.BOXES):
+            if inside(box) and clicks[index]:
+                return "box", index
+        if self.update and x < game_look.WIDTH // 2 and y >= game_look.FOOT_AT[1] - 4:
+            return "foot", 0
+        return None
+
+    def _hover(self, event):
+        self.canvas.configure(cursor="hand2" if self._under(event) else "")
+
+    def _press(self, event):
+        under = self._under(event)
+        if under and under[0] == "button":
+            self.pressed = under[1]
+            self._paint()
+
+    def _release(self, event):
+        under, held, self.pressed = self._under(event), self.pressed, None
+        if held is not None:
+            self._paint()
+        if not under or (under[0] == "button") != (held is not None):
+            return
+        _, buttons, clicks, _ = self._parts()
+        if under[0] == "button" and under[1] == held:
+            buttons[held][2]()
+        elif under[0] == "box":
+            clicks[under[1]]()
+        elif under[0] == "foot":
+            self._update_clicked()
+
+    def _copy_value(self, label, value):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(value)
+        usual, self.note = self.note, f"Copied the {label.lower()}."
+        self._paint()
+
+        def restore():
+            if (
+                self.look
+                and self.screen == "running"
+                and self.note.startswith("Copied")
+            ):
+                self.note = usual if not usual.startswith("Copied") else RUNNING_NOTE
+                self._paint()
+
+        self.root.after(1400, restore)
+
+    # The parts every screen of the plain look is made of.
 
     def _frame(self):
         outer = tk.Frame(self.root, bg=PAGE)
@@ -257,6 +425,24 @@ class RoomWindow:
     # Set up: the folder, and one way to play.
 
     def show_setup(self, problem=""):
+        if self.look:
+            self.screen = "setup"
+            self.note = problem or (
+                "Start the server to get a link and a password for the people you play with."
+                if self.folder
+                else "Choose your Total Annihilation folder, then start the server."
+            )
+            self._paint()
+            # The picture has room for two lines; a longer problem is shown whole.
+            if (
+                problem
+                and len(self.look.small.wrapped(problem, game_look.NOTE_WIDTH, 99)) > 2
+            ):
+                self.root.after(
+                    50,
+                    lambda: messagebox.showerror("TA-COOP", problem, parent=self.root),
+                )
+            return
         self._clear()
         self._status("Stopped")
         self._heading(
@@ -299,8 +485,17 @@ class RoomWindow:
             title="Choose your Total Annihilation folder",
             initialdir=self.folder or None,
         )
-        if picked:
-            self.folder = picked
+        if not picked:
+            return
+        self.folder = picked
+        # The new folder's own art dresses the window; a folder without it
+        # leaves the window as it is.
+        look = game_look.load(picked)
+        if look:
+            self._dress(look)
+        if self.look:
+            self.show_setup()
+        else:
             self.folder_label.configure(text=picked, fg=TEXT)
             self.problem.configure(text="")
             self.play.configure(state="normal")
@@ -334,6 +529,11 @@ class RoomWindow:
     # Starting: what is happening, and anything Tailscale asks for.
 
     def show_starting(self):
+        if self.look:
+            self.screen, self.approval = "starting", None
+            self.note = "Reading the game files and starting the link."
+            self._paint()
+            return
         self._clear()
         self._status("Starting", AMBER)
         self._heading(
@@ -367,6 +567,18 @@ class RoomWindow:
         )
 
     def _say(self, line):
+        if self.look:
+            if self.screen != "starting" or not line.strip():
+                return
+            self.note = line.strip()
+            found = ADDRESS.search(line)
+            if found and "login.tailscale.com" in found.group(0):
+                self.approval = found.group(0)
+                self.note = (
+                    "Tailscale asks for a first-time approval: press Approve Link."
+                )
+            self._paint()
+            return
         log = getattr(self, "log", None)
         if not log or not log.winfo_exists():
             return
@@ -382,6 +594,14 @@ class RoomWindow:
 
     def show_running(self, room):
         self.room = room
+        if self.look:
+            self.screen = "running"
+            rows = dict(room["rows"])
+            self.note = RUNNING_NOTE if "Password" in rows else room.get("note", "")
+            self._paint()
+            self.root.after(1000, self._watch)
+            webbrowser.open(room["open"])
+            return
         self._clear()
         self._status("Server running", CYAN)
         self._heading("Server running", room.get("note", ""))
@@ -439,7 +659,11 @@ class RoomWindow:
                     self.update = value
                     self._show_version()
                 elif kind == "updating":
-                    self.version_label.configure(text=value, fg=MUTED, cursor="")
+                    if self.look:
+                        self.foot = value.replace("·", "-")
+                        self._paint()
+                    else:
+                        self.version_label.configure(text=value, fg=MUTED, cursor="")
                 elif kind == "updated":
                     self._restart_into(value)
                 elif kind == "update failed":
@@ -477,7 +701,13 @@ class RoomWindow:
         threading.Thread(target=look, daemon=True).start()
 
     def _show_version(self):
-        if self.update:
+        if self.look:
+            self.foot = (
+                self.update
+                and f"{VERSION}  -  click here to update to {self.update[0]}"
+            )
+            self._paint()
+        elif self.update:
             self.version_label.configure(
                 text=f"{VERSION}  ·  Update to {self.update[0]}  →",
                 fg=CYAN,
