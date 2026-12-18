@@ -33,12 +33,13 @@ are to reach it.
    [latest release](https://github.com/LimLim24/TA-COOP/releases/latest).
 2. Double-click it. Windows may warn that it is unsigned: choose **More
    info**, then **Run anyway**.
-3. Choose your Total Annihilation folder. It is remembered for next time.
+3. Choose your Total Annihilation folder. It is remembered for next time,
+   and the window is then drawn with your game's own menu art.
 4. Press **Start the server**. On first use the window shows Tailscale's
    approval page.
 5. The window shows a **link** and a **password**. Give both to the people
    you are playing with, and only to them: with these they can download
-   your game files. The password stays the same each time.
+   your game files. The password is new each time the server starts.
 
 Leave the window open while anyone plays. **Stop the server** ends it.
 Without Tailscale the game still plays on the server itself.

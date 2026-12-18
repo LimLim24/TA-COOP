@@ -192,6 +192,46 @@ class RoomTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "build.sh"):
             host.start(str(self.game), lambda line: None)
 
+    def test_each_start_gives_a_new_password_and_none_is_kept(self):
+        import room
+
+        class Link:
+            def poll(self):
+                return None
+
+            def terminate(self):
+                pass
+
+            def wait(self, timeout=None):
+                return 0
+
+        kept = Path(self.site.parent) / "TA-COOP" / "password.txt"
+        kept.parent.mkdir()
+        kept.write_text("Old-Password-123")
+        before = os.environ.get("LOCALAPPDATA")
+        os.environ["LOCALAPPDATA"] = str(self.site.parent)
+        self.addCleanup(
+            lambda: (
+                os.environ.pop("LOCALAPPDATA")
+                if before is None
+                else os.environ.__setitem__("LOCALAPPDATA", before)
+            )
+        )
+        host = room.Room(
+            engine_app=self.site,
+            funnel=lambda local, say: (Link(), "https://server.example.ts.net:10000"),
+        )
+        seen = []
+        for _ in range(2):
+            shown = host.start(str(self.game), lambda line: None)
+            try:
+                seen.append(dict(shown["rows"])["Password"])
+            finally:
+                host.stop()
+        self.assertNotEqual(seen[0], seen[1])
+        self.assertNotIn("Old-Password-123", seen)
+        self.assertFalse(kept.exists())
+
     def test_a_password_is_three_parts_and_new_each_time(self):
         import room
 

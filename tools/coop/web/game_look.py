@@ -1,0 +1,591 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+"""Draw the host's window with the menu art of the player's own game.
+
+The art is read from the archives in the chosen game folder each time the
+window opens: a menu background, the title's logo, the menu buttons and the
+menu lettering. None of it is kept in this repository or in the package, and
+a folder without it leaves the window in its plain look (room_window.py).
+
+Python's standard library alone: the package carries no imaging library.
+"""
+
+from pathlib import Path
+import struct
+import zlib
+
+# What the window is drawn from, by its name inside the game's archives.
+BACKGROUND = "bitmaps/createnew.pcx"
+TITLE = "bitmaps/frontendx.pcx"
+GADGETS = "anims/commongui.gaf"
+LETTERING = "anims/hattfont12.gaf"
+SMALL_LETTERING = "anims/hattfont11.gaf"
+COLOURS = "palettes/palette.pal"
+
+# The menu background is 640 by 480. The window's picture is that, with
+# room above for the logo, wider boxes for a long link, and a border.
+SOURCE_WIDTH, SOURCE_HEIGHT = 640, 480
+ROOM_ABOVE = 70
+WIDER_FROM, WIDER_TO = 380, 440  # the columns repeated to widen the boxes
+WIDER = 2 * (WIDER_TO - WIDER_FROM)
+ROOM_RIGHT = 12
+WIDTH = SOURCE_WIDTH + WIDER + ROOM_RIGHT
+HEIGHT = SOURCE_HEIGHT + ROOM_ABOVE
+
+# Where the three boxes and the two buttons are in the picture, as
+# (left, top, right, bottom), and where each box's label ends.
+BOXES = tuple(
+    (246, top + ROOM_ABOVE, 482 + WIDER, top + 29 + ROOM_ABOVE)
+    for top in (127, 186, 245)
+)
+BUTTONS = tuple(
+    (451 + WIDER, top + ROOM_ABOVE, 571 + WIDER, top + 20 + ROOM_ABOVE)
+    for top in (320, 362)
+)
+LABEL_RIGHT = 232
+NOTE_AT = (250, 284 + ROOM_ABOVE)
+NOTE_WIDTH = 430
+FOOT_AT = (30, HEIGHT - 38)
+LAMP_WIDTH = 22  # the light at the right of a button that has one
+
+
+class Archive:
+    """One of the game's archives (HPI, and the UFO, CCX and GP3 of the same form)."""
+
+    def __init__(self, path):
+        self.file = open(path, "rb")
+        try:
+            head = self.file.read(20)
+            if len(head) != 20 or head[:4] != b"HAPI":
+                raise ValueError("Not a game archive.")
+            key, start = struct.unpack("<II", head[12:])
+            # Past its first twenty bytes the archive is scrambled by position.
+            key = ~((key * 4) | (key >> 6)) & 0xFF if key else None
+            self.mask = (
+                None
+                if key is None
+                else bytes(0xFF ^ ((at ^ key) & 0xFF) for at in range(256))
+            )
+            self.entries = {}
+            self._walk(start, "")
+        except BaseException:
+            self.file.close()
+            raise
+
+    def close(self):
+        self.file.close()
+
+    def _at(self, offset, length):
+        self.file.seek(offset)
+        data = self.file.read(length)
+        if len(data) != length:
+            raise ValueError("The game archive is cut short.")
+        if self.mask is None:
+            return data
+        first = offset % 256
+        mask = (self.mask * ((first + length) // 256 + 1))[first : first + length]
+        mixed = int.from_bytes(data, "little") ^ int.from_bytes(mask, "little")
+        return mixed.to_bytes(length, "little")
+
+    def _name(self, offset):
+        name = b""
+        while b"\0" not in name:
+            name += self._at(offset + len(name), 32)
+        return name.split(b"\0")[0].decode("latin-1")
+
+    def _walk(self, offset, folder, depth=0):
+        if depth > 16:
+            raise ValueError("The game archive's folders nest too deeply.")
+        count, table = struct.unpack("<II", self._at(offset, 8))
+        if count > 65536:
+            raise ValueError("The game archive lists too many files.")
+        for index in range(count):
+            name_at, data_at, is_folder = struct.unpack(
+                "<IIB", self._at(table + index * 9, 9)
+            )
+            name = folder + self._name(name_at).lower()
+            if is_folder:
+                self._walk(data_at, name + "/", depth + 1)
+            else:
+                self.entries[name] = struct.unpack("<IIB", self._at(data_at, 9))
+
+    def read(self, name):
+        """The bytes of one file of the archive, by its lower-case path."""
+        offset, size, packed = self.entries[name]
+        if size > 64 * 1024 * 1024:
+            raise ValueError("A file of the game archive is too large.")
+        if not packed:
+            return self._at(offset, size)
+        count = (size + 65535) // 65536
+        lengths = struct.unpack(f"<{count}I", self._at(offset, 4 * count))
+        at = offset + 4 * count
+        out = bytearray()
+        for length in lengths:
+            marker, _, method, mixed, packed_size, _, _ = struct.unpack(
+                "<4sBBBIII", self._at(at, 19)
+            )
+            if marker != b"SQSH":
+                raise ValueError("A file of the game archive is damaged.")
+            piece = bytearray(self._at(at + 19, packed_size))
+            if mixed:
+                for index in range(packed_size):
+                    piece[index] = ((piece[index] - index) ^ index) & 0xFF
+            out += _unwind(piece) if method == 1 else zlib.decompress(bytes(piece))
+            at += length
+        return bytes(out[:size])
+
+
+def _unwind(data):
+    """Undo the archive's own packing: bytes, and copies from a 4096-byte window."""
+    out = bytearray()
+    window = bytearray(4096)
+    write = 1
+    at = 0
+    while True:
+        flags = data[at]
+        at += 1
+        for _ in range(8):
+            if not flags & 1:
+                byte = data[at]
+                at += 1
+                out.append(byte)
+                window[write] = byte
+                write = (write + 1) & 0xFFF
+            else:
+                word = data[at] | (data[at + 1] << 8)
+                at += 2
+                read = word >> 4
+                if read == 0:
+                    return out
+                for _ in range((word & 0xF) + 2):
+                    byte = window[read]
+                    out.append(byte)
+                    window[write] = byte
+                    read = (read + 1) & 0xFFF
+                    write = (write + 1) & 0xFFF
+            flags >>= 1
+
+
+class Picture:
+    """A picture as rows of red, green and blue bytes."""
+
+    def __init__(self, width, height, data=None):
+        self.width, self.height = width, height
+        self.data = bytearray(width * height * 3) if data is None else bytearray(data)
+
+    def row(self, y, left=0, right=None):
+        right = self.width if right is None else right
+        return self.data[(y * self.width + left) * 3 : (y * self.width + right) * 3]
+
+    def crop(self, left, top, right, bottom):
+        out = Picture(right - left, bottom - top)
+        for y in range(top, bottom):
+            at = (y - top) * out.width * 3
+            out.data[at : at + out.width * 3] = self.row(y, left, right)
+        return out
+
+    def paste(self, other, left, top):
+        """Put another picture on this one, clipped to this one's edges."""
+        first = max(0, -left)
+        last = min(other.width, self.width - left)
+        if last <= first:
+            return
+        for y in range(max(0, -top), min(other.height, self.height - top)):
+            at = ((top + y) * self.width + left + first) * 3
+            self.data[at : at + (last - first) * 3] = other.row(y, first, last)
+
+    def mirrored(self):
+        out = Picture(self.width, self.height)
+        for y in range(self.height):
+            row = self.row(y)
+            # Reverse the pixels, not the bytes: each pixel is three bytes.
+            flipped = bytearray(len(row))
+            flipped[0::3] = row[0::3][::-1]
+            flipped[1::3] = row[1::3][::-1]
+            flipped[2::3] = row[2::3][::-1]
+            out.data[y * self.width * 3 : (y + 1) * self.width * 3] = flipped
+        return out
+
+    def flipped(self):
+        out = Picture(self.width, self.height)
+        for y in range(self.height):
+            out.data[y * self.width * 3 : (y + 1) * self.width * 3] = self.row(
+                self.height - 1 - y
+            )
+        return out
+
+    def ppm(self):
+        """The picture as a binary PPM file, which Tk reads."""
+        return b"P6 %d %d 255\n" % (self.width, self.height) + bytes(self.data)
+
+
+def read_pcx(data):
+    """A 256-colour PCX picture as a Picture."""
+    left, top, right, bottom = struct.unpack_from("<4H", data, 4)
+    planes, stride = data[65], struct.unpack_from("<H", data, 66)[0]
+    if data[0] != 10 or data[3] != 8 or planes != 1 or data[-769] != 12:
+        raise ValueError("Not a 256-colour PCX picture.")
+    width, height = right - left + 1, bottom - top + 1
+    if not (0 < width <= 4096 and 0 < height <= 4096 and stride >= width):
+        raise ValueError("The PCX picture's size is out of range.")
+    colours = data[-768:]
+    pixels = bytearray()
+    at = 128
+    need = stride * height
+    while len(pixels) < need:
+        byte = data[at]
+        at += 1
+        if byte >= 0xC0:
+            pixels += bytes([data[at]]) * (byte & 0x3F)
+            at += 1
+        else:
+            pixels.append(byte)
+    out = Picture(width, height)
+    table = [colours[index * 3 : index * 3 + 3] for index in range(256)]
+    for y in range(height):
+        row = pixels[y * stride : y * stride + width]
+        out.data[y * width * 3 : (y + 1) * width * 3] = b"".join(table[p] for p in row)
+    return out
+
+
+def read_gaf(data):
+    """The sequences of a GAF file: name -> frames of (width, height, origin x, origin y, clear, pixels)."""
+    _, count, _ = struct.unpack_from("<III", data, 0)
+    if count > 4096:
+        raise ValueError("The GAF file lists too many sequences.")
+    sequences = {}
+    for entry in struct.unpack_from(f"<{count}I", data, 12):
+        frames_count = struct.unpack_from("<H", data, entry)[0]
+        name = data[entry + 8 : entry + 40].split(b"\0")[0].decode("latin-1").lower()
+        frames = []
+        for index in range(frames_count):
+            frame = struct.unpack_from("<I", data, entry + 40 + index * 8)[0]
+            width, height, x, y, clear, packed, layers, _, pixels_at, _ = (
+                struct.unpack_from("<HHhhBBHIII", data, frame)
+            )
+            if layers or width > 1024 or height > 1024:
+                frames.append((0, 0, 0, 0, clear, b""))
+                continue
+            if not packed:
+                pixels = data[pixels_at : pixels_at + width * height]
+            else:
+                pixels = bytearray([clear]) * (width * height)
+                at = pixels_at
+                for row in range(height):
+                    end = at + 2 + struct.unpack_from("<H", data, at)[0]
+                    at += 2
+                    x_at = 0
+                    while at < end and x_at < width:
+                        mask = data[at]
+                        at += 1
+                        if mask & 1:
+                            x_at += mask >> 1
+                        elif mask & 2:
+                            run = min((mask >> 2) + 1, width - x_at)
+                            pixels[row * width + x_at : row * width + x_at + run] = (
+                                bytes([data[at]]) * run
+                            )
+                            at += 1
+                            x_at += (mask >> 2) + 1
+                        else:
+                            run = (mask >> 2) + 1
+                            keep = min(run, width - x_at)
+                            pixels[row * width + x_at : row * width + x_at + keep] = (
+                                data[at : at + keep]
+                            )
+                            at += run
+                            x_at += run
+                    at = end
+            frames.append((width, height, x, y, clear, bytes(pixels)))
+        sequences.setdefault(name, frames)
+    return sequences
+
+
+class Lettering:
+    """One of the game's menu fonts: a GAF sequence with a frame for each character."""
+
+    def __init__(self, data, colours):
+        self.glyphs = next(iter(read_gaf(data).values()))
+        self.colours = colours
+        capital = self.glyphs[ord("I")]
+        self.height, self.baseline = capital[1], capital[3]
+
+    def _glyph(self, character):
+        code = ord(character)
+        # A character the font lacks is drawn as its question mark.
+        if code >= len(self.glyphs) or (self.glyphs[code][0] == 0 and character != " "):
+            code = ord("?")
+        return self.glyphs[code]
+
+    def width(self, text, gap=1):
+        return sum(self._glyph(c)[0] + gap for c in text) - (gap if text else 0)
+
+    def draw(self, picture, x, y, text, gap=1):
+        """Write a text with the top of its capitals at y; returns where it ends."""
+        data, stride = picture.data, picture.width
+        for character in text:
+            width, height, origin_x, origin_y, clear, pixels = self._glyph(character)
+            if character != " ":
+                for row in range(height):
+                    at_y = y + self.baseline - origin_y + row
+                    if not 0 <= at_y < picture.height:
+                        continue
+                    for column in range(width):
+                        colour = pixels[row * width + column]
+                        at_x = x - origin_x + column
+                        if colour != clear and 0 <= at_x < stride:
+                            at = (at_y * stride + at_x) * 3
+                            data[at : at + 3] = self.colours[colour]
+            x += width + gap
+        return x
+
+    def fitted(self, text, room, gap=1, keep_end=False):
+        """The text, shortened with dots where it is wider than the room it has."""
+        if self.width(text, gap) <= room:
+            return text
+        while text and self.width("..." + text, gap) > room:
+            text = text[1:] if keep_end else text[:-1]
+        return "..." + text if keep_end else text + "..."
+
+    def wrapped(self, text, room, lines, gap=1):
+        """The text broken at spaces into at most this many lines."""
+        out, line = [], ""
+        for word in text.split():
+            longer = f"{line} {word}".strip()
+            if line and self.width(longer, gap) > room:
+                out.append(line)
+                line = word
+            else:
+                line = longer
+        out.append(line)
+        if len(out) > lines:
+            out = out[:lines]
+            out[-1] = self.fitted(out[-1] + " ...", room, gap)
+        return [self.fitted(line, room, gap) for line in out]
+
+
+def _shrunk(picture, width):
+    """The picture made smaller, each new pixel the average of those it covers."""
+    height = round(width * picture.height / picture.width)
+    out = Picture(width, height)
+    data, stride = picture.data, picture.width
+    for y in range(height):
+        top, bottom = y * picture.height // height, max(
+            (y + 1) * picture.height // height, 1
+        )
+        bottom = max(bottom, top + 1)
+        for x in range(width):
+            left = x * picture.width // width
+            right = max((x + 1) * picture.width // width, left + 1)
+            red = green = blue = 0
+            for row in range(top, bottom):
+                piece = data[(row * stride + left) * 3 : (row * stride + right) * 3]
+                red += sum(piece[0::3])
+                green += sum(piece[1::3])
+                blue += sum(piece[2::3])
+            count = (bottom - top) * (right - left)
+            at = (y * width + x) * 3
+            out.data[at : at + 3] = bytes((red // count, green // count, blue // count))
+    return out
+
+
+def _blend(picture, other, left, top, edge):
+    """Put another picture on this one, fading it out over its last `edge` pixels."""
+    for y in range(other.height):
+        for x in range(other.width):
+            near = min(x, y, other.width - 1 - x, other.height - 1 - y, edge)
+            # Slow at the rim and at full strength, so that no edge shows.
+            share = 256 * near * near * (3 * edge - 2 * near) // (edge * edge * edge)
+            at = ((top + y) * picture.width + left + x) * 3
+            new = other.data[(y * other.width + x) * 3 : (y * other.width + x) * 3 + 3]
+            if share >= 256:
+                picture.data[at : at + 3] = new
+            elif share:
+                old = picture.data[at : at + 3]
+                picture.data[at : at + 3] = bytes(
+                    (n * share + o * (256 - share)) >> 8 for n, o in zip(new, old)
+                )
+
+
+def _background(menu, title):
+    """The window's empty picture: the menu's boxes and pipes, the logo, a border."""
+    # The menu's own title and labels are painted into it; cover them with
+    # plain parts of the same wall.
+    menu.paste(menu.crop(96, 6, 372, 44), 96, 46)
+    for top in (130, 189, 248):
+        menu.paste(menu.crop(96, 160, 234, 180), 96, top)
+    elbow = menu.crop(155, 322, 177, 344)
+    along = menu.crop(185, 327, 275, 340)
+    down = menu.crop(159, 346, 173, 398)
+
+    # Wider boxes: a strip the boxes and the lower pipes cross is repeated,
+    # once mirrored so that the wall's pattern meets itself.
+    strip = menu.crop(WIDER_FROM, 0, WIDER_TO, SOURCE_HEIGHT)
+    wide = Picture(WIDTH, SOURCE_HEIGHT)
+    wide.paste(menu.crop(0, 0, WIDER_TO, SOURCE_HEIGHT), 0, 0)
+    wide.paste(strip.mirrored(), WIDER_TO, 0)
+    wide.paste(strip, WIDER_TO + WIDER // 2, 0)
+    wide.paste(menu.crop(WIDER_TO, 0, SOURCE_WIDTH, SOURCE_HEIGHT), WIDER_TO + WIDER, 0)
+    edge = menu.crop(SOURCE_WIDTH - ROOM_RIGHT, 0, SOURCE_WIDTH, SOURCE_HEIGHT)
+    wide.paste(edge.mirrored(), SOURCE_WIDTH + WIDER, 0)
+
+    out = Picture(WIDTH, HEIGHT)
+    above = wide.crop(0, 0, WIDTH, ROOM_ABOVE // 2)
+    out.paste(above, 0, 0)
+    out.paste(above.flipped(), 0, ROOM_ABOVE // 2)
+    out.paste(wide, 0, ROOM_ABOVE)
+
+    # The border: the menu's own pipe along each side, its elbow at each corner.
+    inset = 3
+    for x in range(inset + elbow.width, WIDTH - inset - elbow.width, along.width):
+        piece = along.crop(
+            0, 0, min(along.width, WIDTH - inset - elbow.width - x), along.height
+        )
+        out.paste(piece, x, inset + 5)
+        out.paste(piece.flipped(), x, HEIGHT - inset - 5 - along.height)
+    for y in range(inset + elbow.height, HEIGHT - inset - elbow.height, down.height):
+        piece = down.crop(
+            0, 0, down.width, min(down.height, HEIGHT - inset - elbow.height - y)
+        )
+        out.paste(piece, inset + 4, y)
+        out.paste(piece.mirrored(), WIDTH - inset - 4 - down.width, y)
+    out.paste(elbow, inset, inset)
+    out.paste(elbow.mirrored(), WIDTH - inset - elbow.width, inset)
+    out.paste(elbow.flipped(), inset, HEIGHT - inset - elbow.height)
+    out.paste(
+        elbow.mirrored().flipped(),
+        WIDTH - inset - elbow.width,
+        HEIGHT - inset - elbow.height,
+    )
+
+    logo = _shrunk(title.crop(40, 0, 620, 372), 268)
+    _blend(out, logo, (WIDTH - logo.width) // 2, 14, 26)
+    return out
+
+
+class Look:
+    """The window's picture, drawn afresh for what it shows."""
+
+    def __init__(self, background, gadgets, lettering, small):
+        self.background = background
+        self.lettering, self.small = lettering, small
+        colours = lettering.colours
+
+        def face(sequence, index):
+            width, height, _, _, _, pixels = gadgets[sequence][index]
+            if (width, height) != (120, 20):
+                raise ValueError("The game's menu buttons are not the size expected.")
+            return Picture(width, height, b"".join(colours[p] for p in pixels))
+
+        # A plain button raised, pressed and greyed; a button whose light is
+        # red, and one whose light is green.
+        self.faces = dict(
+            raised=face("buttons0", 8),
+            pressed=face("buttons0", 9),
+            greyed=face("buttons0", 10),
+            red=face("stagebuttn1", 0),
+            green=face("stagebuttn1", 1),
+        )
+
+    def picture(self, boxes, buttons, note="", foot=""):
+        """Draw the window.
+
+        `boxes` is three (label, value, keep_end) and `buttons` two
+        (caption, face) with a face of self.faces, or None for no button;
+        `note` goes under the boxes and `foot` in the lower left corner.
+        """
+        out = Picture(WIDTH, HEIGHT, self.background.data)
+        for (left, top, right, _), (label, value, keep_end) in zip(BOXES, boxes):
+            self.lettering.draw(
+                out, LABEL_RIGHT - self.lettering.width(label, 2), top + 8, label, 2
+            )
+            room = right - left - 20
+            font = self.lettering if self.lettering.width(value) <= room else self.small
+            font.draw(
+                out, left + 10, top + 8, font.fitted(value, room, keep_end=keep_end)
+            )
+        for (left, top, _, _), button in zip(BUTTONS, buttons):
+            if not button:
+                continue
+            caption, face = button
+            out.paste(self.faces[face], left, top)
+            lamp = LAMP_WIDTH if face in ("red", "green") else 0
+            room = 120 - lamp
+            gap = 1 if self.lettering.width(caption, 1) <= room - 12 else 0
+            pressed = 1 if face == "pressed" else 0
+            self.lettering.draw(
+                out,
+                left
+                + (room - self.lettering.width(caption, gap)) // 2
+                + (1 if lamp else 0)
+                + pressed,
+                top + (20 - self.lettering.height) // 2 + pressed,
+                caption,
+                gap,
+            )
+        for index, line in enumerate(self.small.wrapped(note, NOTE_WIDTH, 2)):
+            self.small.draw(
+                out, NOTE_AT[0], NOTE_AT[1] + index * (self.small.height + 3), line
+            )
+        self.small.draw(
+            out, FOOT_AT[0], FOOT_AT[1], self.small.fitted(foot, NOTE_WIDTH)
+        )
+        return out
+
+
+def _archives(folder):
+    """The folder's archives: the game's first one first, then its others by name."""
+    found = sorted(
+        (
+            p
+            for p in Path(folder).iterdir()
+            if p.is_file() and p.suffix.lower() == ".hpi"
+        ),
+        key=lambda p: (p.name.lower() != "totala1.hpi", p.name.lower()),
+    )
+    return found
+
+
+def load(folder):
+    """The look drawn from this game folder, or None where the folder lacks its art."""
+    wanted = (BACKGROUND, TITLE, GADGETS, LETTERING, SMALL_LETTERING, COLOURS)
+    files = {}
+    try:
+        for path in _archives(folder):
+            archive = Archive(path)
+            try:
+                for name in wanted:
+                    if name not in files and name in archive.entries:
+                        files[name] = archive.read(name)
+            finally:
+                archive.close()
+            if len(files) == len(wanted):
+                break
+        else:
+            return None
+        colours = [files[COLOURS][index * 4 : index * 4 + 3] for index in range(256)]
+        if len(colours[255]) != 3:
+            return None
+        menu, title = read_pcx(files[BACKGROUND]), read_pcx(files[TITLE])
+        if (menu.width, menu.height) != (SOURCE_WIDTH, SOURCE_HEIGHT) or (
+            title.width,
+            title.height,
+        ) != (SOURCE_WIDTH, SOURCE_HEIGHT):
+            return None
+        return Look(
+            _background(menu, title),
+            read_gaf(files[GADGETS]),
+            Lettering(files[LETTERING], colours),
+            Lettering(files[SMALL_LETTERING], colours),
+        )
+    # Art of another form (a mod's, or a damaged file) leaves the plain look.
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        IndexError,
+        StopIteration,
+        struct.error,
+        zlib.error,
+    ):
+        return None
