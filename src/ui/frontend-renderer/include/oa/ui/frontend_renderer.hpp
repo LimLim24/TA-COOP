@@ -417,6 +417,11 @@ inline constexpr int menu_spark_width = 640;
 inline constexpr int menu_spark_height = 480;
 inline constexpr int menu_spark_spawn_height = 0xdc;
 inline constexpr uint8_t menu_spark_pixel = 0xaa;
+// On the clock the sparks move one step each menu_spark_step_ms, 30 steps a
+// second whatever the machine draws, and at most menu_spark_steps_at_once
+// steps in one draw.
+inline constexpr uint32_t menu_spark_step_ms = 33;
+inline constexpr uint32_t menu_spark_steps_at_once = 8;
 
 struct MenuSpark {
     int16_t x = 0;
@@ -433,6 +438,8 @@ struct MenuSparks {
     std::array<MenuSpark, menu_spark_count> sparks{};
     std::vector<uint8_t> dest;
     uint32_t rand_seed = 1;
+    bool clocked = false;     // advance_menu_sparks has moved them once
+    uint32_t moved_at_ms = 0; // the clock time their last step on the clock was due
 };
 
 /// Clears every spark and restarts the random seed at 1.
@@ -450,6 +457,23 @@ void reset_menu_sparks(MenuSparks& state, const Image& background);
 /// @param[in,out] surface RGB screen image the sparks are stamped on.
 /// @param background FrontendX image whose pixels mark the traces.
 void step_menu_sparks(MenuSparks& state, Surface& surface, const Image& background);
+
+/// Moves the sparks by the clock and stamps them: one step for each
+/// menu_spark_step_ms since they last moved, so they cross the menu at one
+/// speed at any frame rate.
+///
+/// The first call after a reset moves them one step and starts their clock.
+/// A call before the next step is due moves none and stamps them where they
+/// are. After a gap longer than menu_spark_steps_at_once steps they move
+/// that many and carry on from `now_ms`.
+///
+/// @param[in,out] state Spark state.
+/// @param[in,out] surface RGB screen image the sparks are stamped on.
+/// @param background FrontendX image whose pixels mark the traces.
+/// @param now_ms the frame's clock, in milliseconds; it may wrap
+void advance_menu_sparks(
+    MenuSparks& state, Surface& surface, const Image& background, uint32_t now_ms
+);
 
 /// The opacity at which blend_rect paints its colour alone, in 256ths.
 inline constexpr uint32_t blend_opaque = 256;

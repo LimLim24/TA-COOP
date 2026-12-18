@@ -2778,7 +2778,11 @@ void Runtime::rebuild_surface() {
     if (screen_ == Screen::main_menu) {
         if (menu_sparks_.dest.empty())
             renderer::reset_menu_sparks(menu_sparks_, resources_.background);
-        renderer::step_menu_sparks(menu_sparks_, surface_, resources_.background);
+        // By the frame's clock, so that the sparks run at one speed at any
+        // frame rate, and two draws of one frame show the same sparks.
+        renderer::advance_menu_sparks(
+            menu_sparks_, surface_, resources_.background, frame_clock_milliseconds()
+        );
     } else {
         menu_sparks_ = {};
     }

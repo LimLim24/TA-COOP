@@ -2234,13 +2234,15 @@ void reset_menu_sparks(MenuSparks& state, const Image& background) {
         state.dest.assign(count, 0);
 }
 
-void step_menu_sparks(MenuSparks& state, Surface& surface, const Image& background) {
+namespace {
+
+/// Moves every spark one step along the traces, respawning idle ones.
+///
+/// @param[in,out] state Spark state, its destination already the screen's size.
+/// @param background FrontendX image whose pixels mark the traces.
+void move_menu_sparks(MenuSparks& state, const Image& background) {
     const auto count =
         static_cast<std::size_t>(menu_spark_width) * static_cast<std::size_t>(menu_spark_height);
-    if (state.dest.size() != count)
-        reset_menu_sparks(state, background);
-    if (state.dest.size() != count)
-        return;
     const auto* source = background.indices.size() >= count ? background.indices.data()
                                                             : static_cast<const uint8_t*>(nullptr);
     auto* dest = state.dest.data();
@@ -2299,6 +2301,17 @@ void step_menu_sparks(MenuSparks& state, Surface& surface, const Image& backgrou
             --spark.turn;
         }
     }
+}
+
+/// Stamps every spark that stands on a trace onto the screen image.
+///
+/// @param state Spark state, its destination the screen's size.
+/// @param[in,out] surface RGB screen image the sparks are stamped on.
+/// @param background FrontendX image whose palette colours the sparks.
+void stamp_menu_sparks(const MenuSparks& state, Surface& surface, const Image& background) {
+    const auto count =
+        static_cast<std::size_t>(menu_spark_width) * static_cast<std::size_t>(menu_spark_height);
+    const auto* dest = state.dest.data();
     if (surface.width < static_cast<uint32_t>(menu_spark_width) ||
         surface.height < static_cast<uint32_t>(menu_spark_height) ||
         surface.rgb.size() < count * 3U)
@@ -2329,6 +2342,54 @@ void step_menu_sparks(MenuSparks& state, Surface& surface, const Image& backgrou
         pixel[1] = color[1];
         pixel[2] = color[2];
     }
+}
+
+/// Makes the spark state's destination the screen's size.
+///
+/// @param[in,out] state Spark state; reset when its destination is another size.
+/// @param background FrontendX image the reset copies.
+/// @return true when the sparks can move and be stamped
+bool menu_sparks_ready(MenuSparks& state, const Image& background) {
+    const auto count =
+        static_cast<std::size_t>(menu_spark_width) * static_cast<std::size_t>(menu_spark_height);
+    if (state.dest.size() != count)
+        reset_menu_sparks(state, background);
+    return state.dest.size() == count;
+}
+
+} // namespace
+
+void step_menu_sparks(MenuSparks& state, Surface& surface, const Image& background) {
+    if (!menu_sparks_ready(state, background))
+        return;
+    move_menu_sparks(state, background);
+    stamp_menu_sparks(state, surface, background);
+}
+
+void advance_menu_sparks(
+    MenuSparks& state, Surface& surface, const Image& background, uint32_t now_ms
+) {
+    if (!menu_sparks_ready(state, background))
+        return;
+    uint32_t steps = 1;
+    if (state.clocked) {
+        // Unsigned, so a clock that has wrapped still gives the time passed.
+        const uint32_t passed = now_ms - state.moved_at_ms;
+        steps = passed / menu_spark_step_ms;
+        if (steps > menu_spark_steps_at_once) {
+            // The menu was not drawn for a while: the sparks carry on from now.
+            steps = menu_spark_steps_at_once;
+            state.moved_at_ms = now_ms;
+        } else {
+            state.moved_at_ms += steps * menu_spark_step_ms;
+        }
+    } else {
+        state.clocked = true;
+        state.moved_at_ms = now_ms;
+    }
+    for (uint32_t step = 0; step < steps; ++step)
+        move_menu_sparks(state, background);
+    stamp_menu_sparks(state, surface, background);
 }
 
 void blend_rect(
