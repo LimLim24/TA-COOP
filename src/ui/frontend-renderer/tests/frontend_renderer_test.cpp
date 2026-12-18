@@ -1692,6 +1692,59 @@ int main() {
     }
     CHECK(vertical > 0);
 
+    // On the clock: the first draw moves the sparks one step, a draw before
+    // the next step is due moves none, each step's time moves one, and a
+    // long gap moves no more than the most steps of one draw.
+    namespace fr = oa::ui::frontend_renderer;
+    fr::MenuSparks stepped;
+    fr::reset_menu_sparks(stepped, traces);
+    fr::MenuSparks clocked = stepped;
+    const uint32_t start_ms = 0xffffff00u; // the clock wraps during the test
+    fr::step_menu_sparks(stepped, spark_surface, traces);
+    fr::advance_menu_sparks(clocked, spark_surface, traces, start_ms);
+    const auto same_place = [](const fr::MenuSparks& first, const fr::MenuSparks& second) {
+        for (std::size_t index = 0; index < first.sparks.size(); ++index) {
+            if (first.sparks[index].offset != second.sparks[index].offset ||
+                first.sparks[index].active != second.sparks[index].active)
+                return false;
+        }
+        return first.rand_seed == second.rand_seed;
+    };
+    CHECK(clocked.clocked);
+    CHECK(same_place(stepped, clocked));
+    fr::advance_menu_sparks(clocked, spark_surface, traces, start_ms + fr::menu_spark_step_ms - 1);
+    CHECK(same_place(stepped, clocked));
+    fr::advance_menu_sparks(clocked, spark_surface, traces, start_ms + fr::menu_spark_step_ms);
+    fr::step_menu_sparks(stepped, spark_surface, traces);
+    CHECK(same_place(stepped, clocked));
+    fr::advance_menu_sparks(clocked, spark_surface, traces, start_ms + 4 * fr::menu_spark_step_ms);
+    for (int step = 0; step < 3; ++step)
+        fr::step_menu_sparks(stepped, spark_surface, traces);
+    CHECK(same_place(stepped, clocked));
+    // Stamped where they stand even when none moved.
+    spark_surface.rgb.assign(pixels * 3U, 0);
+    fr::advance_menu_sparks(
+        clocked, spark_surface, traces, start_ms + 4 * fr::menu_spark_step_ms + 1
+    );
+    CHECK(same_place(stepped, clocked));
+    bool stamped = false;
+    for (const auto& spark : clocked.sparks) {
+        if (spark.active == 0 ||
+            clocked.dest[static_cast<std::size_t>(spark.offset)] != fr::menu_spark_pixel)
+            continue;
+        const auto offset = (static_cast<std::size_t>(spark.y) * spark_surface.width +
+                             static_cast<std::size_t>(spark.x)) *
+                            3U;
+        stamped = stamped || spark_surface.rgb[offset] == 250;
+    }
+    CHECK(stamped);
+    fr::advance_menu_sparks(clocked, spark_surface, traces, start_ms + 60000);
+    for (uint32_t step = 0; step < fr::menu_spark_steps_at_once; ++step)
+        fr::step_menu_sparks(stepped, spark_surface, traces);
+    CHECK(same_place(stepped, clocked));
+    fr::advance_menu_sparks(clocked, spark_surface, traces, start_ms + 60000 + 1);
+    CHECK(same_place(stepped, clocked));
+
     test_grayed_art_frame();
     test_art_keeps_frame_size();
     test_first_draw_fits_buttons_to_frames();
