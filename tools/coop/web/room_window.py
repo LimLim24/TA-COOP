@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""The host's window: choose the archives, play alone or open a room, end it.
+"""The host's window: choose the game's folder, start the server, hand out the link.
 
-One window in the browser room's colours takes the place of the console and
-the system dialogs. It has three screens: setup, opening (with the lines Tailscale prints, so a first-time approval
-address is not lost) and open (for a room: links, password, who is
-connected; for single player: the game's browser tab). The window only draws
-and asks; room.py gives it the work to run. Run this file for a preview of
-each screen with made-up values:
-`python room_window.py [setup|opening|open|solo]`.
+One window with no console (a windowed Python has none) and three screens:
+set up, starting, and running, where the link and the password are shown
+for the people who will play. It is drawn as dark steel panels with bevelled
+edges, in the manner of the game's own menus; none of it is the game's art.
+
+Run it alone for a preview of a screen:
+    python room_window.py [setup|starting|running]
 """
 
 import math
@@ -34,23 +34,23 @@ def _point_tk_at_its_scripts():
 _point_tk_at_its_scripts()
 import tkinter as tk
 from tkinter import filedialog
-from tkinter import messagebox
 from tkinter import font as tkfont
+from tkinter import messagebox
+import queue
 
-# The browser room's palette (public/style.css).
-PAGE = "#0e1418"
-CARD = "#192329"
-WELL = "#10181d"
-LINE = "#34444b"
-EDGE = "#53646b"
-TEXT = "#eef4f5"
-MUTED = "#b3c3c9"
-AMBER = "#ffb54a"
-AMBER_LIT = "#ffc672"
-INK = "#181c20"
-CONTOUR = "#2b4049"
-ALERT = "#ffc4a2"
-GREEN = "#7fd6a0"
+# Dark steel, pale blue lettering and one bright colour for what to press.
+PAGE = "#05070a"
+PANEL = "#1d2731"
+WELL = "#06090d"
+STEEL = "#34434f"
+STEEL_LIT = "#435565"
+TEXT = "#c8dcec"
+MUTED = "#8ea4b5"
+WHITE = "#ffffff"
+CYAN = "#7fe3ff"
+CYAN_INK = "#06222c"
+AMBER = "#ffcf7a"
+ALERT = "#ffb199"
 
 ADDRESS = re.compile(r"https://[^\s]+")
 
@@ -91,32 +91,31 @@ def previous_game():
 class RoomWindow:
     """The window and its three screens.
 
-    `start(folder, mode, say)` runs on a worker thread, with `mode` one of
-    room.MODES, reports lines through `say` and returns
-    what the open screen shows: a dict with `rows` (label, value pairs),
-    `note`, `open` (the address the host's browser goes to, or a callable
-    making a fresh one), `seats` (a callable giving each seat's name and
-    state) and, for single player, `solo`. It raises ValueError or OSError with a message for the host. `stop()` ends
-    whatever start began; it is called once, from the window's thread.
+    `start(folder, say)` runs on a worker thread, reports lines through
+    `say` and returns what the running screen shows: a dict with `rows`
+    (label, value pairs, each with a Copy button), `note`, `open` (the
+    address this computer's browser goes to) and `watch` (a callable that
+    raises ValueError once the server can no longer be reached). It raises
+    ValueError or OSError with a message for the host. `stop()` ends
+    whatever start began.
     """
 
     def __init__(self, start, stop, look_for_update=False):
         self.start, self.stop = start, stop
         self.events = queue.Queue()
         self.room = None
-        self.folder = previous_game()
-        self.mode = "solo"
         self.closing = False
+        self.folder = previous_game() or ""
         self._sharpen()
         self.root = tk.Tk()
         self.root.title("TA-COOP")
         self.root.configure(bg=PAGE)
-        self.unit = self.root.winfo_fpixels("1p")  # screen pixels to a point
+        self.unit = max(1.0, self.root.winfo_fpixels("1i") / 96)
         families = set(tkfont.families(self.root))
         pick = lambda names: next((n for n in names if n in families), names[-1])
-        self.sans = pick(("Segoe UI", "Inter", "DejaVu Sans", "Helvetica"))
-        self.mono = pick(("Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier"))
-        self.root.minsize(self.px(560), self.px(430))
+        self.sans = pick(("Trebuchet MS", "Segoe UI", "DejaVu Sans", "Helvetica"))
+        self.mono = pick(("Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier"))
+        self.root.minsize(self.px(600), self.px(470))
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self._frame()
         self.show_setup()
@@ -142,32 +141,23 @@ class RoomWindow:
     def font(self, size, weight="normal", mono=False):
         return (self.mono if mono else self.sans, size, weight)
 
-    # The frame every screen sits in.
+    # The parts every screen is made of.
 
     def _frame(self):
         outer = tk.Frame(self.root, bg=PAGE)
         outer.pack(fill="both", expand=True, padx=self.px(18), pady=self.px(14))
-        head = tk.Frame(outer, bg=PAGE)
-        head.pack(fill="x", pady=(0, self.px(10)))
-        brand = tk.Frame(head, bg=PAGE)
-        brand.pack(side="left")
-        for text, colour in (("TA", TEXT), (" / ", AMBER), ("CO-OP", TEXT)):
-            tk.Label(
-                brand, text=text, bg=PAGE, fg=colour, font=self.font(13, "bold")
-            ).pack(side="left")
+        top = tk.Frame(outer, bg=PAGE)
+        top.pack(fill="x", pady=(0, self.px(10)))
         tk.Label(
-            head,
-            text="H O S T   S E R V E R",
-            bg=PAGE,
-            fg=MUTED,
-            font=self.font(8, "bold", mono=True),
-        ).pack(side="right")
-        card = tk.Frame(outer, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-        card.pack(fill="both", expand=True)
-        self.body = tk.Frame(card, bg=CARD)
-        self.body.pack(
-            fill="both", expand=True, padx=self.px(22), pady=(0, self.px(20))
-        )
+            top, text="TA-COOP", bg=PAGE, fg=CYAN, font=self.font(10, "bold")
+        ).pack(side="left")
+        self.lamp = tk.Label(top, bg=PAGE, fg=MUTED, font=self.font(9, "bold"))
+        self.lamp.pack(side="right")
+        # A raised steel plate holds each screen.
+        plate = tk.Frame(outer, bg=PANEL, bd=self.px(2), relief="raised")
+        plate.pack(fill="both", expand=True)
+        self.body = tk.Frame(plate, bg=PANEL)
+        self.body.pack(fill="both", expand=True, padx=self.px(24), pady=self.px(20))
         foot = tk.Frame(outer, bg=PAGE)
         foot.pack(fill="x", pady=(self.px(8), 0))
         tk.Label(
@@ -175,256 +165,156 @@ class RoomWindow:
             bg=PAGE,
             fg=MUTED,
             font=self.font(8),
-            anchor="w",
-            text="Game files are never included. End the room to stop sharing.",
+            text="Game files are never included with TA-COOP.",
         ).pack(side="left")
         # This build's version; it becomes the way to a newer one when
         # GitHub has it (_look_for_update).
         self.version_label = tk.Label(
-            foot, bg=PAGE, fg=MUTED, font=self.font(8), anchor="e", text=VERSION
+            foot, bg=PAGE, fg=MUTED, font=self.font(8), text=VERSION
         )
         self.version_label.pack(side="right")
         self.version_label.bind("<Button-1>", lambda event: self._update_clicked())
 
-    def _contours(self, canvas, width, height):
-        """The browser room's contour lines, across the right of a heading."""
-        canvas.delete("contour")
-        cx, cy = width * 0.84, height * 0.3
-        scale = width / 1000
-        for n in range(34):
-            points = []
-            for j in range(0, 301, 5):
-                a = j * math.pi / 150
-                r = (32 + 13 * n) * (
-                    1 + 0.12 * math.sin(a * 4 + n / 14) + 0.08 * math.cos(7 * a)
-                )
-                points += [
-                    cx + r * math.cos(a) * scale,
-                    cy + 0.75 * r * math.sin(a) * scale,
-                ]
-            # Fainter toward the left, where the title is read.
-            shade = "#22323a" if n > 22 else CONTOUR
-            canvas.create_line(*points, fill=shade, smooth=True, tags="contour")
-        canvas.tag_lower("contour")
+    def _status(self, text, colour=MUTED):
+        self.lamp.configure(text=text.upper(), fg=colour)
 
     def _clear(self):
         for child in self.body.winfo_children():
             child.destroy()
 
-    # Parts the screens are made of.
-
-    def _heading(self, badge, title, lead):
-        band = tk.Canvas(
-            self.body, bg=CARD, height=self.px(84), highlightthickness=0, bd=0
-        )
-        band.pack(fill="x")
-        band.create_text(
-            0,
-            self.px(30),
-            text=badge,
-            fill=AMBER,
+    def _heading(self, title, lead):
+        tk.Label(
+            self.body,
+            text=title.upper(),
+            bg=PANEL,
+            fg=WHITE,
             anchor="w",
-            font=self.font(8, "bold", mono=True),
-        )
-        band.create_text(
-            0,
-            self.px(58),
-            text=title,
-            fill=TEXT,
-            anchor="w",
-            font=self.font(22, "bold"),
-        )
-        band.bind("<Configure>", lambda e: self._contours(band, e.width, e.height))
+            font=self.font(20, "bold"),
+        ).pack(fill="x")
         tk.Label(
             self.body,
             text=lead,
-            bg=CARD,
-            fg=MUTED,
+            bg=PANEL,
+            fg=TEXT,
             anchor="w",
             justify="left",
+            wraplength=self.px(520),
             font=self.font(10),
-            wraplength=self.px(500),
-        ).pack(fill="x", pady=(0, self.px(12)))
+        ).pack(fill="x", pady=(self.px(4), self.px(16)))
 
     def _caption(self, parent, text):
-        return tk.Label(
+        tk.Label(
             parent,
             text=text.upper(),
             bg=parent["bg"],
             fg=MUTED,
             anchor="w",
-            font=self.font(8, "bold", mono=True),
-        )
+            font=self.font(8, "bold"),
+        ).pack(fill="x", pady=(0, self.px(4)))
 
-    def _button(self, parent, text, command, primary=False, width=None):
-        colours = (AMBER, INK, AMBER_LIT) if primary else (WELL, TEXT, LINE)
+    def _button(self, parent, text, command, main=False, width=None):
+        """A raised steel button; the one to press next is bright."""
+        back, lit, ink = (
+            (CYAN, "#b4f0ff", CYAN_INK) if main else (STEEL, STEEL_LIT, WHITE)
+        )
         button = tk.Button(
             parent,
-            text=text,
+            text=text.upper(),
             command=command,
-            bg=colours[0],
-            fg=colours[1],
-            activebackground=colours[2],
-            activeforeground=colours[1],
-            disabledforeground=EDGE,
-            relief="flat",
-            bd=0,
+            bg=back,
+            fg=ink,
+            activebackground=lit,
+            activeforeground=ink,
+            disabledforeground=MUTED,
+            relief="raised",
+            bd=self.px(2),
+            highlightthickness=0,
             cursor="hand2",
-            highlightthickness=0 if primary else 1,
-            highlightbackground=EDGE,
-            font=self.font(10, "bold"),
-            padx=self.px(14),
-            pady=self.px(7),
+            font=self.font(11 if main else 9, "bold"),
+            padx=self.px(16),
+            pady=self.px(9 if main else 5),
         )
         if width:
             button.configure(width=width)
-        button.bind(
-            "<Enter>",
-            lambda _e: button["state"] != "disabled"
-            and button.configure(bg=colours[2]),
-        )
-        button.bind("<Leave>", lambda _e: button.configure(bg=colours[0]))
         return button
 
-    # Setup: which archives, and for whom.
+    def _well(self, parent, text, colour=TEXT, mono=True):
+        """A sunken well holding one value."""
+        well = tk.Frame(parent, bg=WELL, bd=self.px(2), relief="sunken")
+        label = tk.Label(
+            well,
+            text=text,
+            bg=WELL,
+            fg=colour,
+            anchor="w",
+            font=self.font(11, mono=mono),
+            padx=self.px(10),
+            pady=self.px(7),
+        )
+        label.pack(fill="x")
+        return well, label
+
+    # Set up: the folder, and one way to play.
 
     def show_setup(self, problem=""):
         self._clear()
+        self._status("Stopped")
         self._heading(
-            "01   /   SET UP",
-            "Battle room",
-            "Choose the game archives, then play alone or host a friend.",
+            "Total Annihilation",
+            "Choose your Total Annihilation folder and start the server. "
+            "You get a link and a password: anyone you give them to plays "
+            "from this computer, in their own browser.",
         )
-        self._caption(self.body, "Game archives").pack(fill="x")
-        line = tk.Frame(self.body, bg=CARD)
-        line.pack(fill="x", pady=(self.px(4), self.px(12)))
-        self.folder_label = tk.Label(
-            line,
-            bg=WELL,
-            fg=TEXT if self.folder else MUTED,
-            anchor="w",
-            text=self.folder or "No folder chosen",
-            font=self.font(10),
-            padx=self.px(10),
-            pady=self.px(8),
-            highlightthickness=1,
-            highlightbackground=EDGE,
-            width=44,
+        self._caption(self.body, "Game folder")
+        row = tk.Frame(self.body, bg=PANEL)
+        row.pack(fill="x")
+        self._button(row, "Choose…", self._choose).pack(
+            side="right", padx=(self.px(8), 0)
         )
-        self.folder_label.pack(side="left", fill="x", expand=True)
-        self._button(line, "Choose…", self._choose).pack(
-            side="left", padx=(self.px(8), 0)
+        well, self.folder_label = self._well(
+            row,
+            self.folder or "No folder chosen",
+            TEXT if self.folder else MUTED,
+            mono=False,
         )
-
-        self._caption(self.body, "How to play").pack(fill="x")
-        choices = tk.Frame(self.body, bg=CARD)
-        choices.pack(fill="x", pady=(self.px(4), self.px(4)))
-        self.choice = {}
-        for index, (mode, title, detail) in enumerate(
-            (
-                (
-                    "solo",
-                    "Play on this computer",
-                    "The original game in your browser, full screen: its own menus, skirmish and campaign.",
-                ),
-                (
-                    "online",
-                    "Host a friend",
-                    "A link for your friend through Tailscale. You both land in the game's battle room. They can download your game files.",
-                ),
-            )
-        ):
-            tile = tk.Frame(choices, bg=WELL, highlightthickness=2, cursor="hand2")
-            # The preview and the experimental engine each span a row below.
-            tile.grid(
-                row=index // 2 if index < 2 else index - 1,
-                column=index % 2 if index < 2 else 0,
-                columnspan=1 if index < 2 else 2,
-                sticky="nsew",
-                padx=(self.px(8) if index == 1 else 0, 0),
-                pady=(0 if index < 2 else self.px(8), 0),
-            )
-            if index < 2:
-                choices.columnconfigure(index, weight=1, uniform="choice")
-            small = index == 2
-            head = tk.Label(
-                tile,
-                text=title,
-                bg=WELL,
-                fg=TEXT,
-                anchor="w",
-                font=self.font(9 if small else 11, "bold"),
-            )
-            text = tk.Label(
-                tile,
-                text=detail,
-                bg=WELL,
-                fg=MUTED,
-                anchor="w",
-                justify="left",
-                font=self.font(9),
-                wraplength=self.px(330 if small else 215),
-            )
-            if small:
-                head.pack(side="left", padx=(self.px(12), 0), pady=self.px(6))
-                text.pack(side="left", fill="x", padx=self.px(8), pady=self.px(6))
-            else:
-                head.pack(fill="x", padx=self.px(12), pady=(self.px(10), 0))
-                text.pack(fill="x", padx=self.px(12), pady=(self.px(2), self.px(10)))
-            for widget in (tile, head, text):
-                widget.bind("<Button-1>", lambda _e, value=mode: self._pick(value))
-            self.choice[mode] = (tile, head)
-
+        well.pack(side="left", fill="x", expand=True)
         self.problem = tk.Label(
             self.body,
             text=problem,
-            bg=CARD,
+            bg=PANEL,
             fg=ALERT,
             anchor="w",
             justify="left",
-            font=self.font(10),
-            wraplength=self.px(500),
+            wraplength=self.px(520),
+            font=self.font(9),
         )
-        self.problem.pack(fill="x", pady=(self.px(6), 0))
-        self.go = self._button(self.body, "", self._open, primary=True)
-        self.go.pack(fill="x", pady=(self.px(8), 0))
-        self._pick(self.mode)
-
-    def _pick(self, mode):
-        self.mode = mode
-        for value, (tile, head) in self.choice.items():
-            tile.configure(highlightbackground=AMBER if value == mode else LINE)
-            head.configure(fg=AMBER if value == mode else TEXT)
-        self.go.configure(
-            text="Open room  →" if mode in ("online", "local") else "Play  →"
-        )
+        self.problem.pack(fill="x", pady=(self.px(10), 0))
+        self.play = self._button(self.body, "Start the server", self._open, main=True)
+        self.play.pack(side="bottom", fill="x")
+        self.play.configure(state="normal" if self.folder else "disabled")
 
     def _choose(self):
-        folder = filedialog.askdirectory(
+        picked = filedialog.askdirectory(
             parent=self.root,
-            mustexist=True,
-            title="Choose your game folder",
-            initialdir=self.folder,
+            title="Choose your Total Annihilation folder",
+            initialdir=self.folder or None,
         )
-        if folder:
-            self.folder = folder
-            self.folder_label.configure(text=folder, fg=TEXT)
+        if picked:
+            self.folder = picked
+            self.folder_label.configure(text=picked, fg=TEXT)
             self.problem.configure(text="")
+            self.play.configure(state="normal")
 
     def _open(self):
         if not self.folder:
-            self.problem.configure(
-                text="Choose the folder that holds the game archives first."
-            )
             return
-        self.show_opening()
+        self.room = False  # starting
+        self.show_starting()
         threading.Thread(target=self._work, daemon=True).start()
 
     def _work(self):
         try:
-            room = self.start(
-                self.folder, self.mode, lambda line: self.events.put(("say", line))
-            )
+            room = self.start(self.folder, lambda line: self.events.put(("say", line)))
         except (ValueError, OSError) as problem:
             self.events.put(("failed", str(problem) or type(problem).__name__))
         except (
@@ -441,186 +331,98 @@ class RoomWindow:
                 pass
             self.events.put(("open", room))
 
-    # Opening: what is happening, and anything Tailscale asks for.
+    # Starting: what is happening, and anything Tailscale asks for.
 
-    def show_opening(self):
+    def show_starting(self):
         self._clear()
-        if self.mode == "solo":
-            self._heading(
-                "02   /   OPENING",
-                "Starting the game…",
-                "Reading the archives. The game opens in your browser.",
-            )
-        else:
-            self._heading(
-                "02   /   OPENING",
-                "Opening the room…",
-                "Reading the archives and, for an invitation, starting the Tailscale link. "
-                "If Tailscale asks for a first-time approval, its address appears below.",
-            )
-        self.log = self._log(self.body, height=9)
-        self.approve = self._button(
-            self.body, "Open the approval page", lambda: None, primary=True
+        self._status("Starting", AMBER)
+        self._heading(
+            "Starting the server",
+            "Reading the game files and starting the link. If Tailscale asks "
+            "for a first-time approval, its address appears below.",
         )
-        self._button(self.body, "Cancel", self.close).pack(
-            anchor="e", pady=(self.px(10), 0)
-        )
-
-    def _log(self, parent, height):
-        log = tk.Text(
-            parent,
-            height=height,
+        self.log = tk.Text(
+            self.body,
+            height=9,
             width=62,
             bg=WELL,
-            fg=MUTED,
-            bd=0,
+            fg=TEXT,
+            bd=self.px(2),
+            relief="sunken",
             wrap="word",
             font=self.font(9, mono=True),
             padx=self.px(10),
             pady=self.px(8),
-            highlightthickness=1,
-            highlightbackground=LINE,
+            highlightthickness=0,
             insertwidth=0,
-            selectbackground=EDGE,
             cursor="arrow",
         )
-        log.pack(fill="both", expand=True)
-        log.bind(
-            "<Key>", lambda event: None if event.state & 4 else "break"
-        )  # copy, not type
-        return log
+        self.log.pack(fill="both", expand=True)
+        self.log.bind("<Key>", lambda event: None if event.state & 4 else "break")
+        row = tk.Frame(self.body, bg=PANEL)
+        row.pack(fill="x", pady=(self.px(10), 0))
+        self._button(row, "Cancel", self.close).pack(side="right")
+        self.approve = self._button(
+            row, "Open the approval page", lambda: None, main=True
+        )
 
     def _say(self, line):
-        line = line.rstrip()
-        if not line or not getattr(self, "log", None) or not self.log.winfo_exists():
+        log = getattr(self, "log", None)
+        if not log or not log.winfo_exists():
             return
-        self.log.insert("end", line + "\n")
-        self.log.see("end")
+        log.insert("end", line.rstrip() + "\n")
+        log.see("end")
         found = ADDRESS.search(line)
-        approve = getattr(self, "approve", None)
-        if (
-            found
-            and "login.tailscale.com" in found[0]
-            and approve
-            and approve.winfo_exists()
-        ):
-            import webbrowser
+        if found and "login.tailscale.com" in found.group(0):
+            address = found.group(0)
+            self.approve.configure(command=lambda: webbrowser.open(address))
+            self.approve.pack(side="left")
 
-            approve.configure(command=lambda: webbrowser.open(found[0]))
-            approve.pack(fill="x", pady=(self.px(10), 0))
+    # Running: the link, the password and the way in for this computer.
 
-    # Open: the links to hand out and who has arrived.
-
-    def show_open(self, room):
-        import webbrowser
-
+    def show_running(self, room):
         self.room = room
-        solo = room.get("solo", False)
-        target = room["open"]
-        show = lambda: webbrowser.open(target() if callable(target) else target)
         self._clear()
-        self._heading("03   /   LIVE", "Playing" if solo else "Room open", room["note"])
-        self.approve = None
-        seats = tk.Frame(self.body, bg=CARD)
-        seats.pack(fill="x", pady=(0, self.px(12)))
-        self.seat = {}
-        for column, key in enumerate(room["seats"]()):
-            tile = tk.Frame(seats, bg=WELL)
-            tile.grid(
-                row=0,
-                column=column,
-                sticky="ew",
-                padx=(0 if column == 0 else self.px(8), 0),
-            )
-            seats.columnconfigure(column, weight=1, uniform="seat")
-            name = tk.Label(
-                tile,
-                text=self._seat_title(key),
-                bg=WELL,
-                fg=TEXT,
-                font=self.font(10, "bold"),
-            )
-            name.pack(side="left", padx=self.px(12), pady=self.px(9))
-            state = tk.Label(
-                tile, text="offline", bg=WELL, fg=MUTED, font=self.font(9, mono=True)
-            )
-            state.pack(side="right", padx=self.px(12))
-            self.seat[key] = (name, state)
-        grid = tk.Frame(self.body, bg=CARD)
-        grid.pack(fill="x")
-        grid.columnconfigure(1, weight=1)
-        for row, (label, value) in enumerate(room["rows"]):
-            self._caption(grid, label).grid(
-                row=row, column=0, sticky="w", padx=(0, self.px(10))
-            )
-            well = tk.Frame(
-                grid, bg=WELL, highlightthickness=1, highlightbackground=EDGE
-            )
-            well.grid(row=row, column=1, sticky="ew", pady=self.px(4))
-            field = tk.Entry(
-                well,
-                readonlybackground=WELL,
-                fg=TEXT,
-                bd=0,
-                relief="flat",
-                font=self.font(10, mono=True),
-                highlightthickness=0,
-                width=44,
-            )
-            field.insert(0, value)
-            field.configure(state="readonly")
-            field.pack(fill="x", padx=self.px(8), pady=self.px(6))
-            button = self._button(grid, "Copy", lambda: None, width=7)
-            button.configure(command=lambda b=button, v=value: self._copy(b, v))
-            button.grid(row=row, column=2, padx=(self.px(8), 0))
-        self.log = self._log(self.body, height=3)
-        self.log.pack_configure(pady=(self.px(12), 0))
-        for line in room.get("lines", ()):
-            self._say(line)
-        bar = tk.Frame(self.body, bg=CARD)
-        bar.pack(fill="x", pady=(self.px(12), 0))
+        self._status("Server running", CYAN)
+        self._heading("Server running", room.get("note", ""))
+        for label, value in room["rows"]:
+            self._caption(self.body, label)
+            row = tk.Frame(self.body, bg=PANEL)
+            row.pack(fill="x", pady=(0, self.px(12)))
+            copy = self._button(row, "Copy", lambda: None, width=7)
+            copy.configure(command=lambda b=copy, v=value: self._copy(b, v))
+            copy.pack(side="right", padx=(self.px(8), 0))
+            well, _ = self._well(row, value, CYAN)
+            well.pack(side="left", fill="x", expand=True)
+        row = tk.Frame(self.body, bg=PANEL)
+        row.pack(side="bottom", fill="x")
+        self._button(row, "Stop the server", self.close).pack(side="right")
         self._button(
-            bar, "Open game  →" if solo else "Open my game  →", show, primary=True
-        ).pack(side="left", fill="x", expand=True)
-        self._button(bar, "End room", self.close).pack(
-            side="left", padx=(self.px(8), 0)
-        )
-        self._watch()
-        if solo:
-            self._say("The game opened in your browser. Open game opens it again.")
-            show()
-
-    def _seat_title(self, key, who=""):
-        title = "You" if self.room.get("solo") else key.title()
-        return f"{title}  ·  {who}" if who and who != title else title
+            row,
+            "Play on this computer",
+            lambda: webbrowser.open(room["open"]),
+            main=True,
+        ).pack(side="left", fill="x", expand=True, padx=(0, self.px(10)))
+        self.root.after(1000, self._watch)
+        webbrowser.open(room["open"])
 
     def _copy(self, button, value):
         self.root.clipboard_clear()
         self.root.clipboard_append(value)
-        button.configure(text="Copied", fg=GREEN)
+        button.configure(text="COPIED")
         self.root.after(
-            1400,
-            lambda: button.winfo_exists() and button.configure(text="Copy", fg=TEXT),
+            1400, lambda: button.winfo_exists() and button.configure(text="COPY")
         )
 
     def _watch(self):
-        if self.closing or self.room is None:
+        if self.closing or not self.room:
             return
         try:
-            seats = self.room["seats"]()
-        except ValueError as problem:
-            self.events.put(("ended", str(problem)))
+            self.room["watch"]()
+        except ValueError as ended:
+            self.events.put(("ended", str(ended)))
             return
-        for key, (name, state) in self.seat.items():
-            who, how = seats[key]
-            name.configure(text=self._seat_title(key, who))
-            state.configure(
-                text=how,
-                fg=MUTED if how == "offline" else GREEN if how == "ready" else AMBER,
-            )
         self.root.after(1000, self._watch)
-
-    # Events from the worker thread, and the way out.
 
     def _drain(self):
         try:
@@ -629,7 +431,7 @@ class RoomWindow:
                 if kind == "say":
                     self._say(value)
                 elif kind == "open":
-                    self.show_open(value)
+                    self.show_running(value)
                 elif kind in ("failed", "ended"):
                     self._halt()
                     self.show_setup(value)
@@ -678,7 +480,7 @@ class RoomWindow:
         if self.update:
             self.version_label.configure(
                 text=f"{VERSION}  ·  Update to {self.update[0]}  →",
-                fg=AMBER,
+                fg=CYAN,
                 cursor="hand2",
             )
         else:
@@ -690,7 +492,7 @@ class RoomWindow:
         tag = self.update[0]
         if self.room is not None:
             messagebox.showinfo(
-                "TA-COOP", "End the room first, then update.", parent=self.root
+                "TA-COOP", "Stop the server first, then update.", parent=self.root
             )
             return
         if not RUNNING_EXE:
@@ -742,10 +544,12 @@ class RoomWindow:
         threading.Thread(target=self.stop, daemon=True).start()
 
     def close(self):
-        if self.closing:
+        """Stop the server; from the running or starting screen go back to set up."""
+        if self.room is not None:
+            self._halt()
+            self.show_setup()
             return
         self.closing = True
-        self.root.withdraw()
         try:
             self.stop()
         finally:
@@ -755,51 +559,34 @@ class RoomWindow:
         self.root.mainloop()
 
 
-def _preview(screen):
-    """Show one screen with made-up values and no server."""
+def main():
+    """A preview of one screen, with nothing behind it."""
+    screen = sys.argv[1] if len(sys.argv) > 1 else "setup"
     window = RoomWindow(lambda *_: None, lambda: None)
-    lines = [
-        "Preparing room...",
-        "Starting the game link. Follow any first-time approval instructions below.",
-        "To enable Funnel on your tailnet, visit:",
-        "https://login.tailscale.com/f/funnel?node=example",
-    ]
-    if screen == "opening":
-        window.folder = "C:\\Games\\Total Annihilation"
-        window.show_opening()
-        for line in lines:
+    if screen == "starting":
+        window.show_starting()
+        for line in (
+            "Starting the game over C:/Games/Total Annihilation",
+            "The game is served at http://127.0.0.1:47817/",
+            "Starting the game link. Follow any first-time approval instructions below.",
+            "To approve, visit: https://login.tailscale.com/f/funnel?node=example",
+        ):
             window._say(line)
-    elif screen == "solo":
-        window.mode = "solo"
-        window.show_open(
-            dict(
-                rows=[],
-                note="Single player on this computer. Nothing is shared and no one else can join.",
-                open=lambda: "about:blank",
-                seats=lambda: {"host": ("You", "ready")},
-                solo=True,
-            )
-        )
-    elif screen == "open":
-        window.show_open(
+    elif screen == "running":
+        webbrowser.open = lambda address: None
+        window.show_running(
             dict(
                 rows=[
-                    (
-                        "Link for your friend",
-                        "https://server.example.ts.net:10000/?k=Q2hhbmdlTWVQbGVhc2U",
-                    ),
+                    ("Link", "https://server.example.ts.net:10000"),
+                    ("Password", "Storm-Ridge-482"),
                 ],
-                note="Send your friend the link. Anyone who has it can join and can download your game files, so send it only to them. Both of you need Chrome or Edge 137 or newer.",
+                note="Give the link and the password to the people you are playing with. They sign in with the password and play in Chrome or Edge 137 or newer.",
                 open="https://example.invalid/",
-                seats=dict,
-                lines=[
-                    "Available on the internet:",
-                    "https://server.example.ts.net:10000",
-                ],
+                watch=lambda: None,
             )
         )
     window.run()
 
 
 if __name__ == "__main__":
-    _preview(sys.argv[1] if len(sys.argv) > 1 else "setup")
+    main()

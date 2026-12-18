@@ -6,7 +6,7 @@ A browser has no sockets of the kind the game's network play uses, so the
 game built for the browser (src/netgame/socket/web_sockets.cpp) sends what
 it would have put on the network through a WebSocket to this relay, which
 serve.py answers at /net. Every page that connects is one machine on a
-network of their own, 10.77.0.0/24 (the host's page is 10.77.0.1): the relay carries datagrams (to one
+network of their own, 10.77.0.0/24: the relay carries datagrams (to one
 address, or to all for the game search) and connections between them, and
 nothing reaches or comes from anywhere else.
 
@@ -21,6 +21,7 @@ integers big-endian.
     5 DATA        id(4) data
     6 CLOSE       id(4)
     9 UNBIND      kind(1: 1 datagram, 3 listening) port(2)
+    10 HOSTING    name (UTF-8; empty when the battle room closes)
 
     relay to page
     0 HELLO       your_ip(4)
@@ -103,6 +104,7 @@ class Page:
         # This page's connection id -> (the other page, its id for it).
         self.links = {}
         self.next_accepted = 1 << 31
+        self.hosting = ""  # the name its battle room is open under
 
     def send(self, payload):
         try:
@@ -120,22 +122,23 @@ class Relay:
         self.lock = threading.Lock()
         self.pages = {}
 
-    def join(self, wfile, host=None):
-        """A new page's place: the host's is always the first address.
-
-        host is True for the host's page, False for a guest's (which never
-        takes the first address) and None where the first to arrive hosts.
-        """
+    def join(self, wfile):
         with self.lock:
-            first = 2 if host is False else 1
-            for last in range(first, (1 if host else MOST_PAGES) + 1):
+            for last in range(1, MOST_PAGES + 1):
                 ip = NETWORK + bytes((last,))
                 if ip not in self.pages:
                     page = self.pages[ip] = Page(ip, wfile)
-                    break
-            else:
-                return None
-        return page
+                    return page
+        return None
+
+    def hosting(self):
+        """The pages with a battle room open: each one's address and name."""
+        with self.lock:
+            return [
+                {"address": ".".join(map(str, page.ip)), "name": page.hosting}
+                for page in self.pages.values()
+                if page.hosting
+            ]
 
     def leave(self, page):
         with self.lock:
@@ -161,6 +164,10 @@ class Relay:
         elif op == 9 and len(body) == 3:
             ports = page.udp if body[0] == 1 else page.listening
             ports.discard(struct.unpack(">H", body[1:])[0])
+        elif op == 10 and len(body) <= 64:
+            # The page has opened a battle room under this name; an empty
+            # name says it has closed it.
+            page.hosting = body.decode("utf-8", "replace")
         elif op == 2 and len(body) >= 8:
             to_ip, (to_port, from_port) = body[:4], struct.unpack(">HH", body[4:8])
             packet = (
@@ -213,13 +220,13 @@ class Relay:
             if link:
                 link[0].send(b"\x06" + struct.pack(">I", link[1]))
 
-    def serve(self, handler, host=None):
+    def serve(self, handler):
         """Answer one /net request on an http.server handler until it ends."""
         key = handler.headers.get("Sec-WebSocket-Key")
         if handler.headers.get("Upgrade", "").lower() != "websocket" or not key:
             handler.send_error(400)
             return
-        page = self.join(handler.wfile, host)
+        page = self.join(handler.wfile)
         if page is None:
             handler.send_error(503)
             return

@@ -215,7 +215,7 @@ async function refresh() {
   }
   const bytes = files.reduce((sum, [, file]) => sum + file.size, 0);
   panel("ready");
-  $("play").disabled = false;
+  for (const id of ["play", "host"]) $(id).disabled = false;
   show(
     `${archives.length} archives and ${files.length - archives.length} music tracks ` +
       `(${Math.round(bytes / 1048576)} MB) are kept in this browser.`,
@@ -666,6 +666,11 @@ function openNetwork() {
     };
     const net = {
       ip: null,
+      // Tells the relay this page has a battle room open under name.
+      hosting(name) {
+        if (link.readyState === WebSocket.OPEN)
+          pack(10, new TextEncoder().encode(name));
+      },
       open(stream) {
         if (link.readyState !== WebSocket.OPEN) return NET.BAD;
         const fd = nextFd++;
@@ -860,41 +865,64 @@ function openNetwork() {
   });
 }
 
-// This browser's seat in the game the server offers: "solo" on this
-// computer alone, or "host" or "guest" in an invited game (serve.py).
+// Whether the server has other players: "solo" on this computer alone, or
+// "player" on a server people sign in to (serve.py), where the page also
+// offers to host a multiplayer game or to join one that is open.
 let seat = "solo";
+let hosts = []; // the battle rooms open now: each one's address and name
 async function findSeat() {
   try {
     const answer = await (
       await fetch("seat.json", { cache: "no-store" })
     ).json();
-    if (answer.seat === "host" || answer.seat === "guest") seat = answer.seat;
+    if (answer.seat === "player") seat = "player";
   } catch {}
   if (seat === "solo") return;
-  $("seattext").textContent =
-    seat === "host"
-      ? "You are hosting. Play opens the battle room; your friend joins it there."
-      : "You are joining. Play takes you to the host's battle room.";
   let kept = "";
   try {
     kept = localStorage.getItem("oa-player-name") || "";
   } catch {}
-  $("name").value = kept || (seat === "host" ? "Host" : "Guest");
-  $("seat").hidden = false;
+  $("name").value = kept || "Player";
+  for (const id of ["seat", "host", "join", "seattext"]) $(id).hidden = false;
+  $("play").textContent = "Play alone";
+  watchHosts();
+}
+
+// Keeps the Join button to what is true now: someone has a battle room open.
+async function watchHosts() {
+  while (window.oaState !== "loading" && window.oaState !== "running") {
+    try {
+      hosts = (await (await fetch("hosts.json", { cache: "no-store" })).json())
+        .hosts;
+    } catch {
+      hosts = [];
+    }
+    const open = hosts[0];
+    $("join").disabled = !open || $("play").disabled;
+    $("join").textContent = open ? `Join ${open.name}'s game` : "Join a game";
+    $("seattext").textContent = open
+      ? `${open.name} has a battle room open.`
+      : "Nobody is hosting yet. Host a game, or wait for a friend to.";
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 }
 
 // The name the battle room shows: at most 16 characters, as the game allows.
 function playerName() {
   const typed = $("name").value.replace(/\s+/g, " ").trim().slice(0, 16);
-  const name = typed || (seat === "host" ? "Host" : "Guest");
+  const name = typed || "Player";
   try {
     localStorage.setItem("oa-player-name", name);
   } catch {}
   return name;
 }
 
+// How this page starts the game: "menu" for its main menu, "host" to open a
+// battle room, or the address of one to join.
+let multiplayer = "menu";
+
 async function play() {
-  $("play").disabled = true;
+  for (const id of ["play", "host", "join"]) $(id).disabled = true;
   if ($("fullscreen").checked && !params.has("autoplay")) {
     enterFullScreen();
     keepFullScreen();
@@ -951,13 +979,15 @@ async function play() {
       if (!globalThis.oaNet)
         note("page: no pages' network; single player only");
       const args = ["--game-dir", GAME_DIR];
-      // An invited game goes straight to the battle room: the host's page
-      // makes the game and a guest's joins it at the host's address on the
-      // pages' network, where the relay always puts the host first.
-      if (seat !== "solo" && globalThis.oaNet) {
+      // Hosting and joining go straight to the game's battle room, over
+      // the pages' network; the relay is told who hosts so the others'
+      // pages can offer to join.
+      if (multiplayer !== "menu" && globalThis.oaNet) {
         const name = playerName();
-        if (seat === "host") args.push("--host", "--game-name", "TA-COOP");
-        else args.push("--join", "10.77.0.1");
+        if (multiplayer === "host") {
+          args.push("--host", "--game-name", "TA-COOP");
+          globalThis.oaNet.hosting(name);
+        } else args.push("--join", multiplayer);
         args.push("--player-name", name);
       }
       args.push("--skip-intro", ...extra);
@@ -982,6 +1012,15 @@ $("files").addEventListener("change", (event) =>
   keepPicked(event.target.files),
 );
 $("play").addEventListener("click", play);
+$("host").addEventListener("click", () => {
+  multiplayer = "host";
+  play();
+});
+$("join").addEventListener("click", () => {
+  if (!hosts[0]) return;
+  multiplayer = hosts[0].address;
+  play();
+});
 $("forget").addEventListener("click", forget);
 
 (async () => {

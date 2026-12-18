@@ -89,24 +89,25 @@ def build(with_engine=True):
             """TA-COOP for Windows x64
 
 Extract the whole folder. Run Start battle room.cmd. Choose the folder of
-your Total Annihilation game files and click Play.
+your Total Annihilation game files and click Start the server.
 
-The game opens in Chrome or Edge 137 or newer (not Firefox or Safari): the
-original engine, with its own menus, skirmish and campaign. The first
-start copies your game files into the browser, which takes a minute; later
-starts reuse them. Click in the game for full screen; F11 leaves and
-returns.
+The window shows a link and a password. Give both to the people you are
+playing with: they open the link in Chrome or Edge 137 or newer (not
+Firefox or Safari), type the password, and play from this computer in their
+own browser. Play on this computer opens the game for you, already signed
+in.
 
-Play on this computer is single player. End room in the window stops it.
+On the game's page: Play alone is the game's own menu, with skirmish and
+the campaigns. Host a multiplayer game opens the battle room; the others
+then see Join. In the battle room everyone ticks Go and the host clicks
+Start Game. The first start copies the game files into the browser, which
+takes a minute. Click in the game for full screen; F11 leaves and returns.
 
-Host a friend needs Tailscale on this computer only (tailscale.com); on
-first use the window shows Tailscale's approval page. The window then
-shows a link for your friend. They open it in Chrome or Edge 137 or newer,
-type a name and click Play; you do the same in the tab that opens for you.
-You both arrive in the game's battle room: tick Go, and the host clicks
-Start Game. Anyone with the link can join and can download your game
-files, so send it only to the person you are playing with. End room stops
-sharing; the next room has a new link.
+The link needs Tailscale on this computer only (tailscale.com); on first
+use the window shows Tailscale's approval page. Without Tailscale the game
+still plays on this computer. Anyone with the link and the password can
+download your game files, so share them only with the people you play
+with. The password stays the same each time. Stop the server ends it.
 
 Game files are not included. Source and licence information:
 https://github.com/LimLim24/TA-COOP/tree/main

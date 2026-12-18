@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
 # SPDX-License-Identifier: GPL-3.0-only
-"""Serve the original engine, built for the browser, to the host and to invited friends.
+"""Serve the original engine, built for the browser, behind a link and a password.
 
 The host sees one window (room_window.py) and no console: every line this
 prints, and every line Tailscale prints, goes to the window.
@@ -91,69 +91,99 @@ def stop(proc):
             proc.wait()
 
 
-# How the host plays the original engine in the browser (engine-app/serve.py):
-# alone on this computer, or with friends who are sent a link.
-MODES = ("solo", "online")
+# The words a password is made of: easy to read out and to type, and none
+# of them from the game.
+WORDS = (
+    "amber anchor arrow basalt beacon birch bridge canyon cedar cinder cobalt comet "
+    "copper coral crater delta ember falcon flint forge glacier granite harbor hollow "
+    "iron island jasper juniper lantern ledge marble meadow mesa mirror north onyx "
+    "orbit pillar pine quartz raven reef ridge river signal silver slate spruce storm "
+    "summit thunder tundra valley vector willow winter"
+).split()
+
+
+def new_password():
+    """A password like Storm-Ridge-482: about 22 bits, behind a limit on guesses."""
+    first, second = (secrets.choice(WORDS).capitalize() for _ in range(2))
+    return f"{first}-{second}-{secrets.randbelow(900) + 100}"
+
+
+def kept_password():
+    """This computer's password, made once and kept, so a friend's stays good."""
+    root = os.getenv("LOCALAPPDATA")
+    path = Path(root) / "TA-COOP" / "password.txt" if root else None
+    try:
+        if path:
+            kept = path.read_text(encoding="utf8").strip()
+            if re.fullmatch(r"[A-Za-z]+-[A-Za-z]+-[0-9]{3}", kept):
+                return kept
+    except OSError:
+        pass
+    password = new_password()
+    try:
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(password, encoding="utf8")
+    except OSError:
+        pass
+    return password
 
 
 class Room:
-    """The engine page's server on this computer."""
+    """The game's server on this computer, and the link that reaches it."""
 
-    def __init__(self, engine_app=None):
+    def __init__(self, engine_app=None, funnel=None, password=None):
         # The original engine's game for the browser (engine-app/build.sh);
         # None takes engine-app/serve.py's.
         self.engine_app = engine_app
+        # What makes the link: start_funnel, or a test's stand-in.
+        self.funnel = funnel or start_funnel
+        self.password = password
         self.http = None
         self.proc = None
         self.lock = threading.Lock()
 
-    def start(self, folder, mode, say):
+    def start(self, folder, say):
         """Serve the game; called off the window's thread. Returns what the window shows."""
-        if mode not in MODES:
-            raise ValueError("Choose how to play.")
         sys.path.insert(0, str(Path(__file__).resolve().parent / "engine-app"))
         import serve as engine_app
 
         site = self.engine_app or engine_app.SITE
-        online = mode == "online"
-        access = None
-        if online:
-            # One secret link for the host and one for the guests.
-            access = engine_app.Access(
-                {secrets.token_urlsafe(24): "host", secrets.token_urlsafe(24): "guest"}
-            )
+        password = self.password or kept_password()
+        # This computer's own browser is signed in by a key in its address,
+        # good for this run alone.
+        access = engine_app.Access(password, local_key=secrets.token_urlsafe(24))
         say("Starting the game over " + folder)
         http, origin = engine_app.start(Path(folder), site, access=access)
         http.service = "engine-app"  # so stop() shuts it down
         with self.lock:
             self.http = http
         say("The game is served at " + origin)
-        if not online:
+        local = f"{origin}?k={access.local_key}"
+        try:
+            proc, public = self.funnel(origin.rstrip("/"), say)
+        except (ValueError, OSError, subprocess.SubprocessError) as problem:
+            # No link: the game still plays on this computer.
+            say(f"No link for other computers: {problem}")
             return dict(
-                rows=[],
-                note="The game opens in Chrome or Edge 137 or newer. The first start copies your archives into the browser.",
-                open=origin,
-                seats=dict,
-                solo=True,
+                rows=[("Link", "None: " + str(problem))],
+                note="The server is running for this computer only. Other people cannot reach it until Tailscale is installed and signed in here.",
+                open=local,
+                watch=lambda: None,
             )
-        proc, public = start_funnel(origin.rstrip("/"), say)
         with self.lock:
             self.proc = proc
         access.hosts.add(public.split("//", 1)[1].rsplit(":", 1)[0].lower())
-        links = {seat: secret for secret, seat in access.invites.items()}
 
-        def seats():
+        def watch():
             if self.proc and self.proc.poll() is not None:
-                raise ValueError("The Tailscale connection ended, so the room closed.")
-            return {}
+                raise ValueError("The Tailscale link ended, so the server stopped.")
 
         return dict(
-            rows=[("Link for your friend", f"{public}/?k={links['guest']}")],
-            note="Send your friend the link. Anyone who has it can join and can download your game files, so send it only to them. Both of you need Chrome or Edge 137 or newer.",
-            # The host plays at this computer's own address, where the
-            # browser already keeps the archives from playing alone.
-            open=f"{origin}?k={links['host']}",
-            seats=seats,
+            rows=[("Link", public), ("Password", password)],
+            note="Give the link and the password to the people you are playing with. They sign in, then play in Chrome or Edge 137 or newer. They can download your game files, so share these only with them.",
+            open=local,
+            watch=watch,
         )
 
     def stop(self):
