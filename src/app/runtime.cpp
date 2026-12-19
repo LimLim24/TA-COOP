@@ -2603,6 +2603,9 @@ void Runtime::rebuild_surface() {
     // compared with the rest of the frame, not with the same text of the
     // frames before it.
     oa::ui::kit::text_fit_begin_paint();
+    // Until this frame's menu is drawn with its drawing noted, no noted
+    // drawing is this frame's.
+    menu_drawing_noted_ = false;
     // The battle room's own draw replaces the surface, so its colour cells
     // are stamped after that draw. A dialog covering the room is left alone.
     const auto stamp_battle_room = [this] {
@@ -2748,7 +2751,15 @@ void Runtime::rebuild_surface() {
         present_load_game_panel(lists);
     // A picture the screen's art lacks is drawn as none, and logged once.
     std::vector<renderer::DrawFault> faults;
-    renderer::render_screen_into(surface_, resources_, presentation, lists, &faults);
+    if (large_art_scale_ != 0) {
+        // The menu's drawing is noted, to be drawn again larger
+        // (present_large_frame).
+        const renderer::DrawNotes notes(menu_drawing_);
+        renderer::render_screen_into(surface_, resources_, presentation, lists, &faults);
+        menu_drawing_noted_ = true;
+    } else {
+        renderer::render_screen_into(surface_, resources_, presentation, lists, &faults);
+    }
     if (!faults.empty()) {
         // The screen, and the GUI file it was laid out from.
         std::string where = std::string(screen_label(screen_)) + " screen";

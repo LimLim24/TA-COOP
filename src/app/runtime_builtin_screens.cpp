@@ -316,6 +316,7 @@ struct BuiltinScreens {
     }
 
     static renderer::MainMenuResources load_main_menu(Runtime& runtime) {
+        runtime.find_large_art();
         return renderer::load_main_menu(
             runtime.assets_,
             runtime.main_menu_overlay_ ? renderer::MainMenuLayout::with_overlay

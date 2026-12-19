@@ -7,6 +7,7 @@ prints, and every line Tailscale prints, goes to the window.
 """
 
 import json
+import large_art
 import os
 from pathlib import Path
 import re
@@ -123,6 +124,16 @@ def forget_kept_password():
         pass
 
 
+def extra_archives():
+    """Archives the game is given with the game folder's own.
+
+    The larger pictures of the game's menu art (large_art.py), where there
+    are any.
+    """
+    path = large_art.archive_file()
+    return [path] if path is not None else []
+
+
 class Room:
     """The game's server on this computer, and the link that reaches it."""
 
@@ -151,7 +162,9 @@ class Room:
         # good for this run alone.
         access = engine_app.Access(password, local_key=secrets.token_urlsafe(24))
         say("Starting the game over " + folder)
-        http, origin = engine_app.start(Path(folder), site, access=access)
+        http, origin = engine_app.start(
+            Path(folder), site, access=access, extras=extra_archives()
+        )
         http.service = "engine-app"  # so stop() shuts it down
         with self.lock:
             self.http = http

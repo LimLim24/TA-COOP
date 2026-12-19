@@ -1,0 +1,565 @@
+// SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+// SPDX-License-Identifier: GPL-3.0-only
+
+#include "oa/ui/frontend_renderer/large_frame.hpp"
+
+#include "oa/formats/png.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+namespace oa::ui::frontend_renderer {
+
+namespace {
+
+/// The list this thread's drawing is noted in, or null.
+thread_local DrawList* noted_list = nullptr;
+/// How many DrawNotesHeld are alive on this thread.
+thread_local uint32_t fills_held = 0;
+
+/// The longest side a larger picture may have, in pixels.
+constexpr uint32_t most_large_side = 8192;
+/// The most pixels a noted sprite may have.
+constexpr uint64_t most_sprite_pixels = 1U << 22U;
+
+constexpr uint64_t fnv_start = 0xcbf29ce484222325ULL;
+constexpr uint64_t fnv_prime = 0x100000001b3ULL;
+
+/// Mixes bytes into an FNV-1a hash.
+uint64_t mix(uint64_t hash, const uint8_t* bytes, std::size_t count) noexcept {
+    for (std::size_t at = 0; at < count; ++at) {
+        hash ^= bytes[at];
+        hash *= fnv_prime;
+    }
+    return hash;
+}
+
+/// Mixes a number's four bytes, low byte first, into an FNV-1a hash.
+uint64_t mix(uint64_t hash, uint32_t value) noexcept {
+    const std::array<uint8_t, 4> bytes{
+        static_cast<uint8_t>(value),
+        static_cast<uint8_t>(value >> 8U),
+        static_cast<uint8_t>(value >> 16U),
+        static_cast<uint8_t>(value >> 24U),
+    };
+    return mix(hash, bytes.data(), bytes.size());
+}
+
+/// The part of a rectangle inside a frame.
+struct Inside {
+    int64_t left = 0;
+    int64_t top = 0;
+    int64_t right = 0;  ///< one past the last column
+    int64_t bottom = 0; ///< one past the last row
+
+    [[nodiscard]] bool empty() const noexcept { return left >= right || top >= bottom; }
+};
+
+Inside inside(int64_t x, int64_t y, int64_t width, int64_t height, const Surface& frame) {
+    return {
+        std::max<int64_t>(x, 0),
+        std::max<int64_t>(y, 0),
+        std::min<int64_t>(x + width, frame.width),
+        std::min<int64_t>(y + height, frame.height),
+    };
+}
+
+/// Makes a frame of a size, every pixel black.
+void make_frame(Surface& frame, uint32_t width, uint32_t height) {
+    frame.width = width;
+    frame.height = height;
+    frame.rgb.assign(static_cast<std::size_t>(width) * height * 3U, 0);
+}
+
+uint8_t* pixel_at(Surface& frame, int64_t x, int64_t y) {
+    return frame.rgb.data() +
+           (static_cast<std::size_t>(y) * frame.width + static_cast<std::size_t>(x)) * 3U;
+}
+
+/// Tells whether an op's pixels are as many as its kind and size need.
+bool whole(const DrawOp& op) {
+    const std::size_t count = static_cast<std::size_t>(op.width) * op.height;
+    switch (op.kind) {
+    case DrawKind::fill:
+        return true;
+    case DrawKind::picture:
+        return op.pixels.size() == count * 3U;
+    case DrawKind::sprite:
+    case DrawKind::text:
+        return op.pixels.size() == count * 4U;
+    }
+    return false;
+}
+
+/// Fills a rectangle of a frame.
+void fill_rect(
+    Surface& frame,
+    int64_t x,
+    int64_t y,
+    int64_t width,
+    int64_t height,
+    std::array<uint8_t, 3> colour
+) {
+    const Inside part = inside(x, y, width, height, frame);
+    if (part.empty())
+        return;
+    for (int64_t row = part.top; row < part.bottom; ++row) {
+        uint8_t* out = pixel_at(frame, part.left, row);
+        for (int64_t column = part.left; column < part.right; ++column, out += 3)
+            std::memcpy(out, colour.data(), 3);
+    }
+}
+
+/// Draws pixels of red, green, blue and alpha over a frame.
+///
+/// @param frame the frame drawn on
+/// @param x left edge in the frame
+/// @param y top edge in the frame
+/// @param width the picture's width
+/// @param height the picture's height
+/// @param rgba its width * height * 4 bytes
+void blend_rgba(
+    Surface& frame, int64_t x, int64_t y, uint32_t width, uint32_t height, const uint8_t* rgba
+) {
+    const Inside part = inside(x, y, width, height, frame);
+    if (part.empty())
+        return;
+    for (int64_t row = part.top; row < part.bottom; ++row) {
+        const uint8_t* from = rgba + (static_cast<std::size_t>(row - y) * width +
+                                      static_cast<std::size_t>(part.left - x)) *
+                                         4U;
+        uint8_t* out = pixel_at(frame, part.left, row);
+        for (int64_t column = part.left; column < part.right; ++column, out += 3, from += 4) {
+            const uint32_t alpha = from[3];
+            if (alpha == 0)
+                continue;
+            if (alpha == 255) {
+                std::memcpy(out, from, 3);
+                continue;
+            }
+            for (int channel = 0; channel < 3; ++channel)
+                out[channel] = static_cast<uint8_t>(
+                    (from[channel] * alpha + out[channel] * (255U - alpha) + 127U) / 255U
+                );
+        }
+    }
+}
+
+/// Copies pixels of red, green and blue over a frame.
+void copy_rgb(
+    Surface& frame, int64_t x, int64_t y, uint32_t width, uint32_t height, const uint8_t* rgb
+) {
+    const Inside part = inside(x, y, width, height, frame);
+    if (part.empty())
+        return;
+    const auto bytes = static_cast<std::size_t>(part.right - part.left) * 3U;
+    for (int64_t row = part.top; row < part.bottom; ++row)
+        std::memcpy(
+            pixel_at(frame, part.left, row),
+            rgb + (static_cast<std::size_t>(row - y) * width +
+                   static_cast<std::size_t>(part.left - x)) *
+                      3U,
+            bytes
+        );
+}
+
+/// Makes a picture of red, green, blue and alpha twice the size, each pixel
+/// four, with the steps of slanted edges rounded (the Scale2x rule): a
+/// corner of the four takes a neighbour's pixel where the two neighbours on
+/// its sides are the same and the other two differ from them.
+std::vector<uint32_t> twice(const std::vector<uint32_t>& from, uint32_t width, uint32_t height) {
+    std::vector<uint32_t> to(static_cast<std::size_t>(width) * height * 4U);
+    const auto at = [&](int64_t x, int64_t y) {
+        x = std::clamp<int64_t>(x, 0, int64_t{width} - 1);
+        y = std::clamp<int64_t>(y, 0, int64_t{height} - 1);
+        return from[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)];
+    };
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint32_t here = at(x, y);
+            const uint32_t up = at(x, int64_t{y} - 1);
+            const uint32_t down = at(x, int64_t{y} + 1);
+            const uint32_t left = at(int64_t{x} - 1, y);
+            const uint32_t right = at(int64_t{x} + 1, y);
+            uint32_t* out = to.data() + (static_cast<std::size_t>(y) * 2U * width + x) * 2U;
+            const bool differ = up != down && left != right;
+            out[0] = differ && left == up ? left : here;
+            out[1] = differ && up == right ? right : here;
+            out[static_cast<std::size_t>(width) * 2U] = differ && left == down ? left : here;
+            out[static_cast<std::size_t>(width) * 2U + 1U] = differ && down == right ? right : here;
+        }
+    }
+    return to;
+}
+
+/// Makes a sprite larger: by rounded doubling while the scale halves, then
+/// by repeating pixels.
+///
+/// @param op a sprite or lettering
+/// @param scale how many times larger, each way
+/// @return op.width * scale by op.height * scale pixels of red, green, blue and alpha
+std::vector<uint8_t> enlarged(const DrawOp& op, uint32_t scale) {
+    uint32_t width = op.width;
+    uint32_t height = op.height;
+    std::vector<uint32_t> pixels(static_cast<std::size_t>(width) * height);
+    for (std::size_t at = 0; at < pixels.size(); ++at) {
+        const uint8_t* from = op.pixels.data() + at * 4U;
+        // A pixel that is not drawn is one value, whatever colour lies under it.
+        pixels[at] = from[3] == 0 ? 0U
+                                  : (uint32_t{from[0]} | uint32_t{from[1]} << 8U |
+                                     uint32_t{from[2]} << 16U | 0xff000000U);
+    }
+    uint32_t left = scale;
+    while (left % 2U == 0) {
+        pixels = twice(pixels, width, height);
+        width *= 2U;
+        height *= 2U;
+        left /= 2U;
+    }
+    std::vector<uint8_t> rgba(static_cast<std::size_t>(width) * left * height * left * 4U);
+    for (uint32_t y = 0; y < height * left; ++y) {
+        for (uint32_t x = 0; x < width * left; ++x) {
+            const uint32_t pixel = pixels[static_cast<std::size_t>(y / left) * width + x / left];
+            uint8_t* out = rgba.data() + (static_cast<std::size_t>(y) * width * left + x) * 4U;
+            out[0] = static_cast<uint8_t>(pixel);
+            out[1] = static_cast<uint8_t>(pixel >> 8U);
+            out[2] = static_cast<uint8_t>(pixel >> 16U);
+            out[3] = static_cast<uint8_t>(pixel >> 24U);
+        }
+    }
+    return rgba;
+}
+
+/// Tells whether a tile of a shown frame is the same as the check frame's.
+///
+/// @param shown_rows the shown frame's pixels at the tile's top left
+/// @param check_rows the check frame's pixels there
+/// @param stride bytes from one row to the next, in both
+/// @param spark the colour that counts as the same, if any
+/// @param left the tile's left edge
+/// @param top the tile's top edge
+/// @param[in,out] sparks receives the sparks of a tile that is the same
+bool same_tile(
+    const uint8_t* shown_rows,
+    const uint8_t* check_rows,
+    std::size_t stride,
+    const std::optional<std::array<uint8_t, 3>>& spark,
+    uint32_t left,
+    uint32_t top,
+    std::vector<SparkPixel>& sparks
+) {
+    const std::size_t tile_bytes = static_cast<std::size_t>(large_frame_tile) * 3U;
+    const std::size_t sparks_before = sparks.size();
+    for (uint32_t row = 0; row < large_frame_tile; ++row) {
+        const uint8_t* shown = shown_rows + row * stride;
+        const uint8_t* check = check_rows + row * stride;
+        if (std::memcmp(shown, check, tile_bytes) == 0)
+            continue;
+        // The row differs: every pixel that does must be a spark.
+        for (uint32_t column = 0; column < large_frame_tile; ++column) {
+            const uint8_t* pixel = shown + static_cast<std::size_t>(column) * 3U;
+            if (std::memcmp(pixel, check + static_cast<std::size_t>(column) * 3U, 3) == 0)
+                continue;
+            if (!spark || std::memcmp(pixel, spark->data(), 3) != 0) {
+                sparks.resize(sparks_before);
+                return false;
+            }
+            sparks.push_back({left + column, top + row});
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+DrawNotes::DrawNotes(DrawList& list) noexcept : before_(noted_list) {
+    list.width = 0;
+    list.height = 0;
+    list.ops.clear();
+    noted_list = &list;
+}
+
+DrawNotes::~DrawNotes() {
+    noted_list = before_;
+}
+
+DrawNotesHeld::DrawNotesHeld() noexcept {
+    ++fills_held;
+}
+
+DrawNotesHeld::~DrawNotesHeld() {
+    --fills_held;
+}
+
+bool drawing_noted() noexcept {
+    return noted_list != nullptr;
+}
+
+void note_size(uint32_t width, uint32_t height) {
+    if (noted_list == nullptr)
+        return;
+    noted_list->width = width;
+    noted_list->height = height;
+}
+
+void note_picture(
+    int32_t x, int32_t y, uint32_t width, uint32_t height, std::span<const uint8_t> rgb
+) {
+    const uint64_t count = uint64_t{width} * height;
+    if (noted_list == nullptr || count == 0 || count > most_sprite_pixels ||
+        rgb.size() < count * 3U)
+        return;
+    DrawOp op;
+    op.kind = DrawKind::picture;
+    op.x = x;
+    op.y = y;
+    op.width = width;
+    op.height = height;
+    op.pixels.assign(rgb.begin(), rgb.begin() + static_cast<std::ptrdiff_t>(count * 3U));
+    noted_list->ops.push_back(std::move(op));
+}
+
+void note_fill(
+    int32_t x, int32_t y, uint32_t width, uint32_t height, std::array<uint8_t, 3> colour
+) {
+    if (noted_list == nullptr || fills_held != 0 || width == 0 || height == 0)
+        return;
+    DrawOp op;
+    op.kind = DrawKind::fill;
+    op.x = x;
+    op.y = y;
+    op.width = width;
+    op.height = height;
+    op.colour = colour;
+    noted_list->ops.push_back(std::move(op));
+}
+
+void note_indexed(
+    DrawKind kind,
+    int32_t x,
+    int32_t y,
+    uint32_t width,
+    uint32_t height,
+    std::span<const uint8_t> indices,
+    std::span<const uint8_t> coverage,
+    const PaletteBytes& palette,
+    const uint8_t* through
+) {
+    const uint64_t count = uint64_t{width} * height;
+    if (noted_list == nullptr || count == 0 || count > most_sprite_pixels ||
+        indices.size() < count || coverage.size() < count ||
+        (kind != DrawKind::sprite && kind != DrawKind::text))
+        return;
+    DrawOp op;
+    op.kind = kind;
+    op.x = x;
+    op.y = y;
+    op.width = width;
+    op.height = height;
+    op.pixels.assign(static_cast<std::size_t>(count) * 4U, 0);
+    for (std::size_t at = 0; at < count; ++at) {
+        if (coverage[at] == 0)
+            continue;
+        const uint8_t index = through != nullptr ? through[indices[at]] : indices[at];
+        const uint8_t* colour = palette.data() + static_cast<std::size_t>(index) * 4U;
+        uint8_t* out = op.pixels.data() + at * 4U;
+        out[0] = colour[0];
+        out[1] = colour[1];
+        out[2] = colour[2];
+        out[3] = 255;
+    }
+    noted_list->ops.push_back(std::move(op));
+}
+
+uint64_t art_key(const DrawOp& op) noexcept {
+    uint64_t hash = fnv_start;
+    const uint8_t kind = op.kind == DrawKind::picture ? 1 : 2;
+    hash = mix(hash, &kind, 1);
+    hash = mix(hash, op.width);
+    hash = mix(hash, op.height);
+    return mix(hash, op.pixels.data(), op.pixels.size());
+}
+
+std::string art_file(uint64_t key) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string name(large_art_folder);
+    for (int shift = 60; shift >= 0; shift -= 4)
+        name.push_back(digits[(key >> static_cast<unsigned>(shift)) & 0xfU]);
+    name += ".png";
+    return name;
+}
+
+uint64_t draw_list_mark(const DrawList& list) noexcept {
+    uint64_t hash = fnv_start;
+    hash = mix(hash, list.width);
+    hash = mix(hash, list.height);
+    for (const DrawOp& op : list.ops) {
+        const auto kind = static_cast<uint8_t>(op.kind);
+        hash = mix(hash, &kind, 1);
+        hash = mix(hash, static_cast<uint32_t>(op.x));
+        hash = mix(hash, static_cast<uint32_t>(op.y));
+        hash = mix(hash, op.width);
+        hash = mix(hash, op.height);
+        hash = mix(hash, op.colour.data(), op.colour.size());
+        hash = mix(hash, op.pixels.data(), op.pixels.size());
+    }
+    return hash;
+}
+
+std::optional<LargeArt> read_large_art(std::span<const uint8_t> file) {
+    namespace png = oa::formats::png;
+    if (!png::has_signature(file))
+        return std::nullopt;
+    const png::Messages messages;
+    png::Info info;
+    if (!png::read_info(file, messages, &info))
+        return std::nullopt;
+    const png::Header& header = info.header;
+    const bool indexed = header.color_type == png::ColorType::palette;
+    if ((header.color_type != png::ColorType::rgb &&
+         header.color_type != png::ColorType::rgb_alpha && !indexed) ||
+        header.bit_depth != 8 || header.interlace != png::Interlace::none || header.width == 0 ||
+        header.height == 0 || header.width > most_large_side || header.height > most_large_side ||
+        (indexed && !info.has_palette))
+        return std::nullopt;
+    const png::Transforms transforms;
+    const std::size_t samples = png::channel_count(header.color_type);
+    const std::size_t stride = png::row_bytes(header, transforms);
+    if (stride != static_cast<std::size_t>(header.width) * samples)
+        return std::nullopt;
+    std::vector<uint8_t> rows(stride * header.height);
+    const png::Progress progress = png::read_image(file, info, transforms, messages, rows);
+    if (progress != png::Progress::rows && progress != png::Progress::end)
+        return std::nullopt;
+    LargeArt art;
+    art.width = header.width;
+    art.height = header.height;
+    if (!indexed) {
+        art.channels = static_cast<uint32_t>(samples);
+        art.pixels = std::move(rows);
+        return art;
+    }
+    // A palette's picture becomes one of red, green and blue. An index past
+    // the palette's end is black.
+    art.channels = 3;
+    art.pixels.assign(rows.size() * 3U, 0);
+    for (std::size_t at = 0; at < rows.size(); ++at) {
+        if (rows[at] >= info.palette_entries || rows[at] >= png::k_max_palette_entries)
+            continue;
+        const png::Rgb& colour = info.palette[rows[at]];
+        art.pixels[at * 3U] = colour.r;
+        art.pixels[at * 3U + 1U] = colour.g;
+        art.pixels[at * 3U + 2U] = colour.b;
+    }
+    return art;
+}
+
+void replay_small(const DrawList& list, Surface& frame) {
+    make_frame(frame, list.width, list.height);
+    for (const DrawOp& op : list.ops) {
+        if (!whole(op))
+            continue;
+        switch (op.kind) {
+        case DrawKind::fill:
+            fill_rect(frame, op.x, op.y, op.width, op.height, op.colour);
+            break;
+        case DrawKind::picture:
+            copy_rgb(frame, op.x, op.y, op.width, op.height, op.pixels.data());
+            break;
+        case DrawKind::sprite:
+        case DrawKind::text:
+            blend_rgba(frame, op.x, op.y, op.width, op.height, op.pixels.data());
+            break;
+        }
+    }
+}
+
+void replay_large(const DrawList& list, uint32_t scale, const LargeArtSource& art, Surface& frame) {
+    scale = std::clamp<uint32_t>(scale, 2, large_frame_most_scale);
+    make_frame(frame, list.width * scale, list.height * scale);
+    const int64_t times = scale;
+    for (const DrawOp& op : list.ops) {
+        if (!whole(op))
+            continue;
+        const int64_t x = op.x * times;
+        const int64_t y = op.y * times;
+        if (op.kind == DrawKind::fill) {
+            fill_rect(frame, x, y, op.width * times, op.height * times, op.colour);
+            continue;
+        }
+        const LargeArt* larger = art ? art(op) : nullptr;
+        if (larger != nullptr &&
+            (larger->width != op.width * scale || larger->height != op.height * scale ||
+             larger->pixels.size() !=
+                 static_cast<std::size_t>(larger->width) * larger->height * larger->channels))
+            larger = nullptr;
+        if (op.kind == DrawKind::picture) {
+            if (larger != nullptr && larger->channels == 3) {
+                copy_rgb(frame, x, y, larger->width, larger->height, larger->pixels.data());
+                continue;
+            }
+            if (larger != nullptr && larger->channels == 4) {
+                blend_rgba(frame, x, y, larger->width, larger->height, larger->pixels.data());
+                continue;
+            }
+            // Without a larger picture each pixel is repeated.
+            const Inside part = inside(x, y, op.width * times, op.height * times, frame);
+            for (int64_t row = part.top; row < part.bottom; ++row) {
+                const uint8_t* from =
+                    op.pixels.data() + static_cast<std::size_t>((row - y) / times) * op.width * 3U;
+                uint8_t* out = pixel_at(frame, part.left, row);
+                for (int64_t column = part.left; column < part.right; ++column, out += 3)
+                    std::memcpy(out, from + static_cast<std::size_t>((column - x) / times) * 3U, 3);
+            }
+            continue;
+        }
+        if (larger != nullptr && larger->channels == 4) {
+            blend_rgba(frame, x, y, larger->width, larger->height, larger->pixels.data());
+            continue;
+        }
+        const std::vector<uint8_t> made = enlarged(op, scale);
+        blend_rgba(frame, x, y, op.width * scale, op.height * scale, made.data());
+    }
+}
+
+void same_tiles(
+    const Surface& check,
+    const Surface& shown,
+    std::optional<std::array<uint8_t, 3>> spark,
+    SameTiles& same
+) {
+    same.runs.clear();
+    same.sparks.clear();
+    const std::size_t stride = static_cast<std::size_t>(check.width) * 3U;
+    if (check.width == 0 || check.height == 0 || shown.width != check.width ||
+        shown.height != check.height || check.rgb.size() < stride * check.height ||
+        shown.rgb.size() < stride * check.height)
+        return;
+    for (uint32_t top = 0; top + large_frame_tile <= check.height; top += large_frame_tile) {
+        SameRun run;
+        for (uint32_t left = 0; left + large_frame_tile <= check.width; left += large_frame_tile) {
+            const std::size_t at = top * stride + static_cast<std::size_t>(left) * 3U;
+            if (same_tile(
+                    shown.rgb.data() + at,
+                    check.rgb.data() + at,
+                    stride,
+                    spark,
+                    left,
+                    top,
+                    same.sparks
+                )) {
+                if (run.width == 0)
+                    run = {left, top, 0};
+                run.width += large_frame_tile;
+                continue;
+            }
+            if (run.width != 0)
+                same.runs.push_back(run);
+            run = {};
+        }
+        if (run.width != 0)
+            same.runs.push_back(run);
+    }
+}
+
+} // namespace oa::ui::frontend_renderer

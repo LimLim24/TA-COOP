@@ -612,6 +612,10 @@ void Runtime::tick_and_draw_cursor() {
         return;
     if (hold_menu_button_cursor())
         return;
+    // A menu shown from its larger frame is compared with its noted
+    // drawing, which holds no cursor: the cursor is presented above it.
+    if (large_frame_wanted())
+        return;
     if (surface_.rgb.empty() || cursor_image_ == nullptr || photo_hides_pointer())
         return;
     // With touch controls the cursor is hidden while no finger rests, or

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "oa/ui/frontend_renderer/game_text.hpp"
+#include "oa/ui/frontend_renderer/large_frame.hpp"
 
 #include "oa/present/display.hpp"
 #include "oa/base/threads.hpp"
@@ -287,6 +288,17 @@ void draw_fnt_glyphs(
             std::numeric_limits<int32_t>::min(),
             std::numeric_limits<int32_t>::max()
         ))
+    );
+    note_indexed(
+        DrawKind::text,
+        static_cast<int32_t>(left),
+        static_cast<int32_t>(top),
+        columns,
+        rows,
+        indices,
+        coverage,
+        palette,
+        light_row
     );
     for (uint32_t row = 0; row < rows; ++row) {
         const std::size_t from = static_cast<std::size_t>(row) * columns;
