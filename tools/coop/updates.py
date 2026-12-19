@@ -4,8 +4,10 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -88,30 +90,71 @@ def download(update, folder, report, name=ASSET):
     return path
 
 
-def replace_running(new, running):
-    """Put the downloaded program in the running one's place.
+# The helper that puts a downloaded program in the running one's place: a
+# command prompt that tries the move once a second for two minutes and, when
+# Windows allows it, starts the new program and ends. The two paths reach it
+# in its environment (TA_COOP_NEW, TA_COOP_OLD), not in this line, so that no
+# character of a path is read as part of the command.
+SWAP = (
+    'cmd /d /s /c "for /l %i in (1,1,120) do '
+    '(move /y "%TA_COOP_NEW%" "%TA_COOP_OLD%" >nul 2>&1 '
+    '&& (start "" "%TA_COOP_OLD%" & exit) '
+    '|| ping -n 2 127.0.0.1 >nul)"'
+)
 
-    Windows does not let a running program be overwritten, but does let it
-    be renamed, so the running one steps aside as NAME.old (removed by
-    clear_replaced at the next start) and the new one takes its name.
+
+def waiting_place(running):
+    """Where a downloaded program waits beside the running one: NAME.new."""
+    return Path(running).with_name(Path(running).name + ".new")
+
+
+def set_aside(new, running):
+    """Move the downloaded program beside the running one, as NAME.new."""
+    waiting = waiting_place(running)
+    Path(new).replace(waiting)
+    return waiting
+
+
+def swap_after_exit(running, start=subprocess.Popen):
+    """Have NAME.new take the running program's place once it has exited.
+
+    The single EXE keeps its own file open for as long as it runs, and
+    Windows lets a file held so be neither renamed nor overwritten. So the
+    swap is left to a helper that outlives this program (SWAP): it has no
+    window, waits for the file to come free, moves the new program onto it
+    and starts it. The caller then closes.
     """
-    new, running = Path(new), Path(running)
-    aside = running.with_name(running.name + ".old")
-    aside.unlink(missing_ok=True)
-    running.rename(aside)
-    try:
-        new.replace(running)
-    except OSError:
-        aside.rename(running)
-        raise
-    return running
+    running = Path(running)
+    environment = dict(
+        os.environ, TA_COOP_NEW=str(waiting_place(running)), TA_COOP_OLD=str(running)
+    )
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+    )
+    return start(
+        SWAP,
+        env=environment,
+        # Not this program's own folder: the EXE removes that as it exits.
+        cwd=str(running.parent),
+        creationflags=flags,
+        close_fds=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def clear_replaced(running):
-    """Remove what replace_running left beside the program; True if it did."""
-    aside = Path(running).with_name(Path(running).name + ".old")
-    try:
-        aside.unlink()
-        return True
-    except OSError:
-        return False
+    """Remove a program left waiting or set aside beside this one; True if one was.
+
+    NAME.new is a download whose swap never happened; NAME.old is what an
+    earlier version left.
+    """
+    removed = False
+    for suffix in (".new", ".old"):
+        try:
+            Path(running).with_name(Path(running).name + suffix).unlink()
+            removed = True
+        except OSError:
+            pass
+    return removed

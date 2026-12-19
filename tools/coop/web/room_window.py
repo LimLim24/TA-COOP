@@ -17,7 +17,6 @@ import math
 import os
 import queue
 import re
-import subprocess
 import sys
 import tempfile
 import threading
@@ -751,7 +750,7 @@ class RoomWindow:
                         ),
                         UPDATE_ASSET,
                     )
-                    UPDATES.replace_running(new, RUNNING_EXE)
+                    UPDATES.set_aside(new, RUNNING_EXE)
             except Exception as error:
                 self.events.put(("update failed", str(error)))
             else:
@@ -760,11 +759,16 @@ class RoomWindow:
         threading.Thread(target=install, daemon=True).start()
 
     def _restart_into(self, exe):
-        """Start the new build and close this one."""
+        """Leave the downloaded build to take this one's place, and close.
+
+        The swap happens once this program has exited (updates.py), and the
+        new build then starts by itself.
+        """
         try:
-            subprocess.Popen([exe], cwd=str(Path(exe).parent), close_fds=True)
+            UPDATES.swap_after_exit(exe)
         except OSError as error:
             self.updating = False
+            self._show_version()
             messagebox.showerror("TA-COOP", str(error), parent=self.root)
             return
         self.close()
