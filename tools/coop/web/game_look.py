@@ -43,7 +43,7 @@ BUTTONS = tuple(
     for top in (320, 362)
 )
 LABEL_RIGHT = 232
-NOTE_AT = (250, 284 + ROOM_ABOVE)
+NOTE_AT = (250, 288 + ROOM_ABOVE)
 NOTE_WIDTH = 430
 FOOT_AT = (30, HEIGHT - 38)
 LAMP_WIDTH = 22  # the light at the right of a button that has one
@@ -546,26 +546,51 @@ def _archives(folder):
     return found
 
 
+def _files(folder, wanted):
+    """These files of the folder's archives, by name, or None where one is missing."""
+    files = {}
+    for path in _archives(folder):
+        archive = Archive(path)
+        try:
+            for name in wanted:
+                if name not in files and name in archive.entries:
+                    files[name] = archive.read(name)
+        finally:
+            archive.close()
+        if len(files) == len(wanted):
+            return files
+    return None
+
+
+def _colours(data):
+    """The game's palette as 256 colours of three bytes."""
+    colours = [data[index * 4 : index * 4 + 3] for index in range(256)]
+    if len(colours[255]) != 3:
+        raise ValueError("The game's palette is cut short.")
+    return colours
+
+
+# Art of another form (a mod's, or a damaged file) is treated as no art.
+UNREADABLE = (
+    OSError,
+    ValueError,
+    KeyError,
+    IndexError,
+    StopIteration,
+    struct.error,
+    zlib.error,
+)
+
+
 def load(folder):
     """The look drawn from this game folder, or None where the folder lacks its art."""
-    wanted = (BACKGROUND, TITLE, GADGETS, LETTERING, SMALL_LETTERING, COLOURS)
-    files = {}
     try:
-        for path in _archives(folder):
-            archive = Archive(path)
-            try:
-                for name in wanted:
-                    if name not in files and name in archive.entries:
-                        files[name] = archive.read(name)
-            finally:
-                archive.close()
-            if len(files) == len(wanted):
-                break
-        else:
+        files = _files(
+            folder, (BACKGROUND, TITLE, GADGETS, LETTERING, SMALL_LETTERING, COLOURS)
+        )
+        if files is None:
             return None
-        colours = [files[COLOURS][index * 4 : index * 4 + 3] for index in range(256)]
-        if len(colours[255]) != 3:
-            return None
+        colours = _colours(files[COLOURS])
         menu, title = read_pcx(files[BACKGROUND]), read_pcx(files[TITLE])
         if (menu.width, menu.height) != (SOURCE_WIDTH, SOURCE_HEIGHT) or (
             title.width,
@@ -578,14 +603,131 @@ def load(folder):
             Lettering(files[LETTERING], colours),
             Lettering(files[SMALL_LETTERING], colours),
         )
-    # Art of another form (a mod's, or a damaged file) leaves the plain look.
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        IndexError,
-        StopIteration,
-        struct.error,
-        zlib.error,
-    ):
+    except UNREADABLE:
+        return None
+
+
+# The game's page in the browser is drawn over the game's main menu
+# (TITLE), 640 by 480: a button in each of its four slots, and the player's
+# name in a slot copied from them. These are where, in that picture.
+PAGE_SLOTS = ((139, 394), (410, 394), (139, 431), (410, 431))
+PAGE_BUTTON = (96, 20)
+PAGE_SLOT_FRAME = (
+    130,
+    387,
+    245,
+    421,
+)  # one slot with its frame, as (left, top, right, bottom)
+PAGE_NAME_AT = (263, 409)  # where the copied slot goes
+
+
+def png(width, height, pixels):
+    """A PNG file of red, green, blue and alpha bytes."""
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    stride = width * 4
+    rows = b"".join(
+        b"\0" + bytes(pixels[y * stride : (y + 1) * stride]) for y in range(height)
+    )
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _opaque(picture):
+    """A Picture's bytes with full alpha added."""
+    out = bytearray(b"\xff") * (picture.width * picture.height * 4)
+    out[0::4] = picture.data[0::3]
+    out[1::4] = picture.data[1::3]
+    out[2::4] = picture.data[2::3]
+    return out
+
+
+def _sheet(lettering):
+    """A font's characters side by side as a PNG, and where each is in it.
+
+    Returns the PNG and {"height", "baseline", "glyphs"}, glyphs mapping a
+    character's code to [left in the sheet, width, height, origin x, origin y].
+    """
+    glyphs = {}
+    width = sum(glyph[0] for glyph in lettering.glyphs[32:256])
+    height = max((glyph[1] for glyph in lettering.glyphs[32:256]), default=1) or 1
+    pixels = bytearray(max(width, 1) * height * 4)
+    left = 0
+    for code in range(32, min(256, len(lettering.glyphs))):
+        glyph_width, glyph_height, origin_x, origin_y, clear, data = lettering.glyphs[
+            code
+        ]
+        if glyph_width == 0:
+            continue
+        glyphs[str(code)] = [left, glyph_width, glyph_height, origin_x, origin_y]
+        if code != 32:
+            for row in range(glyph_height):
+                for column in range(glyph_width):
+                    colour = data[row * glyph_width + column]
+                    if colour != clear:
+                        at = (row * width + left + column) * 4
+                        pixels[at : at + 3] = lettering.colours[colour]
+                        pixels[at + 3] = 255
+        left += glyph_width
+    return png(max(width, 1), height, pixels), dict(
+        height=lettering.height, baseline=lettering.baseline, glyphs=glyphs
+    )
+
+
+def page_art(folder):
+    """The art the game's page in the browser is drawn with, or None where the folder lacks it.
+
+    A dictionary of file name to bytes: menu.png (the main menu), slot.png
+    (one framed slot), buttons.png (a button raised, pressed and greyed, one
+    under the other), big.png and small.png (the two fonts' characters), and
+    look.json, which says where everything goes.
+    """
+    import json
+
+    try:
+        files = _files(folder, (TITLE, GADGETS, LETTERING, SMALL_LETTERING, COLOURS))
+        if files is None:
+            return None
+        colours = _colours(files[COLOURS])
+        menu = read_pcx(files[TITLE])
+        if (menu.width, menu.height) != (SOURCE_WIDTH, SOURCE_HEIGHT):
+            return None
+        faces = read_gaf(files[GADGETS])["buttons0"][12:15]
+        width, height = PAGE_BUTTON
+        buttons = bytearray()
+        for face_width, face_height, _, _, _, pixels in faces:
+            if (face_width, face_height) != PAGE_BUTTON:
+                return None
+            buttons += _opaque(
+                Picture(width, height, b"".join(colours[p] for p in pixels))
+            )
+        if len(buttons) != width * height * 4 * 3:
+            return None
+        big, big_places = _sheet(Lettering(files[LETTERING], colours))
+        small, small_places = _sheet(Lettering(files[SMALL_LETTERING], colours))
+        slot = menu.crop(*PAGE_SLOT_FRAME)
+        places = dict(
+            width=SOURCE_WIDTH,
+            height=SOURCE_HEIGHT,
+            slots=[list(slot_at) for slot_at in PAGE_SLOTS],
+            button=list(PAGE_BUTTON),
+            name=list(PAGE_NAME_AT),
+            fonts=dict(big=big_places, small=small_places),
+        )
+        return {
+            "menu.png": png(menu.width, menu.height, _opaque(menu)),
+            "slot.png": png(slot.width, slot.height, _opaque(slot)),
+            "buttons.png": png(width, height * 3, buttons),
+            "big.png": big,
+            "small.png": small,
+            "look.json": json.dumps(places).encode(),
+        }
+    except UNREADABLE:
         return None

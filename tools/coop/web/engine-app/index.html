@@ -28,7 +28,8 @@ SPDX-License-Identifier: GPL-3.0-only
       }
       /* The panel before the game starts: dark steel with bevelled edges,
          in the manner of the game's own menus. Nothing here is the game's
-         art. */
+         art; where the host's server offers that art, the rules under
+         "game-look" below draw the page with it instead. */
       #start {
         position: fixed;
         inset: 0;
@@ -162,6 +163,115 @@ SPDX-License-Identifier: GPL-3.0-only
         height: 10px;
         accent-color: #7fe3ff;
       }
+      /* The page in the game's own menu art (app.js, gameLook): #look is the
+         game's main menu, 640 by 480, drawn as large as the window allows,
+         and the page's real controls lie unseen over the buttons and the
+         name drawn on it, so a click or a key reaches them as ever. Each
+         place is a share of the picture's 640 by 480. */
+      #look {
+        display: none;
+      }
+      /* Not while hidden: the page gives way to the game once it runs. */
+      body.game-look #start:not([hidden]) {
+        inset: 0;
+        margin: auto;
+        width: min(100vw, 133.334vh);
+        height: min(100vh, 75vw);
+        display: block;
+        padding: 0;
+        background: none;
+      }
+      body.game-look #look {
+        display: block;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        image-rendering: pixelated;
+      }
+      body.game-look #start h1,
+      body.game-look #start #seattext {
+        display: none;
+      }
+      body.game-look #status {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+      body.game-look #progress {
+        position: absolute;
+        left: 50%;
+        bottom: 9%;
+        transform: translateX(-50%);
+        width: 40%;
+      }
+      body.game-look #unsupported,
+      body.game-look #choose:not([hidden]) {
+        position: absolute;
+        left: 50%;
+        top: 62%;
+        transform: translate(-50%, -50%);
+      }
+      body.game-look #ready:not([hidden]) {
+        display: block;
+        position: absolute;
+        inset: 0;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        box-shadow: none;
+        opacity: 0;
+      }
+      body.game-look #ready > * {
+        position: absolute;
+        margin: 0;
+        width: 15%;
+        height: 4.167%;
+        min-width: 0;
+        padding: 0;
+        max-width: none;
+      }
+      body.game-look #play,
+      body.game-look #join {
+        left: 21.72%;
+      }
+      body.game-look #host,
+      body.game-look #fullscreenrow {
+        left: 64.06%;
+      }
+      body.game-look #play,
+      body.game-look #host {
+        top: 82.08%;
+      }
+      body.game-look #join,
+      body.game-look #fullscreenrow {
+        top: 89.79%;
+      }
+      body.game-look #seat {
+        left: 41.09%;
+        top: 85.21%;
+        width: 17.97%;
+        height: 7.08%;
+      }
+      body.game-look #forgetrow {
+        left: 72%;
+        top: 0.6%;
+        width: 27%;
+        height: 3.4%;
+      }
+      body.game-look #ready label,
+      body.game-look #ready input,
+      body.game-look #forgetrow button {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+        cursor: pointer;
+      }
       /* Drawn over the game when it has not shown a frame for a while: a
          worker paints the spinner, so it turns while the game is busy. */
       #busy {
@@ -182,6 +292,7 @@ SPDX-License-Identifier: GPL-3.0-only
     ></canvas>
     <canvas id="busy" width="220" height="44"></canvas>
     <section id="start">
+      <canvas id="look" width="640" height="480"></canvas>
       <h1><small>TA-COOP</small>Total Annihilation</h1>
       <p id="unsupported" hidden>
         This needs Chrome or Edge 137 or newer on a computer. Other browsers
@@ -221,13 +332,13 @@ SPDX-License-Identifier: GPL-3.0-only
         <button id="host" hidden>Host a multiplayer game</button>
         <button id="join" hidden disabled>Join a game</button>
         <p id="seattext" class="small" hidden></p>
-        <p class="small">
+        <p id="fullscreenrow" class="small">
           <label
             ><input id="fullscreen" type="checkbox" checked /> Full screen (F11
             leaves and returns)</label
           >
         </p>
-        <p class="small">
+        <p id="forgetrow" class="small">
           <button id="forget">Use a different folder</button>
         </p>
       </div>
