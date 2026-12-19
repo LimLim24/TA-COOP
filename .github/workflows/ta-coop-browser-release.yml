@@ -92,6 +92,16 @@ jobs:
             TA-COOP-Browser-Battles.exe
           if-no-files-found: error
           retention-days: 7
+      # Test branch only, never merged: the build is kept as a draft
+      # release, which nobody but the repository's owners can see and which
+      # is not the latest release, so that it can be fetched and tried.
+      - name: Keep the test build as a draft
+        if: steps.version.outputs.released != 'yes' && github.event_name == 'pull_request'
+        run: |
+          gh release delete test-build --yes || true
+          gh release create test-build TA-COOP-Browser-Battles.zip --draft \
+            --target "$GITHUB_SHA" --title "Test build, not a release" \
+            --notes "A build of the unmerged test branch, kept as a draft to be tried. Not a release."
       - name: Publish the release
         if: steps.version.outputs.released != 'yes' && github.event_name != 'pull_request'
         env:
