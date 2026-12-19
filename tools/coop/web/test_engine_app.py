@@ -5,6 +5,7 @@
 from http.client import HTTPConnection
 import json
 import os
+import tempfile
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -251,33 +252,70 @@ class RoomTests(unittest.TestCase):
         self.assertNotIn("Old-Password-123", seen)
         self.assertFalse(kept.exists())
 
-    def test_the_players_own_archives_are_found_beside_the_program(self):
+    def test_the_larger_pictures_are_given_as_one_archive(self):
+        import large_art
         import room
 
-        beside = Path(self.site.parent) / "beside"
-        settings = Path(self.site.parent) / "settings" / "TA-COOP"
-        beside.mkdir()
-        settings.mkdir(parents=True)
-        (beside / "TA-COOP-menu-art.ufo").write_bytes(b"HAPI")
-        (beside / "other.ufo").write_bytes(b"HAPI")
-        (beside / "TA-COOP-notes.txt").write_text("no")
-        (settings / "ta-coop second.UFO").write_bytes(b"HAPI")
-        kept = {name: os.environ.get(name) for name in ("TA_COOP_EXE", "LOCALAPPDATA")}
+        folder = Path(self.site.parent) / "large-art"
+        folder.mkdir()
+        kept = (large_art.FOLDER, tempfile.tempdir)
+        self.addCleanup(lambda: setattr(large_art, "FOLDER", kept[0]))
+        self.addCleanup(lambda: setattr(tempfile, "tempdir", kept[1]))
+        large_art.FOLDER = folder
+        tempfile.tempdir = str(self.site.parent)
 
-        def put_back():
-            for name, value in kept.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
+        # Pictures without their scale are none.
+        (folder / "0123456789abcdef.png").write_bytes(b"picture")
+        self.assertEqual(room.extra_archives(), [])
 
-        self.addCleanup(put_back)
-        os.environ["TA_COOP_EXE"] = str(beside / "TA-COOP-Browser-Battles.exe")
-        os.environ["LOCALAPPDATA"] = str(settings.parent)
+        (folder / "scale.txt").write_text("4")
+        (folder / "notes.png").write_bytes(b"no")
+        (folder / "0123456789ABCDEF.png").write_bytes(b"no")
+        found = room.extra_archives()
+        self.assertEqual([path.name for path in found], [large_art.ARCHIVE_NAME])
+        import game_look
+
+        archive = game_look.Archive(found[0])
+        self.addCleanup(archive.close)
         self.assertEqual(
-            [path.name for path in room.extra_archives()],
-            ["TA-COOP-menu-art.ufo", "ta-coop second.UFO"],
+            sorted(archive.entries),
+            ["bitmaps/large/0123456789abcdef.png", "bitmaps/large/scale.txt"],
         )
+        self.assertEqual(archive.read("bitmaps/large/0123456789abcdef.png"), b"picture")
+        self.assertEqual(archive.read("bitmaps/large/scale.txt"), b"4")
+        self.assertTrue(found[0].read_bytes().endswith(large_art.TRAILER))
+
+        # A package's ready archive beside the module is used as it is.
+        shipped = folder.parent / large_art.ARCHIVE_NAME
+        self.assertEqual(found[0], shipped)
+        large_art.FOLDER = folder.parent / "inside" / "large-art"
+        (folder.parent / "inside").mkdir()
+        (folder.parent / "inside" / large_art.ARCHIVE_NAME).write_bytes(b"HAPI ready")
+        self.assertEqual(
+            room.extra_archives(), [folder.parent / "inside" / large_art.ARCHIVE_NAME]
+        )
+
+    def test_an_archive_keeps_folders_and_refuses_bad_paths(self):
+        import game_look
+        import large_art
+
+        path = Path(self.site.parent) / "made.ufo"
+        path.write_bytes(
+            large_art.archive(
+                {"a/b/one.txt": b"1", "a/two.txt": b"22", "three.txt": b""}
+            )
+        )
+        archive = game_look.Archive(path)
+        self.addCleanup(archive.close)
+        self.assertEqual(
+            sorted(archive.entries), ["a/b/one.txt", "a/two.txt", "three.txt"]
+        )
+        self.assertEqual(archive.read("a/two.txt"), b"22")
+        self.assertEqual(archive.read("three.txt"), b"")
+        with self.assertRaises(ValueError):
+            large_art.archive({"a//b.txt": b""})
+        with self.assertRaises(ValueError):
+            large_art.archive({"a": b"", "a/b.txt": b""})
 
     def test_a_password_is_three_parts_and_new_each_time(self):
         import room

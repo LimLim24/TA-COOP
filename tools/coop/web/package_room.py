@@ -12,11 +12,11 @@ WEB = Path(__file__).resolve().parent
 ROOT = WEB.parents[2]
 sys.path.insert(0, str(WEB.parent))
 from package_windows import PYTHON, obtain
+import large_art
 import updates
 
-# The window and what starts the game's server: never tests, checks or game
-# data.
-RUNTIME = ("room.py", "room_window.py", "game_look.py", "README.md")
+# The window and what starts the game's server: never tests or checks.
+RUNTIME = ("room.py", "room_window.py", "game_look.py", "large_art.py", "README.md")
 
 # The engine app's build (engine-app/build.sh) and the page files its build
 # copies beside them, where engine-app/serve.py serves them.
@@ -79,6 +79,15 @@ def build(with_engine=True):
         for name in RUNTIME:
             path = WEB / name
             out.write(path, path.relative_to(ROOT))
+        # The larger pictures of the game's menu art, as the one archive the
+        # server gives the game (large_art.py). PNG files are packed already.
+        pictures = large_art.packed()
+        if pictures is not None:
+            out.writestr(
+                zipfile.ZipInfo(f"tools/coop/web/{large_art.ARCHIVE_NAME}"),
+                pictures,
+                zipfile.ZIP_STORED,
+            )
         with tarfile.open(runtime) as archive:
             for item in archive:
                 if item.isfile():

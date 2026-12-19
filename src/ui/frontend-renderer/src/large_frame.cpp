@@ -51,9 +51,8 @@ struct Inside {
     int64_t top = 0;
     int64_t right = 0;  ///< one past the last column
     int64_t bottom = 0; ///< one past the last row
-    [[nodiscard]] bool empty() const noexcept {
-        return left >= right || top >= bottom;
-    }
+
+    [[nodiscard]] bool empty() const noexcept { return left >= right || top >= bottom; }
 };
 
 Inside inside(int64_t x, int64_t y, int64_t width, int64_t height, const Surface& frame) {
@@ -94,7 +93,12 @@ bool whole(const DrawOp& op) {
 
 /// Fills a rectangle of a frame.
 void fill_rect(
-    Surface& frame, int64_t x, int64_t y, int64_t width, int64_t height, std::array<uint8_t, 3> colour
+    Surface& frame,
+    int64_t x,
+    int64_t y,
+    int64_t width,
+    int64_t height,
+    std::array<uint8_t, 3> colour
 ) {
     const Inside part = inside(x, y, width, height, frame);
     if (part.empty())
@@ -121,8 +125,9 @@ void blend_rgba(
     if (part.empty())
         return;
     for (int64_t row = part.top; row < part.bottom; ++row) {
-        const uint8_t* from =
-            rgba + (static_cast<std::size_t>(row - y) * width + static_cast<std::size_t>(part.left - x)) * 4U;
+        const uint8_t* from = rgba + (static_cast<std::size_t>(row - y) * width +
+                                      static_cast<std::size_t>(part.left - x)) *
+                                         4U;
         uint8_t* out = pixel_at(frame, part.left, row);
         for (int64_t column = part.left; column < part.right; ++column, out += 3, from += 4) {
             const uint32_t alpha = from[3];
@@ -151,7 +156,9 @@ void copy_rgb(
     for (int64_t row = part.top; row < part.bottom; ++row)
         std::memcpy(
             pixel_at(frame, part.left, row),
-            rgb + (static_cast<std::size_t>(row - y) * width + static_cast<std::size_t>(part.left - x)) * 3U,
+            rgb + (static_cast<std::size_t>(row - y) * width +
+                   static_cast<std::size_t>(part.left - x)) *
+                      3U,
             bytes
         );
 }
@@ -299,7 +306,8 @@ void note_picture(
     int32_t x, int32_t y, uint32_t width, uint32_t height, std::span<const uint8_t> rgb
 ) {
     const uint64_t count = uint64_t{width} * height;
-    if (noted_list == nullptr || count == 0 || count > most_sprite_pixels || rgb.size() < count * 3U)
+    if (noted_list == nullptr || count == 0 || count > most_sprite_pixels ||
+        rgb.size() < count * 3U)
         return;
     DrawOp op;
     op.kind = DrawKind::picture;
@@ -311,7 +319,9 @@ void note_picture(
     noted_list->ops.push_back(std::move(op));
 }
 
-void note_fill(int32_t x, int32_t y, uint32_t width, uint32_t height, std::array<uint8_t, 3> colour) {
+void note_fill(
+    int32_t x, int32_t y, uint32_t width, uint32_t height, std::array<uint8_t, 3> colour
+) {
     if (noted_list == nullptr || fills_held != 0 || width == 0 || height == 0)
         return;
     DrawOp op;
@@ -406,8 +416,8 @@ std::optional<LargeArt> read_large_art(std::span<const uint8_t> file) {
         return std::nullopt;
     const png::Header& header = info.header;
     const bool indexed = header.color_type == png::ColorType::palette;
-    if ((header.color_type != png::ColorType::rgb && header.color_type != png::ColorType::rgb_alpha &&
-         !indexed) ||
+    if ((header.color_type != png::ColorType::rgb &&
+         header.color_type != png::ColorType::rgb_alpha && !indexed) ||
         header.bit_depth != 8 || header.interlace != png::Interlace::none || header.width == 0 ||
         header.height == 0 || header.width > most_large_side || header.height > most_large_side ||
         (indexed && !info.has_palette))
@@ -464,9 +474,7 @@ void replay_small(const DrawList& list, Surface& frame) {
     }
 }
 
-void replay_large(
-    const DrawList& list, uint32_t scale, const LargeArtSource& art, Surface& frame
-) {
+void replay_large(const DrawList& list, uint32_t scale, const LargeArtSource& art, Surface& frame) {
     scale = std::clamp<uint32_t>(scale, 2, large_frame_most_scale);
     make_frame(frame, list.width * scale, list.height * scale);
     const int64_t times = scale;
@@ -532,7 +540,13 @@ void same_tiles(
         for (uint32_t left = 0; left + large_frame_tile <= check.width; left += large_frame_tile) {
             const std::size_t at = top * stride + static_cast<std::size_t>(left) * 3U;
             if (same_tile(
-                    shown.rgb.data() + at, check.rgb.data() + at, stride, spark, left, top, same.sparks
+                    shown.rgb.data() + at,
+                    check.rgb.data() + at,
+                    stride,
+                    spark,
+                    left,
+                    top,
+                    same.sparks
                 )) {
                 if (run.width == 0)
                     run = {left, top, 0};

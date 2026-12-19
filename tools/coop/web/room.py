@@ -7,6 +7,7 @@ prints, and every line Tailscale prints, goes to the window.
 """
 
 import json
+import large_art
 import os
 from pathlib import Path
 import re
@@ -124,35 +125,13 @@ def forget_kept_password():
 
 
 def extra_archives():
-    """Archives of the player's own that the game is given with the game folder's.
+    """Archives the game is given with the game folder's own.
 
-    Every TA-COOP*.ufo beside the program the player started, and in the
-    TA-COOP folder of this computer's settings. The larger menu art made for
-    a player is such a file (README.md): it is theirs, made from their game,
-    and is never part of this package.
+    The larger pictures of the game's menu art (large_art.py), where there
+    are any.
     """
-    folders = []
-    program = os.environ.get("TA_COOP_EXE")
-    if program:
-        folders.append(Path(program).parent)
-    root = os.getenv("LOCALAPPDATA")
-    if root:
-        folders.append(Path(root) / "TA-COOP")
-    found = []
-    for folder in folders:
-        try:
-            paths = sorted(folder.iterdir())
-        except OSError:
-            continue
-        found += [
-            path
-            for path in paths
-            if path.is_file()
-            and not path.is_symlink()
-            and path.name.lower().startswith("ta-coop")
-            and path.suffix.lower() == ".ufo"
-        ]
-    return found
+    path = large_art.archive_file()
+    return [path] if path is not None else []
 
 
 class Room:

@@ -80,14 +80,17 @@ struct DrawList {
 /// drawing functions then add to its list. Making a second inside the life
 /// of a first notes into the second until it ends.
 class DrawNotes {
-public:
+  public:
+
     /// @param[out] list receives the drawing; what it held is dropped
     explicit DrawNotes(DrawList& list) noexcept;
+    /// Ends the noting; drawing is noted where it was before, if anywhere.
     ~DrawNotes();
     DrawNotes(const DrawNotes&) = delete;
     DrawNotes& operator=(const DrawNotes&) = delete;
 
-private:
+  private:
+
     DrawList* before_;
 };
 
@@ -109,7 +112,9 @@ void note_picture(
 );
 
 /// Notes a filled rectangle. An empty one notes nothing.
-void note_fill(int32_t x, int32_t y, uint32_t width, uint32_t height, std::array<uint8_t, 3> colour);
+void note_fill(
+    int32_t x, int32_t y, uint32_t width, uint32_t height, std::array<uint8_t, 3> colour
+);
 
 /// Notes a sprite or lettering drawn through a palette.
 ///
@@ -137,8 +142,11 @@ void note_indexed(
 /// Holds back the notes of fills while it lives, for drawing that fills as
 /// part of something that is noted whole or not at all.
 class DrawNotesHeld {
-public:
+  public:
+
+    /// Starts holding back the notes of fills.
     DrawNotesHeld() noexcept;
+    /// Ends this holding back; fills are noted again once none is left.
     ~DrawNotesHeld();
     DrawNotesHeld(const DrawNotesHeld&) = delete;
     DrawNotesHeld& operator=(const DrawNotesHeld&) = delete;
@@ -194,9 +202,7 @@ void replay_small(const DrawList& list, Surface& frame);
 /// @param scale larger pixels to one of the menu's, each way: 2 to large_frame_most_scale
 /// @param art finds larger pictures; may be empty
 /// @param[out] frame made list.width * scale by list.height * scale
-void replay_large(
-    const DrawList& list, uint32_t scale, const LargeArtSource& art, Surface& frame
-);
+void replay_large(const DrawList& list, uint32_t scale, const LargeArtSource& art, Surface& frame);
 
 /// A row of neighbouring tiles that are the same in two frames.
 struct SameRun {

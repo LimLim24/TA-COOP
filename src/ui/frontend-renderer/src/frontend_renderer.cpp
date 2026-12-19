@@ -337,7 +337,14 @@ void blit(
     const auto* coverage = frame.coverage.data();
     const auto* colors = palette.data();
     note_indexed(
-        DrawKind::sprite, x, y, frame.width, frame.height, frame.pixels, frame.coverage, palette,
+        DrawKind::sprite,
+        x,
+        y,
+        frame.width,
+        frame.height,
+        frame.pixels,
+        frame.coverage,
+        palette,
         light_row
     );
     for (auto row = first_row; row < end_row; ++row) {

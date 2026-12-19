@@ -1835,9 +1835,8 @@ void Runtime::find_large_art() {
     large_frame_mark_.reset();
     try {
         // The larger pictures' folder says how many times larger they are.
-        const auto scale_file = assets_.read_if_present(
-            std::string(renderer::large_art_folder) + "scale.txt"
-        );
+        const auto scale_file =
+            assets_.read_if_present(std::string(renderer::large_art_folder) + "scale.txt");
         if (!scale_file || scale_file->bytes.empty())
             return;
         const uint8_t digit = scale_file->bytes.front();

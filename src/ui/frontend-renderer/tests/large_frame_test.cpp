@@ -156,7 +156,9 @@ void keys_tell_art_apart() {
     const renderer::DrawList list = made_list();
     renderer::DrawOp moved = list.ops[2];
     moved.x += 5;
-    expect(renderer::art_key(moved) == renderer::art_key(list.ops[2]), "the place is not in the key");
+    expect(
+        renderer::art_key(moved) == renderer::art_key(list.ops[2]), "the place is not in the key"
+    );
     renderer::DrawOp changed = list.ops[2];
     changed.pixels[0] ^= 1U;
     expect(renderer::art_key(changed) != renderer::art_key(list.ops[2]), "the pixels are");
@@ -180,10 +182,14 @@ void draws_at_its_own_size() {
     const renderer::DrawList list = made_list();
     renderer::Surface frame;
     renderer::replay_small(list, frame);
-    expect(frame.width == menu_width && frame.height == menu_height, "the frame is the menu's size");
+    expect(
+        frame.width == menu_width && frame.height == menu_height, "the frame is the menu's size"
+    );
     const auto background = made_picture(menu_width, menu_height);
     expect(at(frame, 0, 0) == Colour{background[0], background[1], background[2]}, "background");
-    expect(at(frame, 4, 2) == Colour{200, 100, 50} && at(frame, 6, 3) == Colour{200, 100, 50}, "fill");
+    expect(
+        at(frame, 4, 2) == Colour{200, 100, 50} && at(frame, 6, 3) == Colour{200, 100, 50}, "fill"
+    );
     expect(at(frame, 7, 3) != Colour{200, 100, 50}, "the fill ends at its edge");
     expect(at(frame, 16, 8) == Colour{10, 11, 12}, "the sprite's first pixel");
     expect(at(frame, 17, 9) == Colour{40, 41, 42}, "the sprite's last pixel");
@@ -229,7 +235,10 @@ void draws_larger() {
     const std::size_t pixel = (static_cast<std::size_t>(5) * menu_width + 9) * 3U;
     const Colour repeated{background[pixel], background[pixel + 1], background[pixel + 2]};
     expect(at(frame, 36, 20) == repeated && at(frame, 39, 23) == repeated, "a pixel is repeated");
-    expect(at(frame, 16, 8) == Colour{200, 100, 50} && at(frame, 27, 15) == Colour{200, 100, 50}, "fill");
+    expect(
+        at(frame, 16, 8) == Colour{200, 100, 50} && at(frame, 27, 15) == Colour{200, 100, 50},
+        "fill"
+    );
     expect(at(frame, 28, 15) != Colour{200, 100, 50}, "the fill's larger edge");
     expect(at(frame, 64, 32) == Colour{10, 11, 12}, "the sprite's first pixel, larger");
     expect(at(frame, 71, 39) == Colour{40, 41, 42}, "the sprite's last pixel, larger");
@@ -396,7 +405,8 @@ void compares_tiles() {
 void spark_colour_is_the_palettes() {
     oa::Image background;
     expect(
-        renderer::menu_spark_colour(background) == Colour{0xff, 0xff, 0xff}, "white without a palette"
+        renderer::menu_spark_colour(background) == Colour{0xff, 0xff, 0xff},
+        "white without a palette"
     );
     background.palette.emplace();
     const std::size_t entry = renderer::menu_spark_pixel * 4U;
