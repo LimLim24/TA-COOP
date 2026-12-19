@@ -178,9 +178,9 @@ class RoomTests(unittest.TestCase):
             cookie = response.getheader("Set-Cookie").split(";")[0]
             response, body = self.get(port, "/game-files.json", cookie)
             # The game folder's archive, and with it the larger menu pictures'.
-        names = [listed["name"] for listed in json.loads(body)["files"]]
-        self.assertIn("totala1.hpi", names)
-        self.assertIn("ta-coop-large-art.ufo", names)
+            names = [listed["name"] for listed in json.loads(body)["files"]]
+            self.assertIn("totala1.hpi", names)
+            self.assertIn("ta-coop-large-art.ufo", names)
             self.assertEqual(
                 response.getheader("Cross-Origin-Opener-Policy"), "same-origin"
             )
