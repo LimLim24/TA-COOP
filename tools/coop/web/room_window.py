@@ -17,7 +17,6 @@ import math
 import os
 import queue
 import re
-import subprocess
 import sys
 import tempfile
 import threading
@@ -166,15 +165,11 @@ class RoomWindow:
             self._frame()
             self._show_version()
             return
-        # The picture is shown at a whole multiple of its size, the largest
-        # the screen has room for, so that its lettering stays sharp.
-        self.zoom = max(
-            1,
-            min(
-                self.root.winfo_screenwidth() * 9 // 10 // game_look.WIDTH,
-                self.root.winfo_screenheight() * 8 // 10 // game_look.HEIGHT,
-            ),
-        )
+        # The picture is shown at its own size, 772 by 550, which suits a
+        # small window on most screens, and at a whole multiple of it on a
+        # screen so fine that it would be tiny: twice from 2000 pixels of
+        # height. A whole multiple keeps its lettering sharp.
+        self.zoom = max(1, self.root.winfo_screenheight() // 1000)
         width, height = game_look.WIDTH * self.zoom, game_look.HEIGHT * self.zoom
         self.root.minsize(width, height)
         self.root.geometry(f"{width}x{height}")
@@ -751,7 +746,7 @@ class RoomWindow:
                         ),
                         UPDATE_ASSET,
                     )
-                    UPDATES.replace_running(new, RUNNING_EXE)
+                    UPDATES.set_aside(new, RUNNING_EXE)
             except Exception as error:
                 self.events.put(("update failed", str(error)))
             else:
@@ -760,11 +755,16 @@ class RoomWindow:
         threading.Thread(target=install, daemon=True).start()
 
     def _restart_into(self, exe):
-        """Start the new build and close this one."""
+        """Leave the downloaded build to take this one's place, and close.
+
+        The swap happens once this program has exited (updates.py), and the
+        new build then starts by itself.
+        """
         try:
-            subprocess.Popen([exe], cwd=str(Path(exe).parent), close_fds=True)
+            UPDATES.swap_after_exit(exe)
         except OSError as error:
             self.updating = False
+            self._show_version()
             messagebox.showerror("TA-COOP", str(error), parent=self.root)
             return
         self.close()

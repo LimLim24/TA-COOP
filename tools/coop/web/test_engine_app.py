@@ -362,6 +362,41 @@ class SignIn(unittest.TestCase):
             self.ask("GET", "/game-files/totala1.hpi", cookie=kept)[1], b"HAPI archive"
         )
 
+    def test_the_games_menu_art_goes_only_to_a_signed_in_browser(self):
+        import test_game_look
+
+        game = Path(self.temp.name) / "game with art"
+        game.mkdir()
+        (game / "totala1.hpi").write_bytes(
+            test_game_look.make_archive(test_game_look.game_files())
+        )
+        server, _ = serve.start(game, self.site, port=0, access=self.access)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        ours, self.port = self.port, server.server_address[1]
+        self.addCleanup(setattr, self, "port", ours)
+        self.assertEqual(self.ask("GET", "/look/menu.png")[0].status, 403)
+        self.assertEqual(self.ask("GET", "/look/look.json")[0].status, 403)
+        cookie = (
+            self.sign_in("Storm-Ridge-482")[0].getheader("Set-Cookie").split(";")[0]
+        )
+        response, body = self.ask("GET", "/look/menu.png", cookie=cookie)
+        self.assertEqual((response.status, body[:8]), (200, b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(response.getheader("Content-Type"), "image/png")
+        response, body = self.ask("GET", "/look/look.json", cookie=cookie)
+        self.assertEqual(len(json.loads(body)["slots"]), 4)
+        self.assertEqual(
+            self.ask("GET", "/look/other.png", cookie=cookie)[0].status, 404
+        )
+
+    def test_a_folder_without_the_art_offers_none(self):
+        cookie = (
+            self.sign_in("Storm-Ridge-482")[0].getheader("Set-Cookie").split(";")[0]
+        )
+        self.assertEqual(
+            self.ask("GET", "/look/look.json", cookie=cookie)[0].status, 404
+        )
+
     def test_guessing_is_stopped_for_a_while(self):
         for _ in range(serve.Access.TRIES):
             self.assertIsNone(self.access.sign_in("guess", now=100.0))

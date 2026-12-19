@@ -1040,3 +1040,177 @@ $("forget").addEventListener("click", forget);
   window.oaState = "ready";
   if (kept && params.has("autoplay")) play();
 })();
+
+// The start page in the game's own menu art, where the host's server offers
+// it (look/…, drawn from the host's game folder by game_look.py): the game's
+// main menu with a button in each of its four slots, the player's name in a
+// slot copied from them, and every word in the game's lettering. The page's
+// real controls lie unseen over what is drawn (index.html, "game-look"), so
+// this only draws what they say. A server without the art leaves the page
+// plain.
+(async function gameLook() {
+  let places, art;
+  try {
+    const answer = await fetch("look/look.json", { cache: "no-store" });
+    if (!answer.ok) return;
+    places = await answer.json();
+    const picture = (name) =>
+      new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = `look/${name}`;
+      });
+    const [menu, slot, buttons, big, small] = await Promise.all(
+      ["menu.png", "slot.png", "buttons.png", "big.png", "small.png"].map(
+        picture,
+      ),
+    );
+    art = { menu, slot, buttons, big, small };
+  } catch {
+    return;
+  }
+  const look = $("look");
+  const pen = look.getContext("2d");
+  pen.imageSmoothingEnabled = false;
+  document.body.classList.add("game-look");
+
+  // The game's fonts have Latin-1 alone; what they lack becomes plain.
+  const plain = (text) =>
+    text.replace(/…/g, "...").replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  const glyph = (font, character) => {
+    const glyphs = places.fonts[font].glyphs;
+    return glyphs[character.charCodeAt(0)] || glyphs[63] || [0, 0, 0, 0, 0];
+  };
+  const widthOf = (font, text, gap = 1) => {
+    let width = 0;
+    for (const character of text) width += glyph(font, character)[1] + gap;
+    return text ? width - gap : 0;
+  };
+  // Writes a text with the top of its capitals at y; returns where it ends.
+  const write = (font, x, y, text, gap = 1) => {
+    const baseline = places.fonts[font].baseline;
+    for (const character of text) {
+      const [left, width, height, originX, originY] = glyph(font, character);
+      if (width && character !== " ")
+        pen.drawImage(
+          art[font],
+          left,
+          0,
+          width,
+          height,
+          x - originX,
+          y + baseline - originY,
+          width,
+          height,
+        );
+      x += width + gap;
+    }
+    return x;
+  };
+  const [buttonWidth, buttonHeight] = places.button;
+  let held = null; // the control held down, by its id
+
+  // One button: its face raised, pressed or greyed, and its caption.
+  const button = (slot, id, caption, greyed) => {
+    const [x, y] = places.slots[slot];
+    const face = greyed ? 2 : held === id ? 1 : 0;
+    pen.drawImage(
+      art.buttons,
+      0,
+      face * buttonHeight,
+      buttonWidth,
+      buttonHeight,
+      x,
+      y,
+      buttonWidth,
+      buttonHeight,
+    );
+    const gap = widthOf("big", caption, 1) <= buttonWidth - 10 ? 1 : 0;
+    const down = face === 1 ? 1 : 0;
+    // A greyed button's caption is dimmed with it.
+    pen.globalAlpha = greyed ? 0.4 : 1;
+    write(
+      "big",
+      x + Math.floor((buttonWidth - widthOf("big", caption, gap)) / 2) + down,
+      y + Math.floor((buttonHeight - places.fonts.big.height) / 2) + down,
+      caption,
+      gap,
+    );
+    pen.globalAlpha = 1;
+  };
+
+  const draw = () => {
+    pen.drawImage(art.menu, 0, 0);
+    const shown = (id) => !$(id).hidden;
+    if (shown("ready")) {
+      button(
+        0,
+        "play",
+        plain($("play").textContent).toUpperCase(),
+        $("play").disabled,
+      );
+      if (shown("host")) button(1, "host", "HOST GAME", $("host").disabled);
+      if (shown("join")) button(2, "join", "JOIN GAME", $("join").disabled);
+      button(
+        3,
+        "fullscreenrow",
+        $("fullscreen").checked ? "FULL SCREEN" : "WINDOWED",
+        false,
+      );
+      if (shown("seat")) {
+        const [x, y] = places.name;
+        pen.drawImage(art.slot, x, y);
+        const label = "Your Name";
+        write(
+          "small",
+          x + Math.floor((art.slot.width - widthOf("small", label, 2)) / 2),
+          y - 13,
+          label,
+          2,
+        );
+        // The name as typed, with a mark after it while it has the keys.
+        const typing =
+          document.activeElement === $("name") &&
+          Math.floor(performance.now() / 500) % 2 === 0;
+        const name = plain($("name").value) + (typing ? "_" : "");
+        write(
+          "big",
+          x +
+            Math.floor(
+              (art.slot.width - widthOf("big", plain($("name").value))) / 2,
+            ),
+          y + 12,
+          name,
+        );
+        const said = plain($("seattext").textContent);
+        write(
+          "small",
+          Math.floor((places.width - widthOf("small", said)) / 2),
+          457,
+          said,
+        );
+      }
+      const other = "Use a different game folder";
+      write("small", places.width - 8 - widthOf("small", other), 6, other);
+    }
+    const state = plain(status.textContent);
+    write("small", places.width - 8 - widthOf("small", state), 469, state);
+  };
+
+  for (const id of ["play", "host", "join", "fullscreenrow"]) {
+    $(id).addEventListener("pointerdown", () => {
+      held = id;
+      draw();
+    });
+  }
+  addEventListener("pointerup", () => {
+    held = null;
+  });
+  // Redrawn a few times a second while the page is in front of the game:
+  // what it shows changes from several places, and the name's mark blinks.
+  setInterval(() => {
+    if (!$("start").hidden) draw();
+  }, 100);
+  draw();
+})();

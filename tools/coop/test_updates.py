@@ -72,18 +72,32 @@ class UpdateTests(unittest.TestCase):
             path = updates.download(update, folder, lambda n: None, name)
             self.assertEqual(path.name, name)
 
-    def test_the_new_program_takes_the_running_ones_place(self):
+    def test_the_new_program_waits_beside_the_running_one_for_the_swap(self):
         with tempfile.TemporaryDirectory() as folder:
-            running = Path(folder) / "game.exe"
+            running = Path(folder) / "game (1).exe"
             new = Path(folder) / "download" / "game.exe"
             new.parent.mkdir()
             running.write_bytes(b"old")
             new.write_bytes(b"new")
-            self.assertEqual(updates.replace_running(new, running), running)
-            self.assertEqual(running.read_bytes(), b"new")
-            self.assertEqual((Path(folder) / "game.exe.old").read_bytes(), b"old")
+            waiting = updates.set_aside(new, running)
+            self.assertEqual(waiting.name, "game (1).exe.new")
+            self.assertEqual(waiting.read_bytes(), b"new")
+            self.assertEqual(running.read_bytes(), b"old")
+            started = []
+            updates.swap_after_exit(
+                running, start=lambda line, **how: started.append((line, how))
+            )
+            ((line, how),) = started
+            # The paths are given in the environment, never in the command.
+            self.assertEqual(line, updates.SWAP)
+            self.assertNotIn(folder, line)
+            self.assertEqual(how["env"]["TA_COOP_NEW"], str(waiting))
+            self.assertEqual(how["env"]["TA_COOP_OLD"], str(running))
+            self.assertEqual(how["cwd"], folder)
+            # A swap that never happened is cleared at the next start.
             self.assertTrue(updates.clear_replaced(running))
             self.assertFalse(updates.clear_replaced(running))
             self.assertEqual(
-                sorted(p.name for p in Path(folder).iterdir()), ["download", "game.exe"]
+                sorted(p.name for p in Path(folder).iterdir()),
+                ["download", "game (1).exe"],
             )
