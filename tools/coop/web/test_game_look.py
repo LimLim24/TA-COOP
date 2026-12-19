@@ -113,13 +113,14 @@ def make_gaf(sequences):
 def game_files():
     """The six files the look is drawn from, in plain colours."""
     button = (120, 20, bytes([WALL]) * 2400)
+    narrow = (96, 20, bytes([WALL]) * 1920)
     glyph = (6, 10, bytes([INK]) * 60)
     font = make_gaf({"menu font": [glyph] * 256})
     return {
         game_look.BACKGROUND: make_pcx(640, 480, WALL),
         game_look.TITLE: make_pcx(640, 480, WALL),
         game_look.GADGETS: make_gaf(
-            {"BUTTONS0": [button] * 12, "stagebuttn1": [button] * 5}
+            {"BUTTONS0": [button] * 12 + [narrow] * 4, "stagebuttn1": [button] * 5}
         ),
         game_look.LETTERING: font,
         game_look.SMALL_LETTERING: font,
@@ -211,6 +212,43 @@ class Looks(unittest.TestCase):
         del files[game_look.TITLE]
         (self.folder / "totala1.hpi").write_bytes(make_archive(files))
         self.assertIsNone(game_look.load(self.folder))
+
+    def test_the_browsers_page_is_given_its_art_as_pictures(self):
+        import json
+
+        (self.folder / "totala1.hpi").write_bytes(make_archive(game_files()))
+        art = game_look.page_art(self.folder)
+        self.assertEqual(
+            sorted(art),
+            [
+                "big.png",
+                "buttons.png",
+                "look.json",
+                "menu.png",
+                "slot.png",
+                "small.png",
+            ],
+        )
+        for name, body in art.items():
+            if name.endswith(".png"):
+                self.assertEqual(body[:8], b"\x89PNG\r\n\x1a\n", name)
+        # A PNG's size is the two numbers after its first chunk's name.
+        self.assertEqual(struct.unpack(">II", art["menu.png"][16:24]), (640, 480))
+        self.assertEqual(struct.unpack(">II", art["buttons.png"][16:24]), (96, 60))
+        places = json.loads(art["look.json"])
+        self.assertEqual((places["width"], places["height"]), (640, 480))
+        self.assertEqual(len(places["slots"]), 4)
+        # Each character is found in its font's sheet by its code.
+        left, width, height, _, _ = places["fonts"]["big"]["glyphs"][str(ord("A"))]
+        self.assertEqual((width, height), (6, 10))
+        self.assertEqual(left, (ord("A") - 32) * 6)
+
+    def test_a_folder_without_the_art_gives_the_page_none(self):
+        self.assertIsNone(game_look.page_art(self.folder))
+        files = game_files()
+        del files[game_look.GADGETS]
+        (self.folder / "totala1.hpi").write_bytes(make_archive(files))
+        self.assertIsNone(game_look.page_art(self.folder))
 
     def test_a_long_value_is_shortened_to_its_box(self):
         (self.folder / "totala1.hpi").write_bytes(make_archive(game_files()))

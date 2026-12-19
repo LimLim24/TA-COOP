@@ -12,7 +12,10 @@ another host (a page elsewhere pointing a name at this address) is refused.
 With --game-dir, the page is also offered that Total Annihilation folder's
 archives and music (game-files.json, then game-files/<name>), and keeps them
 in the browser without asking the player to choose the folder; the TA-COOP
-room starts it this way (start()).
+room starts it this way (start()). Where that folder holds the game's menu
+art, the page is offered it too (look/<name>, from game_look.py) and draws
+itself with it. Like the game's files, the art goes only to a browser that
+has signed in: the sign-in page is drawn without it.
 
     python3 tools/coop/web/engine-app/serve.py [--port 8790] [--site DIR] [--game-dir DIR]
 """
@@ -32,6 +35,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import game_look  # noqa: E402
 import page_network  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -178,8 +183,11 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         ".data": "application/octet-stream",
     }
 
-    def __init__(self, *args, offered=None, network=None, access=None, **kwargs):
+    def __init__(
+        self, *args, offered=None, network=None, access=None, look=None, **kwargs
+    ):
         self.offered = offered or {}
+        self.look = look or {}
         self.network = network
         self.access = access or Access()
         super().__init__(*args, **kwargs)
@@ -280,6 +288,18 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/net" and self.network is not None:
             self.network.serve(self)
             return
+        if path.startswith("/look/"):
+            body = self.look.get(path[len("/look/") :])
+            if body is None:
+                self.send_error(404)
+                return
+            kind = "application/json" if path.endswith(".json") else "image/png"
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/game-files.json" and self.offered:
             files = [
                 {"name": name, "size": source.stat().st_size}
@@ -328,6 +348,7 @@ def make_server(site, port, game_dir=None, access=None):
         offered=game_files(game_dir),
         network=page_network.Relay(),
         access=access,
+        look=game_look.page_art(game_dir) if game_dir else None,
     )
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
