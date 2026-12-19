@@ -236,16 +236,20 @@ def check_swap():
     sys.path.insert(0, str(WEB.parent))
     import updates
 
-    with tempfile.TemporaryDirectory(prefix="TA COOP swap ") as folder:
+    # A prompt that Windows has not yet let go of the folder must not fail
+    # the check once the swap itself has been seen.
+    with tempfile.TemporaryDirectory(
+        prefix="TA COOP swap ", ignore_cleanup_errors=True
+    ) as folder:
         folder = Path(folder)
         # The "program" is a command file that writes which build it is, so
-        # that being started leaves a mark. Its name has the space and the
+        # that being started leaves a mark, and then closes its own prompt. Its name has the space and the
         # brackets a browser gives a second download.
         running = folder / "program (1).cmd"
-        running.write_text('@echo old> "%~dp0ran.txt"\r\n')
+        running.write_text('@echo old> "%~dp0ran.txt"\r\n@exit\r\n')
         new = folder / "download" / "program.cmd"
         new.parent.mkdir()
-        new.write_text('@echo new> "%~dp0ran.txt"\r\n')
+        new.write_text('@echo new> "%~dp0ran.txt"\r\n@exit\r\n')
         ran = folder / "ran.txt"
         # Held open as the EXE holds itself: Windows then refuses a rename.
         held = open(running, "rb")
