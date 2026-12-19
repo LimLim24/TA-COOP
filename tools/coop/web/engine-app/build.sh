@@ -6,7 +6,8 @@
 # menus and input, for WebAssembly, and puts it beside the page that starts
 # it in build-web/engine-app/site: index.html, app.js, open-annihilation.js,
 # open-annihilation.wasm and open-annihilation.data, the files that travel
-# with the game (its fonts, registries and licences). The player's archives
+# with the game (its fonts, registries and licences). (Test build: this branch
+# is built to be tried, and is not merged.) The player's archives
 # are not part of the build: the page reads them from the player's own
 # folder. tools/coop/web/engine-app/serve.py serves the folder with the
 # headers the game's threads need, and check.py plays it in headless Chrome.
