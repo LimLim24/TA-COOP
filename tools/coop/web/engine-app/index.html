@@ -171,7 +171,8 @@ SPDX-License-Identifier: GPL-3.0-only
       #look {
         display: none;
       }
-      body.game-look #start {
+      /* Not while hidden: the page gives way to the game once it runs. */
+      body.game-look #start:not([hidden]) {
         inset: 0;
         margin: auto;
         width: min(100vw, 133.334vh);
