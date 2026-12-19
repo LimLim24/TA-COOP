@@ -103,7 +103,7 @@
 #include "oa/app/seat_chat.hpp"
 #include "oa/ui/frontend_multiplayer/host_mutators.hpp"
 #include "oa/ui/frontend_multiplayer/room_enhanced.hpp"
-#include "oa/ui/frontend_renderer/large_menu_art.hpp"
+#include "oa/ui/frontend_renderer/large_frame.hpp"
 #include "oa/ui/frontend_renderer/scroll_bars.hpp"
 #include "oa/present/world_renderer/world_radar.hpp"
 #include "oa/sim/messages.hpp"
@@ -128,6 +128,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -16294,26 +16295,43 @@ class Runtime final : public menu::Host,
     /// Throws PresentError when SDL refuses a call.
     void present_front_end();
 
-    /// Reads the main menu's larger art from the game's files
-    /// (large_menu_art.hpp), where they hold its two pictures. Without them,
-    /// or with pictures that are refused, the main menu is presented as
-    /// drawn. The texture made from an art read before is destroyed.
-    void load_large_menu_art();
+    /// Looks for larger pictures of the game's art among the game's files
+    /// (large_frame.hpp): their folder's scale.txt, whose first character is
+    /// how many times larger they are, 2 to 4. Without it menus are
+    /// presented as drawn. Larger pictures read before, and the larger
+    /// frame's texture, are dropped.
+    void find_large_art();
 
-    /// Draws the main menu's larger art over the scaled picture, in the
-    /// window's own pixels: each run of tiles where the menu as drawn
-    /// (surface_) is the art's small picture is drawn from the large one,
-    /// and the sparks inside those runs over it. Tiles that differ are left
-    /// as the scaled picture shows them. A window no larger than the small
-    /// picture is left alone. The art's texture is made on first use; a
-    /// renderer that refuses it drops the art.
+    /// Tells whether this frame's menu is shown from its larger frame: the
+    /// game's files hold larger pictures, the frame's menu was drawn with
+    /// its drawing noted, there is a renderer, and the display gamma is the
+    /// identity (the larger frame's pixels are not passed through it). The
+    /// cursor is then left out of the picture and presented above it.
+    [[nodiscard]] bool large_frame_wanted() const noexcept;
+
+    /// Finds the larger picture of a noted picture or sprite among the
+    /// game's files, reading it the first time and keeping it, or that
+    /// there is none.
+    ///
+    /// @param op a noted picture, sprite or lettering
+    /// @return the larger picture, alive until the next call; null when the game holds none
+    [[nodiscard]] const renderer::LargeArt* large_art_of(const renderer::DrawOp& op);
+
+    /// Draws the menu's larger frame over the scaled picture, in the
+    /// window's own pixels. The menu's noted drawing (menu_drawing_) is
+    /// drawn again at its own size and larger when it has changed; each run
+    /// of tiles where the frame (surface_) is that drawing and nothing else
+    /// is drawn from the larger frame, and the main menu's sparks inside
+    /// those runs over it. Tiles that differ are left as the scaled picture
+    /// shows them. A window no larger than the menu is left alone. A
+    /// renderer that refuses the larger frame's texture ends larger frames.
     ///
     /// @param picture where the scaled picture is in the window, in its pixels
-    void present_large_menu(const SDL_FRect& picture);
+    void present_large_frame(const SDL_FRect& picture);
 
-    /// Destroys the larger art's texture, while the renderer that made it is
-    /// still alive.
-    void release_large_menu_texture() noexcept;
+    /// Destroys the larger frame's texture, while the renderer that made it
+    /// is still alive.
+    void release_large_frame_texture() noexcept;
 
     /// Returns the current frontend screen's gadgets and selection as the input handlers' menu.
     ///
@@ -24709,9 +24727,23 @@ class Runtime final : public menu::Host,
     // The main menu's larger art, where the game's files hold it; its
     // texture, made when it is first presented; and the tiles of this
     // frame's menu it stands in for.
-    std::optional<renderer::LargeMenuArt> large_menu_art_;
-    SDL_Texture* large_menu_texture_ = nullptr;
-    renderer::LargeMenuMatch large_menu_match_;
+    /// How many times larger the game's larger pictures are; 0 without them.
+    uint32_t large_art_scale_ = 0;
+    /// The menu's drawing as noted the last time it was drawn that way.
+    renderer::DrawList menu_drawing_;
+    /// Whether menu_drawing_ is the drawing of the frame in surface_.
+    bool menu_drawing_noted_ = false;
+    /// Larger pictures by their art's key; empty for art the game holds none of.
+    std::unordered_map<uint64_t, std::optional<renderer::LargeArt>> large_art_;
+    std::size_t large_art_bytes_ = 0; ///< the pixels large_art_ holds, in bytes
+    /// The mark of the drawing large_frame_check_ and large_frame_ were made from.
+    std::optional<uint64_t> large_frame_mark_;
+    renderer::Surface large_frame_check_; ///< the noted drawing at the menu's own size
+    renderer::Surface large_frame_;       ///< the noted drawing, larger
+    SDL_Texture* large_frame_texture_ = nullptr;
+    /// The mark of the drawing large_frame_texture_ holds.
+    std::optional<uint64_t> large_frame_texture_mark_;
+    renderer::SameTiles large_frame_same_; ///< kept between frames for its memory
     // A package overlay stands over the main menu, so it takes the
     // MAINMENU.GUI laid out under that overlay.
     bool main_menu_overlay_ = false;

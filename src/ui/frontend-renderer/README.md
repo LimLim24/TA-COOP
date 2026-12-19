@@ -145,30 +145,41 @@ its side while an overlay covers the bottom rows (`menu_group_corner`).
 and a picture's cut backdrop left out, with made-up pictures, sprites and
 layouts.
 
-## A menu's larger art
+## A larger frame
 
-`large_menu_art.hpp` shows a menu from a picture several times the size of
-the 640 by 480 it is drawn at. The art is two PNG files among the game's
-files, both of 8-bit red, green and blue: the menu as the game draws it
-(for the main menu, `bitmaps/large/frontendx.png`) and that picture made
-larger by a whole number from 2 to 8 (`bitmaps/large/frontendx-large.png`).
-A player makes them from their own game, with any tool that enlarges a
-picture; neither is part of Open Annihilation.
+`large_frame.hpp` draws a menu again several times the size of the 640 by
+480 it is drawn at, from larger pictures of the game's art.
 
-`read_large_menu_art` reads the two files. `match_large_menu` compares the
-menu as drawn with the small picture in tiles of 8 pixels and lists the
-runs of tiles that are the same. The app draws those runs from the large
-picture over the scaled menu, in the window's own pixels
-(`Runtime::present_large_menu`). A tile that differs is left as drawn: a
-pressed button, the pointer, a version line that has changed since the
-pictures were made. So the art never shows a menu other than the one it
-was made from, and a small picture can leave a part out by painting it a
-colour the menu never has there. The main menu's sparks, one pixel each of
-`menu_spark_colour`, count as the same and are listed, and the app draws
-them over the large picture.
+While `DrawNotes` lives, the drawing of a menu is noted in a `DrawList`:
+the background (`note_picture`), every pixel, line and fill (`note_fill`),
+every sprite drawn as it is and every line of lettering in a font's own
+glyphs (`note_indexed`). `replay_small` draws the list at the menu's own
+size and `replay_large` draws it larger: a fill as the same rectangle, a
+background, a sprite or a line of lettering from its larger picture where
+there is one, and otherwise with its pixels repeated, the steps of a
+sprite's or a letter's slanted edges rounded.
 
-`tests/large_menu_art_test.cpp` covers the files that are read and
-refused, the runs, the sparks and a frame of another size.
+`same_tiles` compares the frame the game shows with the list drawn at its
+own size, in tiles of 8 pixels. The app draws the tiles that are the same
+from the larger frame, over the scaled picture and in the window's own
+pixels (`Runtime::present_large_frame`), and leaves the cursor out of the
+drawn menu to present it above. A tile that differs is left as drawn: it
+holds drawing that is not noted (a stretched or greyed sprite, a shaded
+panel) or something stamped over the menu afterwards. So the larger frame
+never shows a menu other than the one drawn. The main menu's sparks, one
+pixel each of `menu_spark_colour`, count as the same and are listed, and
+the app draws them over the larger frame.
+
+A larger picture is a PNG file in `bitmaps/large/` of the game's files,
+named by `art_file` from `art_key`, a number reckoned from the kind, size
+and pixels of the art as drawn. `bitmaps/large/scale.txt` holds how many
+times larger the pictures are, one digit from 2 to 4; without that file
+menus are shown as drawn. The pictures are made from a player's own game
+with any tool that enlarges a picture; none is part of Open Annihilation.
+
+`tests/large_frame_test.cpp` covers the notes, the keys, both drawings,
+the rounding, the files that are read and refused, the tiles and the
+sparks.
 
 ## Scroll bars
 

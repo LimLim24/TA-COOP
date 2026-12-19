@@ -130,7 +130,7 @@ void Runtime::forget_render_textures() {
     free_accelerated_presentation();
     frontend_texture_.reset();
     release_menu_button_textures();
-    release_large_menu_texture();
+    release_large_frame_texture();
     output_texture_w_ = 0;
     output_texture_h_ = 0;
     if (indexed_output_.texture != nullptr)

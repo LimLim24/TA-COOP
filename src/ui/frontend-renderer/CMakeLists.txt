@@ -3,7 +3,7 @@
 
 add_library(oa-ui-frontend-renderer src/frontend_renderer.cpp src/gadget_draw.cpp src/scroll_bars.cpp
   src/artless.cpp src/panel_shade.cpp src/game_text.cpp src/room_parts.cpp
-  src/large_menu_art.cpp)
+  src/large_frame.cpp)
 add_library(oa::ui::frontend_renderer ALIAS oa-ui-frontend-renderer)
 target_include_directories(oa-ui-frontend-renderer PUBLIC include)
 target_link_libraries(oa-ui-frontend-renderer PUBLIC
@@ -19,11 +19,12 @@ if(BUILD_TESTING)
   target_link_libraries(oa-frontend-renderer-test PRIVATE oa-ui-frontend-renderer oa-data-languages)
   add_test(NAME frontend-renderer COMMAND oa-frontend-renderer-test)
 
-  # A menu's larger art: its two PNG files read, and a drawn menu's tiles
-  # matched against it, with made-up pictures.
-  add_executable(oa-large-menu-art-test tests/large_menu_art_test.cpp)
-  target_link_libraries(oa-large-menu-art-test PRIVATE oa-ui-frontend-renderer oa-formats-png)
-  add_test(NAME frontend-large-menu-art COMMAND oa-large-menu-art-test)
+  # A larger frame: a menu's drawing noted, drawn again at its own size and
+  # larger, larger pictures read, and two frames' tiles compared, with
+  # made-up pictures.
+  add_executable(oa-large-frame-test tests/large_frame_test.cpp)
+  target_link_libraries(oa-large-frame-test PRIVATE oa-ui-frontend-renderer oa-formats-png)
+  add_test(NAME frontend-large-frame COMMAND oa-large-frame-test)
 
   add_executable(oa-scroll-bars-test tests/scroll_bars_test.cpp)
   target_link_libraries(oa-scroll-bars-test PRIVATE oa-ui-frontend-renderer)

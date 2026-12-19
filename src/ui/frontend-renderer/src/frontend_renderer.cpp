@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "oa/ui/frontend_renderer.hpp"
-#include "oa/ui/frontend_renderer/large_menu_art.hpp"
+#include "oa/ui/frontend_renderer/large_frame.hpp"
 #include "oa/present/colour_vision/colour_vision.hpp"
 #include "oa/base/text/line_break.hpp"
 #include "oa/ui/frontend_renderer/game_text.hpp"
@@ -96,6 +96,7 @@ void set_pixel(Surface& surface, int x, int y, const std::array<uint8_t, 3>& col
     if (x < 0 || y < 0 || x >= static_cast<int>(surface.width) ||
         y >= static_cast<int>(surface.height))
         return;
+    note_fill(x, y, 1, 1, color);
     const auto offset =
         (static_cast<std::size_t>(y) * surface.width + static_cast<std::size_t>(x)) * 3;
     std::copy(
@@ -110,6 +111,8 @@ void horizontal_line(Surface& surface, int x1, int x2, int y, const std::array<u
     x2 = std::min(x2, static_cast<int>(surface.width) - 1);
     if (x1 > x2)
         return;
+    note_fill(x1, y, static_cast<uint32_t>(x2 - x1 + 1), 1, color);
+    const DrawNotesHeld noted_whole;
     for (int x = x1; x <= x2; ++x)
         set_pixel(surface, x, y, color);
 }
@@ -121,6 +124,8 @@ void vertical_line(Surface& surface, int x, int y1, int y2, const std::array<uin
     y2 = std::min(y2, static_cast<int>(surface.height) - 1);
     if (y1 > y2)
         return;
+    note_fill(x, y1, 1, static_cast<uint32_t>(y2 - y1 + 1), color);
+    const DrawNotesHeld noted_whole;
     for (int y = y1; y <= y2; ++y)
         set_pixel(surface, x, y, color);
 }
@@ -331,6 +336,10 @@ void blit(
     const auto* pixels = frame.pixels.data();
     const auto* coverage = frame.coverage.data();
     const auto* colors = palette.data();
+    note_indexed(
+        DrawKind::sprite, x, y, frame.width, frame.height, frame.pixels, frame.coverage, palette,
+        light_row
+    );
     for (auto row = first_row; row < end_row; ++row) {
         const auto source = static_cast<std::size_t>(row * frame_w);
         auto* out = surface.rgb.data() + (static_cast<std::size_t>(y + row) * surface.width +
@@ -1879,6 +1888,8 @@ void render_screen_into(
         result.rgb.size() != static_cast<std::size_t>(expected_rgb)) {
         throw std::runtime_error("main-menu background has inconsistent RGB data");
     }
+    note_size(result.width, result.height);
+    note_picture(0, 0, background.width, background.height, background.rgb);
 
     const PaletteBytes& active_palette = resources.background.palette.has_value()
                                              ? *resources.background.palette
