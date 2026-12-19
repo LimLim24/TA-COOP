@@ -112,6 +112,15 @@ path = "src/app/automation/tests/vectors/**.bin"
 SPDX-FileCopyrightText = "The Open Annihilation Authors; see COPYRIGHT"
 SPDX-License-Identifier = "GPL-3.0-only"
 
+# The larger pictures of the game's menu art (tools/coop/web/large_art.py):
+# enlargements of Total Annihilation's own menu art, which is not the
+# project's and is offered under no licence here. The repository's owner
+# keeps them in it by choice.
+[[annotations]]
+path = "tools/coop/web/large-art/**"
+SPDX-FileCopyrightText = "Cavedog Entertainment and the later owners of Total Annihilation"
+SPDX-License-Identifier = "LicenseRef-TotalAnnihilation-Art"
+
 # The browser game's version: one line, read by its release workflow.
 [[annotations]]
 path = "tools/coop/web/VERSION"
