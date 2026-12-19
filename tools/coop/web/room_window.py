@@ -166,15 +166,11 @@ class RoomWindow:
             self._frame()
             self._show_version()
             return
-        # The picture is shown at a whole multiple of its size, the largest
-        # the screen has room for, so that its lettering stays sharp.
-        self.zoom = max(
-            1,
-            min(
-                self.root.winfo_screenwidth() * 9 // 10 // game_look.WIDTH,
-                self.root.winfo_screenheight() * 8 // 10 // game_look.HEIGHT,
-            ),
-        )
+        # The picture is shown at its own size, 772 by 550, which suits a
+        # small window on most screens, and at a whole multiple of it on a
+        # screen so fine that it would be tiny: twice from 2000 pixels of
+        # height. A whole multiple keeps its lettering sharp.
+        self.zoom = max(1, self.root.winfo_screenheight() // 1000)
         width, height = game_look.WIDTH * self.zoom, game_look.HEIGHT * self.zoom
         self.root.minsize(width, height)
         self.root.geometry(f"{width}x{height}")

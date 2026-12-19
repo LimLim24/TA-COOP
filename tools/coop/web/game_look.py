@@ -43,7 +43,7 @@ BUTTONS = tuple(
     for top in (320, 362)
 )
 LABEL_RIGHT = 232
-NOTE_AT = (250, 284 + ROOM_ABOVE)
+NOTE_AT = (250, 288 + ROOM_ABOVE)
 NOTE_WIDTH = 430
 FOOT_AT = (30, HEIGHT - 38)
 LAMP_WIDTH = 22  # the light at the right of a button that has one
