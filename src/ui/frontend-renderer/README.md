@@ -145,6 +145,31 @@ its side while an overlay covers the bottom rows (`menu_group_corner`).
 and a picture's cut backdrop left out, with made-up pictures, sprites and
 layouts.
 
+## A menu's larger art
+
+`large_menu_art.hpp` shows a menu from a picture several times the size of
+the 640 by 480 it is drawn at. The art is two PNG files among the game's
+files, both of 8-bit red, green and blue: the menu as the game draws it
+(for the main menu, `bitmaps/large/frontendx.png`) and that picture made
+larger by a whole number from 2 to 8 (`bitmaps/large/frontendx-large.png`).
+A player makes them from their own game, with any tool that enlarges a
+picture; neither is part of Open Annihilation.
+
+`read_large_menu_art` reads the two files. `match_large_menu` compares the
+menu as drawn with the small picture in tiles of 8 pixels and lists the
+runs of tiles that are the same. The app draws those runs from the large
+picture over the scaled menu, in the window's own pixels
+(`Runtime::present_large_menu`). A tile that differs is left as drawn: a
+pressed button, the pointer, a version line that has changed since the
+pictures were made. So the art never shows a menu other than the one it
+was made from, and a small picture can leave a part out by painting it a
+colour the menu never has there. The main menu's sparks, one pixel each of
+`menu_spark_colour`, count as the same and are listed, and the app draws
+them over the large picture.
+
+`tests/large_menu_art_test.cpp` covers the files that are read and
+refused, the runs, the sparks and a frame of another size.
+
 ## Scroll bars
 
 `oa/ui/frontend_renderer/scroll_bars.hpp` draws scroll bars on the RGB

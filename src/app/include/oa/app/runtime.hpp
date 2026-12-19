@@ -103,6 +103,7 @@
 #include "oa/app/seat_chat.hpp"
 #include "oa/ui/frontend_multiplayer/host_mutators.hpp"
 #include "oa/ui/frontend_multiplayer/room_enhanced.hpp"
+#include "oa/ui/frontend_renderer/large_menu_art.hpp"
 #include "oa/ui/frontend_renderer/scroll_bars.hpp"
 #include "oa/present/world_renderer/world_radar.hpp"
 #include "oa/sim/messages.hpp"
@@ -16293,6 +16294,27 @@ class Runtime final : public menu::Host,
     /// Throws PresentError when SDL refuses a call.
     void present_front_end();
 
+    /// Reads the main menu's larger art from the game's files
+    /// (large_menu_art.hpp), where they hold its two pictures. Without them,
+    /// or with pictures that are refused, the main menu is presented as
+    /// drawn. The texture made from an art read before is destroyed.
+    void load_large_menu_art();
+
+    /// Draws the main menu's larger art over the scaled picture, in the
+    /// window's own pixels: each run of tiles where the menu as drawn
+    /// (surface_) is the art's small picture is drawn from the large one,
+    /// and the sparks inside those runs over it. Tiles that differ are left
+    /// as the scaled picture shows them. A window no larger than the small
+    /// picture is left alone. The art's texture is made on first use; a
+    /// renderer that refuses it drops the art.
+    ///
+    /// @param picture where the scaled picture is in the window, in its pixels
+    void present_large_menu(const SDL_FRect& picture);
+
+    /// Destroys the larger art's texture, while the renderer that made it is
+    /// still alive.
+    void release_large_menu_texture() noexcept;
+
     /// Returns the current frontend screen's gadgets and selection as the input handlers' menu.
     ///
     /// @return the menu
@@ -24684,6 +24706,12 @@ class Runtime final : public menu::Host,
     std::vector<uint8_t> options_backup_;
     renderer::Surface surface_;
     renderer::MenuSparks menu_sparks_{};
+    // The main menu's larger art, where the game's files hold it; its
+    // texture, made when it is first presented; and the tiles of this
+    // frame's menu it stands in for.
+    std::optional<renderer::LargeMenuArt> large_menu_art_;
+    SDL_Texture* large_menu_texture_ = nullptr;
+    renderer::LargeMenuMatch large_menu_match_;
     // A package overlay stands over the main menu, so it takes the
     // MAINMENU.GUI laid out under that overlay.
     bool main_menu_overlay_ = false;

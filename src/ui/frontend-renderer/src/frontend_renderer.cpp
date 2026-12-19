@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "oa/ui/frontend_renderer.hpp"
+#include "oa/ui/frontend_renderer/large_menu_art.hpp"
 #include "oa/present/colour_vision/colour_vision.hpp"
 #include "oa/base/text/line_break.hpp"
 #include "oa/ui/frontend_renderer/game_text.hpp"
@@ -2316,17 +2317,7 @@ void stamp_menu_sparks(const MenuSparks& state, Surface& surface, const Image& b
         surface.height < static_cast<uint32_t>(menu_spark_height) ||
         surface.rgb.size() < count * 3U)
         return;
-    std::array<uint8_t, 3> color{0xff, 0xff, 0xff};
-    if (background.palette.has_value()) {
-        const auto pal = menu_spark_pixel * 4U;
-        if (pal + 2 < background.palette->size()) {
-            color = {
-                (*background.palette)[pal],
-                (*background.palette)[pal + 1],
-                (*background.palette)[pal + 2]
-            };
-        }
-    }
+    const std::array<uint8_t, 3> color = menu_spark_colour(background);
     for (const auto& spark : state.sparks) {
         if (spark.active == 0 || spark.offset < 0 ||
             static_cast<std::size_t>(spark.offset) >= count ||
@@ -2358,6 +2349,21 @@ bool menu_sparks_ready(MenuSparks& state, const Image& background) {
 }
 
 } // namespace
+
+std::array<uint8_t, 3> menu_spark_colour(const Image& background) noexcept {
+    std::array<uint8_t, 3> colour{0xff, 0xff, 0xff};
+    if (background.palette.has_value()) {
+        const auto entry = menu_spark_pixel * 4U;
+        if (entry + 2 < background.palette->size()) {
+            colour = {
+                (*background.palette)[entry],
+                (*background.palette)[entry + 1],
+                (*background.palette)[entry + 2]
+            };
+        }
+    }
+    return colour;
+}
 
 void step_menu_sparks(MenuSparks& state, Surface& surface, const Image& background) {
     if (!menu_sparks_ready(state, background))

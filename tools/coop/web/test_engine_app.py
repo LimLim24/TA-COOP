@@ -83,6 +83,25 @@ class EngineAppServeTests(unittest.TestCase):
             response, _ = self.get(path)
             self.assertEqual(response.status, 404, path)
 
+    def test_an_archive_from_outside_the_folder_is_offered_with_it(self):
+        extra = self.game.parent / "elsewhere"
+        extra.mkdir()
+        art = extra / "TA-COOP-menu-art.ufo"
+        art.write_bytes(b"HAPI art")
+        (extra / "notes.txt").write_text("not an archive")
+        offered = serve.game_files(
+            self.game, [art, extra / "notes.txt", extra / "gone.ufo"]
+        )
+        self.assertEqual(offered["ta-coop-menu-art.ufo"], art)
+        self.assertNotIn("notes.txt", offered)
+        self.assertNotIn("gone.ufo", offered)
+        # The folder's own file of a name is the one offered.
+        same = extra / "totala1.hpi"
+        same.write_bytes(b"HAPI other")
+        self.assertEqual(
+            serve.game_files(self.game, [same])["totala1.hpi"].parent, self.game
+        )
+
     def test_without_a_folder_nothing_is_offered(self):
         server = serve.make_server(self.site, 0)
         self.addCleanup(server.server_close)
@@ -231,6 +250,34 @@ class RoomTests(unittest.TestCase):
         self.assertNotEqual(seen[0], seen[1])
         self.assertNotIn("Old-Password-123", seen)
         self.assertFalse(kept.exists())
+
+    def test_the_players_own_archives_are_found_beside_the_program(self):
+        import room
+
+        beside = Path(self.site.parent) / "beside"
+        settings = Path(self.site.parent) / "settings" / "TA-COOP"
+        beside.mkdir()
+        settings.mkdir(parents=True)
+        (beside / "TA-COOP-menu-art.ufo").write_bytes(b"HAPI")
+        (beside / "other.ufo").write_bytes(b"HAPI")
+        (beside / "TA-COOP-notes.txt").write_text("no")
+        (settings / "ta-coop second.UFO").write_bytes(b"HAPI")
+        kept = {name: os.environ.get(name) for name in ("TA_COOP_EXE", "LOCALAPPDATA")}
+
+        def put_back():
+            for name, value in kept.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+        self.addCleanup(put_back)
+        os.environ["TA_COOP_EXE"] = str(beside / "TA-COOP-Browser-Battles.exe")
+        os.environ["LOCALAPPDATA"] = str(settings.parent)
+        self.assertEqual(
+            [path.name for path in room.extra_archives()],
+            ["TA-COOP-menu-art.ufo", "ta-coop second.UFO"],
+        )
 
     def test_a_password_is_three_parts_and_new_each_time(self):
         import room

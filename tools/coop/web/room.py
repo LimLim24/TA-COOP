@@ -123,6 +123,38 @@ def forget_kept_password():
         pass
 
 
+def extra_archives():
+    """Archives of the player's own that the game is given with the game folder's.
+
+    Every TA-COOP*.ufo beside the program the player started, and in the
+    TA-COOP folder of this computer's settings. The larger menu art made for
+    a player is such a file (README.md): it is theirs, made from their game,
+    and is never part of this package.
+    """
+    folders = []
+    program = os.environ.get("TA_COOP_EXE")
+    if program:
+        folders.append(Path(program).parent)
+    root = os.getenv("LOCALAPPDATA")
+    if root:
+        folders.append(Path(root) / "TA-COOP")
+    found = []
+    for folder in folders:
+        try:
+            paths = sorted(folder.iterdir())
+        except OSError:
+            continue
+        found += [
+            path
+            for path in paths
+            if path.is_file()
+            and not path.is_symlink()
+            and path.name.lower().startswith("ta-coop")
+            and path.suffix.lower() == ".ufo"
+        ]
+    return found
+
+
 class Room:
     """The game's server on this computer, and the link that reaches it."""
 
@@ -151,7 +183,9 @@ class Room:
         # good for this run alone.
         access = engine_app.Access(password, local_key=secrets.token_urlsafe(24))
         say("Starting the game over " + folder)
-        http, origin = engine_app.start(Path(folder), site, access=access)
+        http, origin = engine_app.start(
+            Path(folder), site, access=access, extras=extra_archives()
+        )
         http.service = "engine-app"  # so stop() shuts it down
         with self.lock:
             self.http = http

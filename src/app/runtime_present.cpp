@@ -1778,6 +1778,15 @@ void Runtime::present_front_end() {
     }
     if (!drawn)
         draw_frame(sdl_.renderer, frontend_texture_, standard_mode);
+    // The main menu's larger art goes over the scaled picture where the menu
+    // is the one it was made from, and under the icons, the cursor and the
+    // screens. Its pixels are not passed through the display gamma, so a
+    // gamma other than the identity leaves the picture as drawn.
+    if (screen_ == Screen::main_menu && large_menu_art_ && !gamma) {
+        SDL_FRect picture = wanted;
+        if (!sdl_places || SDL_GetRenderLogicalPresentationRect(sdl_.renderer, &picture))
+            present_large_menu(picture);
+    }
     // The icons go over the scaled picture and under the screens, which cover
     // the buttons while a dialog is open.
     if (sharp_menu_buttons)
@@ -1815,6 +1824,96 @@ void Runtime::present_front_end() {
     const auto present_ns = static_cast<uint64_t>(elapsed_since(present_start));
     frame_pacing::note_frame_measure(frame_stats_, frame_pacing::FrameMeasure::present, present_ns);
     note_present_time(present_ns);
+}
+
+void Runtime::load_large_menu_art() {
+    release_large_menu_texture();
+    large_menu_art_.reset();
+    large_menu_match_ = {};
+    try {
+        const auto small_file = assets_.read_if_present(renderer::main_menu_small_art);
+        const auto large_file = assets_.read_if_present(renderer::main_menu_large_art);
+        if (small_file && large_file)
+            large_menu_art_ = renderer::read_large_menu_art(small_file->bytes, large_file->bytes);
+    } catch (const std::exception&) {
+        // Files that cannot be read are files the game does not hold.
+        large_menu_art_.reset();
+    }
+}
+
+void Runtime::release_large_menu_texture() noexcept {
+    if (large_menu_texture_ != nullptr)
+        SDL_DestroyTexture(large_menu_texture_);
+    large_menu_texture_ = nullptr;
+}
+
+void Runtime::present_large_menu(const SDL_FRect& picture) {
+    if (!large_menu_art_ || sdl_.renderer == nullptr)
+        return;
+    const renderer::LargeMenuArt& art = *large_menu_art_;
+    if (!(picture.w > static_cast<float>(art.width)) || !(picture.h > 0.0F))
+        return;
+    renderer::match_large_menu(
+        art, surface_, renderer::menu_spark_colour(resources_.background), large_menu_match_
+    );
+    if (large_menu_match_.runs.empty())
+        return;
+    if (large_menu_texture_ == nullptr) {
+        const int width = static_cast<int>(art.width * art.scale);
+        const int height = static_cast<int>(art.height * art.scale);
+        large_menu_texture_ = SDL_CreateTexture(
+            sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, width, height
+        );
+        if (large_menu_texture_ == nullptr ||
+            !SDL_UpdateTexture(large_menu_texture_, nullptr, art.large_rgb.data(), width * 3) ||
+            !SDL_SetTextureScaleMode(large_menu_texture_, SDL_SCALEMODE_LINEAR) ||
+            !SDL_SetTextureBlendMode(large_menu_texture_, SDL_BLENDMODE_NONE)) {
+            // A renderer that cannot hold the picture shows the menu as drawn.
+            release_large_menu_texture();
+            large_menu_art_.reset();
+            return;
+        }
+    }
+    const RenderState kept(sdl_.renderer);
+    kept.use_window_pixels();
+    // Edges fall on whole window pixels, so that neighbouring runs meet.
+    const float across = picture.w / static_cast<float>(art.width);
+    const float down = picture.h / static_cast<float>(art.height);
+    const auto column = [&](uint32_t x) {
+        return picture.x + std::round(static_cast<float>(x) * across);
+    };
+    const auto row = [&](uint32_t y) {
+        return picture.y + std::round(static_cast<float>(y) * down);
+    };
+    const auto scale = static_cast<float>(art.scale);
+    for (const renderer::LargeMenuRun& run : large_menu_match_.runs) {
+        const SDL_FRect from{
+            static_cast<float>(run.x) * scale,
+            static_cast<float>(run.y) * scale,
+            static_cast<float>(run.width) * scale,
+            static_cast<float>(renderer::large_menu_tile) * scale
+        };
+        const float left = column(run.x);
+        const float top = row(run.y);
+        const SDL_FRect to{
+            left,
+            top,
+            column(run.x + run.width) - left,
+            row(run.y + renderer::large_menu_tile) - top
+        };
+        SDL_RenderTexture(sdl_.renderer, large_menu_texture_, &from, &to);
+    }
+    if (large_menu_match_.sparks.empty())
+        return;
+    const auto colour = renderer::menu_spark_colour(resources_.background);
+    SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(sdl_.renderer, colour[0], colour[1], colour[2], 255);
+    for (const renderer::LargeMenuSpark& spark : large_menu_match_.sparks) {
+        const float left = column(spark.x);
+        const float top = row(spark.y);
+        const SDL_FRect at{left, top, column(spark.x + 1) - left, row(spark.y + 1) - top};
+        SDL_RenderFillRect(sdl_.renderer, &at);
+    }
 }
 
 [[nodiscard]] oa::ui::gui_input::MenuObject Runtime::input_menu() const {
