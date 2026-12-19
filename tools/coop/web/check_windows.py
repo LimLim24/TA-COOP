@@ -9,6 +9,10 @@ It takes the extracted ZIP and the single EXE:
 2. The EXE unpacks the same files, opens the same window and, closed,
    exits and removes them.
 
+3. An update's swap (updates.py) waits while the running program's file is
+   held open, as the EXE holds its own, then puts the new program in its
+   place and starts it.
+
 The game itself is not played here: its build takes longer than this job
 may. Every wait has a limit. Screenshots go to the output folder.
 """
@@ -227,12 +231,66 @@ def check_exe(exe, archive, out):
         kill_tree(started.pid)
 
 
+def check_swap():
+    """The update's swap happens once the running program's file comes free."""
+    sys.path.insert(0, str(WEB.parent))
+    import updates
+
+    # A prompt that Windows has not yet let go of the folder must not fail
+    # the check once the swap itself has been seen.
+    with tempfile.TemporaryDirectory(
+        prefix="TA COOP swap ", ignore_cleanup_errors=True
+    ) as folder:
+        folder = Path(folder)
+        # The "program" is a command file that writes which build it is, so
+        # that being started leaves a mark, and then closes its own prompt. Its name has the space and the
+        # brackets a browser gives a second download.
+        running = folder / "program (1).cmd"
+        running.write_text('@echo old> "%~dp0ran.txt"\r\n@exit\r\n')
+        new = folder / "download" / "program.cmd"
+        new.parent.mkdir()
+        new.write_text('@echo new> "%~dp0ran.txt"\r\n@exit\r\n')
+        ran = folder / "ran.txt"
+        # Held open as the EXE holds itself: Windows then refuses a rename.
+        held = open(running, "rb")
+        try:
+            try:
+                os.rename(running, folder / "moved.cmd")
+            except PermissionError as error:
+                print("Held file refuses a rename:", error, flush=True)
+            else:
+                raise AssertionError("A file held open could be renamed.")
+            updates.set_aside(new, running)
+            helper = updates.swap_after_exit(running)
+            time.sleep(4)
+            if ran.exists() or "old" not in running.read_text():
+                raise AssertionError("The swap did not wait for the held file.")
+        finally:
+            held.close()
+        end = time.monotonic() + EXIT
+        while time.monotonic() < end and not (ran.exists() and ran.read_text().strip()):
+            time.sleep(0.5)
+        if not ran.exists() or ran.read_text().strip() != "new":
+            raise AssertionError("The new program was not started after the swap.")
+        if "new" not in running.read_text() or updates.waiting_place(running).exists():
+            raise AssertionError("The new program did not take the old one's place.")
+        if helper.wait(timeout=EXIT) != 0:
+            raise AssertionError("The swap's helper did not end cleanly.")
+        print(
+            "Swap after exit: the new program took the place and started.", flush=True
+        )
+        # The started command file's own prompt lets go of the folder.
+        time.sleep(1)
+
+
 def run(opts):
     out = opts.out
     out.mkdir(parents=True, exist_ok=True)
     package = opts.package.resolve()
     print("Consoles before:", list(consoles().values()), flush=True)
-    steps = opts.only or ["cmd", "exe"]
+    steps = opts.only or ["cmd", "exe", "swap"]
+    if "swap" in steps:
+        check_swap()
     if "cmd" in steps:
         check_cmd(package, out)
     if "exe" in steps:
@@ -246,5 +304,5 @@ if __name__ == "__main__":
     parser.add_argument("--zip", type=Path, required=True)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="screenshots and logs")
-    parser.add_argument("--only", action="append", choices=["cmd", "exe"])
+    parser.add_argument("--only", action="append", choices=["cmd", "exe", "swap"])
     run(parser.parse_args())
