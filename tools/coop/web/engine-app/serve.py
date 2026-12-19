@@ -48,14 +48,21 @@ ARCHIVE = re.compile(r"[^/]+\.(hpi|ufo|ccx|gpf|gp3|gp4|sd7)", re.IGNORECASE)
 MUSIC = re.compile(r"music/[^/]+\.(mp3|ogg|wav)", re.IGNORECASE)
 
 
-def game_files(folder):
+def game_files(folder, extras=()):
     """{kept name: path} for the archives and music of a game folder.
 
     Symbolic links are left out, as the room's own server leaves them out.
+    `extras` are archives outside the folder that are offered with its own,
+    such as art made for this player: each is left out where the folder
+    holds a file of its name, or where it is no archive.
     """
     found = {}
     if folder is None:
         return found
+    for path in extras:
+        path = Path(path)
+        if path.is_file() and not path.is_symlink() and ARCHIVE.fullmatch(path.name):
+            found[path.name.lower()] = path
     for path in sorted(Path(folder).iterdir()):
         if path.is_symlink():
             continue
@@ -336,7 +343,7 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def make_server(site, port, game_dir=None, access=None):
+def make_server(site, port, game_dir=None, access=None, extras=()):
     """A server for site on 127.0.0.1; port 0 takes a free one.
 
     It listens on this computer alone either way: with a password (access)
@@ -345,7 +352,7 @@ def make_server(site, port, game_dir=None, access=None):
     handler = functools.partial(
         IsolatedHandler,
         directory=str(site),
-        offered=game_files(game_dir),
+        offered=game_files(game_dir, extras),
         network=page_network.Relay(),
         access=access,
         look=game_look.page_art(game_dir) if game_dir else None,
@@ -360,7 +367,7 @@ def built(site=SITE):
     return (Path(site) / "open-annihilation.wasm").is_file()
 
 
-def start(game_dir, site=SITE, port=ROOM_PORT, access=None):
+def start(game_dir, site=SITE, port=ROOM_PORT, access=None, extras=()):
     """Serve the game over game_dir in a thread; returns (server, address).
 
     Takes ROOM_PORT, where the browser keeps what it copied on the last
@@ -373,9 +380,9 @@ def start(game_dir, site=SITE, port=ROOM_PORT, access=None):
             "(tools/coop/web/engine-app/build.sh)."
         )
     try:
-        server = make_server(site, port, game_dir, access)
+        server = make_server(site, port, game_dir, access, extras)
     except OSError:
-        server = make_server(site, 0, game_dir, access)
+        server = make_server(site, 0, game_dir, access, extras)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/"
 

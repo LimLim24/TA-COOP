@@ -1778,15 +1778,25 @@ void Runtime::present_front_end() {
     }
     if (!drawn)
         draw_frame(sdl_.renderer, frontend_texture_, standard_mode);
+    // A menu's larger frame goes over the scaled picture where the frame is
+    // the menu's noted drawing and nothing else, and under the icons, the
+    // cursor and the screens. Its pixels are not passed through the display
+    // gamma, so a gamma other than the identity leaves the picture as drawn.
+    if (large_frame_wanted()) {
+        SDL_FRect picture = wanted;
+        if (!sdl_places || SDL_GetRenderLogicalPresentationRect(sdl_.renderer, &picture))
+            present_large_frame(picture);
+    }
     // The icons go over the scaled picture and under the screens, which cover
     // the buttons while a dialog is open.
     if (sharp_menu_buttons)
         present_menu_icon_buttons();
     // The cursor was left out of the picture so the window-pixel buttons
-    // could replace it. It goes above those buttons. A cursor larger than
+    // could replace it. It goes above those buttons. So it does above a menu
+    // shown from its larger frame, which is compared without it. A cursor larger than
     // the sprite's own is always left out of the picture, and goes above it
     // here, or above the OA layer's screens below.
-    if (menu_button_cursor_held() ||
+    if (menu_button_cursor_held() || (large_frame_wanted() && !oa_layer().shows(false)) ||
         (screen_ != Screen::match && cursor_size_percent() > 100 && !oa_layer().shows(false)))
         present_software_cursor(false);
     // Open Annihilation's own screens go over the picture in the window's own
@@ -1815,6 +1825,162 @@ void Runtime::present_front_end() {
     const auto present_ns = static_cast<uint64_t>(elapsed_since(present_start));
     frame_pacing::note_frame_measure(frame_stats_, frame_pacing::FrameMeasure::present, present_ns);
     note_present_time(present_ns);
+}
+
+void Runtime::find_large_art() {
+    release_large_frame_texture();
+    large_art_.clear();
+    large_art_bytes_ = 0;
+    large_art_scale_ = 0;
+    large_frame_mark_.reset();
+    try {
+        // The larger pictures' folder says how many times larger they are.
+        const auto scale_file =
+            assets_.read_if_present(std::string(renderer::large_art_folder) + "scale.txt");
+        if (!scale_file || scale_file->bytes.empty())
+            return;
+        const uint8_t digit = scale_file->bytes.front();
+        if (digit >= '2' && digit <= '0' + renderer::large_frame_most_scale)
+            large_art_scale_ = static_cast<uint32_t>(digit - '0');
+    } catch (const std::exception&) {
+        // A file that cannot be read is a file the game does not hold.
+        large_art_scale_ = 0;
+    }
+}
+
+void Runtime::release_large_frame_texture() noexcept {
+    if (large_frame_texture_ != nullptr)
+        SDL_DestroyTexture(large_frame_texture_);
+    large_frame_texture_ = nullptr;
+    large_frame_texture_mark_.reset();
+}
+
+bool Runtime::large_frame_wanted() const noexcept {
+    return large_art_scale_ != 0 && menu_drawing_noted_ && screen_ != Screen::match &&
+           gamma_identity_ && sdl_.renderer != nullptr;
+}
+
+const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
+    // The most bytes of larger pictures kept read. Past it they are all
+    // dropped, and read again as they are drawn.
+    constexpr std::size_t most_kept_bytes = std::size_t{96} * 1024 * 1024;
+    const uint64_t key = renderer::art_key(op);
+    if (const auto kept = large_art_.find(key); kept != large_art_.end())
+        return kept->second ? &*kept->second : nullptr;
+    std::optional<renderer::LargeArt> art;
+    try {
+        if (const auto file = assets_.read_if_present(renderer::art_file(key)))
+            art = renderer::read_large_art(file->bytes);
+    } catch (const std::exception&) {
+        // A picture that cannot be read is a picture the game does not hold.
+        art.reset();
+    }
+    const std::size_t bytes = art ? art->pixels.size() : 0;
+    if (large_art_bytes_ + bytes > most_kept_bytes) {
+        large_art_.clear();
+        large_art_bytes_ = 0;
+    }
+    large_art_bytes_ += bytes;
+    const auto placed = large_art_.emplace(key, std::move(art)).first;
+    return placed->second ? &*placed->second : nullptr;
+}
+
+void Runtime::present_large_frame(const SDL_FRect& picture) {
+    if (!large_frame_wanted() || menu_drawing_.width == 0 || menu_drawing_.height == 0 ||
+        menu_drawing_.width != surface_.width || menu_drawing_.height != surface_.height)
+        return;
+    if (!(picture.w > static_cast<float>(surface_.width)) || !(picture.h > 0.0F))
+        return;
+    // The noted drawing is drawn again, at its own size and larger, only
+    // when it is not the drawing of the frame before.
+    const uint64_t mark = renderer::draw_list_mark(menu_drawing_);
+    if (!large_frame_mark_ || *large_frame_mark_ != mark) {
+        renderer::replay_small(menu_drawing_, large_frame_check_);
+        // Larger pictures read for this frame stay alive until it is drawn:
+        // the kept ones are dropped only between two reads, so each is
+        // copied into the frame as soon as it is found.
+        renderer::replay_large(
+            menu_drawing_,
+            large_art_scale_,
+            [this](const renderer::DrawOp& op) { return large_art_of(op); },
+            large_frame_
+        );
+        large_frame_mark_ = mark;
+    }
+    const auto spark = screen_ == Screen::main_menu
+                           ? std::optional(renderer::menu_spark_colour(resources_.background))
+                           : std::nullopt;
+    renderer::same_tiles(large_frame_check_, surface_, spark, large_frame_same_);
+    if (large_frame_same_.runs.empty())
+        return;
+    const int width = static_cast<int>(large_frame_.width);
+    const int height = static_cast<int>(large_frame_.height);
+    float texture_w = 0.0F;
+    float texture_h = 0.0F;
+    if (large_frame_texture_ != nullptr &&
+        (!SDL_GetTextureSize(large_frame_texture_, &texture_w, &texture_h) ||
+         static_cast<int>(texture_w) != width || static_cast<int>(texture_h) != height))
+        release_large_frame_texture();
+    if (large_frame_texture_ == nullptr) {
+        large_frame_texture_ = SDL_CreateTexture(
+            sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, width, height
+        );
+        if (large_frame_texture_ == nullptr ||
+            !SDL_SetTextureScaleMode(large_frame_texture_, SDL_SCALEMODE_LINEAR) ||
+            !SDL_SetTextureBlendMode(large_frame_texture_, SDL_BLENDMODE_NONE)) {
+            // A renderer that cannot hold the larger frame shows menus as drawn.
+            release_large_frame_texture();
+            large_art_scale_ = 0;
+            return;
+        }
+    }
+    if (!large_frame_texture_mark_ || *large_frame_texture_mark_ != mark) {
+        if (!SDL_UpdateTexture(large_frame_texture_, nullptr, large_frame_.rgb.data(), width * 3)) {
+            release_large_frame_texture();
+            large_art_scale_ = 0;
+            return;
+        }
+        large_frame_texture_mark_ = mark;
+    }
+    const RenderState kept(sdl_.renderer);
+    kept.use_window_pixels();
+    // Edges fall on whole window pixels, so that neighbouring runs meet.
+    const float across = picture.w / static_cast<float>(surface_.width);
+    const float down = picture.h / static_cast<float>(surface_.height);
+    const auto column = [&](uint32_t x) {
+        return picture.x + std::round(static_cast<float>(x) * across);
+    };
+    const auto row = [&](uint32_t y) {
+        return picture.y + std::round(static_cast<float>(y) * down);
+    };
+    const auto scale = static_cast<float>(large_art_scale_);
+    for (const renderer::SameRun& run : large_frame_same_.runs) {
+        const SDL_FRect from{
+            static_cast<float>(run.x) * scale,
+            static_cast<float>(run.y) * scale,
+            static_cast<float>(run.width) * scale,
+            static_cast<float>(renderer::large_frame_tile) * scale
+        };
+        const float left = column(run.x);
+        const float top = row(run.y);
+        const SDL_FRect to{
+            left,
+            top,
+            column(run.x + run.width) - left,
+            row(run.y + renderer::large_frame_tile) - top
+        };
+        SDL_RenderTexture(sdl_.renderer, large_frame_texture_, &from, &to);
+    }
+    if (large_frame_same_.sparks.empty() || !spark)
+        return;
+    SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(sdl_.renderer, (*spark)[0], (*spark)[1], (*spark)[2], 255);
+    for (const renderer::SparkPixel& pixel : large_frame_same_.sparks) {
+        const float left = column(pixel.x);
+        const float top = row(pixel.y);
+        const SDL_FRect at{left, top, column(pixel.x + 1) - left, row(pixel.y + 1) - top};
+        SDL_RenderFillRect(sdl_.renderer, &at);
+    }
 }
 
 [[nodiscard]] oa::ui::gui_input::MenuObject Runtime::input_menu() const {
