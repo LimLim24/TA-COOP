@@ -16448,6 +16448,8 @@ class Runtime final : public menu::Host,
     /// Full screen is left to keeps_pointer_on_screen. Capture holds SDL's
     /// window grab, which confines the pointer to the window on every
     /// system, and Sticky follows apply_sticky_edge.
+    /// In a browser, which keeps no pointer by a grab, Capture holds the
+    /// browser's pointer lock instead, in a window and full screen alike.
     ///
     /// @param force_release let go for this call even when the battlefield
     ///        still looks wanted, as when the focus is lost and the window's
