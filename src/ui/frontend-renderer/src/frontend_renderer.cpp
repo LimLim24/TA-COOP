@@ -515,18 +515,10 @@ void draw_button_text(
         active_palette,
         {0, 0, static_cast<int32_t>(surface.width) - 1, static_cast<int32_t>(surface.height) - 1}
     );
-    const bool centred =
-        (attributes & (align_left | align_right)) == 0 && (attributes & align_center) != 0;
-    if (!centred || condition == ButtonCondition::disabled)
-        return;
-    const auto key = quick_key_offset(text, quick_key);
-    if (key == std::string_view::npos)
-        return;
-    const int left =
-        x + static_cast<int>(formats::fnt::measure_text(selected_font, text.substr(0, key)));
-    const int right =
-        left + static_cast<int>(formats::fnt::measure_text(selected_font, text.substr(key, 1))) - 1;
-    horizontal_line(surface, left, right, y + static_cast<int>(text_height) - 1, underline);
+    (void)attributes;
+    (void)condition;
+    (void)quick_key;
+    (void)underline;
 }
 
 // Lights the focus marker's outline round a record, each ring's edges in

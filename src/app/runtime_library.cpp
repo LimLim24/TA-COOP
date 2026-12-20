@@ -4520,10 +4520,10 @@ struct Runtime::LibraryScreen final : LayerScreen {
 
 bool Runtime::library_can_open() {
     // Nothing opens over a message box or a frame a package owns, off the
-    // main menu, or while the saves notice shows.
-    return screen_ == Screen::main_menu && !frame_owned_by_package() &&
-           oa::ui::frontend_dialogs::dialog_count() == 0 && !saves_notice_shown() &&
-           engine_settings_fonts() != nullptr;
+    // main menu or options screen, or while the saves notice shows.
+    return (screen_ == Screen::main_menu || screen_ == Screen::options) &&
+           !frame_owned_by_package() && oa::ui::frontend_dialogs::dialog_count() == 0 &&
+           !saves_notice_shown() && engine_settings_fonts() != nullptr;
 }
 
 void Runtime::open_library(std::optional<library::Tab> tab) {

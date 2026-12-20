@@ -320,7 +320,7 @@ Runtime::EngineSettingsMenuHost& Runtime::engine_settings_menu_host() {
 }
 
 bool Runtime::EngineSettingsMenuHost::button_shown(Runtime& runtime) {
-    return runtime.screen_ == Screen::main_menu && !runtime.frame_owned_by_package() &&
+    return runtime.screen_ == Screen::options && !runtime.frame_owned_by_package() &&
            runtime.surface_.width >= static_cast<uint32_t>(kCanvasWidth) &&
            runtime.surface_.height >= static_cast<uint32_t>(kCanvasHeight) &&
            runtime.engine_settings_fonts() != nullptr;
@@ -328,14 +328,10 @@ bool Runtime::EngineSettingsMenuHost::button_shown(Runtime& runtime) {
 
 namespace {
 
-/// Returns the corner the pair sits in, as 0.8.14 put it on every menu: the
-/// bottom right, and the top right while an extension's overlay stands over
-/// the main menu's bottom rows. No mod's profile moves it.
-///
-/// @param overlay_drawn an extension's overlay stands over the main menu
-/// @return the corner
-renderer::MenuCorner pair_corner(bool overlay_drawn) {
-    return renderer::menu_group_corner(renderer::MenuCorner::bottom_right, overlay_drawn);
+/// Returns the corner the pair sits in on the Options screen: the top right,
+/// where the background is open and clear of the lower-right buttons.
+renderer::MenuCorner pair_corner(bool /*overlay_drawn*/) {
+    return renderer::MenuCorner::top_right;
 }
 
 } // namespace
@@ -894,7 +890,7 @@ bool Runtime::hold_menu_button_cursor() {
 void Runtime::register_engine_settings_button() {
     OverlayDesc button{};
     button.name = "engine_settings_button";
-    button.screen = screen_id(Screen::main_menu);
+    button.screen = screen_id(Screen::options);
     button.z = kButtonOverlayZ;
     button.event = EngineSettingsMenuHost::button_event;
     button.draw = EngineSettingsMenuHost::button_draw;
@@ -906,9 +902,10 @@ void Runtime::register_engine_settings_button() {
 void Runtime::open_engine_settings_from_menu() {
     // Nothing opens over a message box, over a frame a package owns, or a
     // second time.
-    if (screen_ != Screen::main_menu || frame_owned_by_package() ||
-        oa::ui::frontend_dialogs::dialog_count() != 0 || engine_settings_dialog() != nullptr ||
-        saves_notice_shown() || engine_settings_fonts() == nullptr)
+    if ((screen_ != Screen::options && screen_ != Screen::main_menu) ||
+        frame_owned_by_package() || oa::ui::frontend_dialogs::dialog_count() != 0 ||
+        engine_settings_dialog() != nullptr || saves_notice_shown() ||
+        engine_settings_fonts() == nullptr)
         return;
     // The dialog is drawn and fed from engine_settings_dialog(), as the OA
     // layer's settings screen, over every other screen of the layer. A
@@ -937,7 +934,7 @@ bool Runtime::engine_settings_shortcut(uint32_t key, uint16_t modifiers) noexcep
 }
 
 void Runtime::request_engine_settings() {
-    if (screen_ == Screen::main_menu)
+    if (screen_ == Screen::options || screen_ == Screen::main_menu)
         open_engine_settings_from_menu();
     else if (screen_ == Screen::match)
         open_engine_settings_in_match();
