@@ -16333,6 +16333,14 @@ class Runtime final : public menu::Host,
     /// is still alive.
     void release_large_frame_texture() noexcept;
 
+    /// Draws the match HUD's larger frame over the 1x HUD strips, replacing
+    /// tiles whose pixels still match the noted HUD drawing (command buttons
+    /// and unit build portraits) while leaving live overlays untouched.
+    void present_hud_large_frame();
+
+    /// Destroys the match HUD's larger frame texture.
+    void release_hud_large_texture() noexcept;
+
     /// Returns the current frontend screen's gadgets and selection as the input handlers' menu.
     ///
     /// @return the menu
@@ -24746,6 +24754,18 @@ class Runtime final : public menu::Host,
     /// The mark of the drawing large_frame_texture_ holds.
     std::optional<uint64_t> large_frame_texture_mark_;
     renderer::SameTiles large_frame_same_; ///< kept between frames for its memory
+    /// The match HUD's drawing as noted the last time it was drawn that way.
+    renderer::DrawList hud_drawing_;
+    /// Whether hud_drawing_ is the drawing of the frame in match_hud_cpu_.
+    bool hud_drawing_noted_ = false;
+    /// The mark of the drawing hud_large_check_ and hud_large_frame_ were made from.
+    std::optional<uint64_t> hud_large_mark_;
+    renderer::Surface hud_large_check_; ///< the noted HUD drawing at its own size
+    renderer::Surface hud_large_frame_; ///< the noted HUD drawing, larger
+    SDL_Texture* hud_large_texture_ = nullptr;
+    /// The mark of the drawing hud_large_texture_ holds.
+    std::optional<uint64_t> hud_large_texture_mark_;
+    renderer::SameTiles hud_large_same_; ///< kept between frames for its memory
     // A package overlay stands over the main menu, so it takes the
     // MAINMENU.GUI laid out under that overlay.
     bool main_menu_overlay_ = false;

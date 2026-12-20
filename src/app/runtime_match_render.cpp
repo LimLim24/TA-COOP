@@ -2196,6 +2196,7 @@ void Runtime::hold_painted_text(std::function<void()> paint) {
 
 void Runtime::compose_match_hud() {
     quick_keys_applied_.clear();
+    hud_drawing_noted_ = false;
     // The HUD is drawn into the memory of the layer the frame before last
     // showed, so that a frame takes none of its own.
     renderer::Surface hud = std::move(spare_match_hud_);
@@ -2268,7 +2269,13 @@ void Runtime::compose_match_hud() {
         const auto hud_start = std::chrono::steady_clock::now();
         // A picture the page's art lacks is drawn as none, and logged once.
         std::vector<renderer::DrawFault> faults;
-        renderer::render_screen_into(hud, *match_hud_, buttons, lists, &faults);
+        if (large_art_scale_ != 0) {
+            const renderer::DrawNotes notes(hud_drawing_);
+            renderer::render_screen_into(hud, *match_hud_, buttons, lists, &faults);
+            hud_drawing_noted_ = !hud_drawing_.ops.empty();
+        } else {
+            renderer::render_screen_into(hud, *match_hud_, buttons, lists, &faults);
+        }
         report_match_hud_faults(faults);
         const auto& panel_palette = match_hud_->background.palette ? *match_hud_->background.palette
                                                                    : match_hud_->gui_palette;

@@ -1197,6 +1197,7 @@ void Runtime::finish_match_layers(
     // A frame drawn again to be read back is read as the battlefield stands.
     if (accelerated_.reading_back)
         return;
+    present_hud_large_frame();
     // The layers laid out 1:1 reach the display's pixels on a window at
     // native density: NEAREST, but in the accelerated tier at a density
     // that is not a whole number.
@@ -1833,6 +1834,7 @@ void Runtime::find_large_art() {
     large_art_bytes_ = 0;
     large_art_scale_ = 0;
     large_frame_mark_.reset();
+    hud_large_mark_.reset();
     try {
         // The larger pictures' folder says how many times larger they are.
         const auto scale_file =
@@ -1853,7 +1855,223 @@ void Runtime::release_large_frame_texture() noexcept {
         SDL_DestroyTexture(large_frame_texture_);
     large_frame_texture_ = nullptr;
     large_frame_texture_mark_.reset();
+    release_hud_large_texture();
 }
+
+void Runtime::release_hud_large_texture() noexcept {
+    if (hud_large_texture_ != nullptr)
+        SDL_DestroyTexture(hud_large_texture_);
+    hud_large_texture_ = nullptr;
+    hud_large_texture_mark_.reset();
+}
+
+namespace {
+
+[[nodiscard]] double catmull_rom_weight(double t) noexcept {
+    const double a = std::abs(t);
+    if (a < 1.0)
+        return (1.5 * a - 2.5) * a * a + 1.0;
+    if (a < 2.0)
+        return ((-0.5 * a + 2.5) * a - 4.0) * a + 2.0;
+    return 0.0;
+}
+
+[[nodiscard]] uint8_t clamp_channel(double value) noexcept {
+    if (value <= 0.0)
+        return 0;
+    if (value >= 255.0)
+        return 255;
+    return static_cast<uint8_t>(std::lround(value));
+}
+
+// De-dithers and upscales an opaque 64x64 unit build portrait at runtime so
+// every unit picture (including mods) gets crisp shading and a dark steel bevel
+// without shipping hundreds of pre-baked portrait PNGs.
+[[nodiscard]] std::optional<renderer::LargeArt> remaster_unit_portrait(
+    const renderer::DrawOp& op, uint32_t scale
+) {
+    constexpr uint32_t kPortraitSize = 64;
+    if (op.kind != renderer::DrawKind::sprite || op.width != kPortraitSize ||
+        op.height != kPortraitSize || scale < 2 ||
+        op.pixels.size() < static_cast<std::size_t>(kPortraitSize) * kPortraitSize * 4)
+        return std::nullopt;
+
+    constexpr std::size_t kPixels = static_cast<std::size_t>(kPortraitSize) * kPortraitSize;
+    std::size_t opaque = 0;
+    for (std::size_t i = 0; i < kPixels; ++i) {
+        if (op.pixels[i * 4 + 3] == 255)
+            ++opaque;
+    }
+    if (opaque < (kPixels * 95) / 100)
+        return std::nullopt;
+
+    std::vector<double> r(kPixels), g(kPixels), b(kPixels);
+    std::vector<double> nr(kPixels), ng(kPixels), nb(kPixels);
+    for (std::size_t i = 0; i < kPixels; ++i) {
+        r[i] = static_cast<double>(op.pixels[i * 4 + 0]);
+        g[i] = static_cast<double>(op.pixels[i * 4 + 1]);
+        b[i] = static_cast<double>(op.pixels[i * 4 + 2]);
+    }
+
+    // Two-pass 3x3 edge-preserving bilateral de-dither to smooth 256-colour
+    // checkerboard grain while keeping unit silhouettes crisp.
+    constexpr double kInv2Sigma2 = 1.0 / (2.0 * 32.0 * 32.0);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int y = 0; y < static_cast<int>(kPortraitSize); ++y) {
+            for (int x = 0; x < static_cast<int>(kPortraitSize); ++x) {
+                const std::size_t center =
+                    static_cast<std::size_t>(y) * kPortraitSize + static_cast<std::size_t>(x);
+                const double cr = r[center];
+                const double cg = g[center];
+                const double cb = b[center];
+                double sr = 0.0;
+                double sg = 0.0;
+                double sb = 0.0;
+                double sw = 0.0;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    const int yy = std::clamp(y + dy, 0, static_cast<int>(kPortraitSize) - 1);
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int xx = std::clamp(x + dx, 0, static_cast<int>(kPortraitSize) - 1);
+                        const std::size_t idx =
+                            static_cast<std::size_t>(yy) * kPortraitSize +
+                            static_cast<std::size_t>(xx);
+                        const double dr = r[idx] - cr;
+                        const double dg = g[idx] - cg;
+                        const double db = b[idx] - cb;
+                        const double dist2 = dr * dr + dg * dg + db * db;
+                        const double spatial =
+                            (dx == 0 && dy == 0) ? 2.0 : ((dx == 0 || dy == 0) ? 1.0 : 0.7);
+                        const double weight = spatial * std::exp(-dist2 * kInv2Sigma2);
+                        sr += r[idx] * weight;
+                        sg += g[idx] * weight;
+                        sb += b[idx] * weight;
+                        sw += weight;
+                    }
+                }
+                nr[center] = sr / sw;
+                ng[center] = sg / sw;
+                nb[center] = sb / sw;
+            }
+        }
+        r.swap(nr);
+        g.swap(ng);
+        b.swap(nb);
+    }
+
+    // Catmull-Rom bicubic upscale to (64 * scale) x (64 * scale).
+    const uint32_t dw = kPortraitSize * scale;
+    const uint32_t dh = kPortraitSize * scale;
+    const std::size_t dst_pixels = static_cast<std::size_t>(dw) * dh;
+    std::vector<double> ur(dst_pixels), ug(dst_pixels), ub(dst_pixels);
+    const double inv_scale = 1.0 / static_cast<double>(scale);
+    for (uint32_t y = 0; y < dh; ++y) {
+        const double sy = (static_cast<double>(y) + 0.5) * inv_scale - 0.5;
+        const int iy = static_cast<int>(std::floor(sy));
+        const double fy = sy - static_cast<double>(iy);
+        double wy[4];
+        int py[4];
+        for (int k = 0; k < 4; ++k) {
+            wy[k] = catmull_rom_weight(fy - static_cast<double>(k - 1));
+            py[k] = std::clamp(iy + k - 1, 0, static_cast<int>(kPortraitSize) - 1);
+        }
+        for (uint32_t x = 0; x < dw; ++x) {
+            const double sx = (static_cast<double>(x) + 0.5) * inv_scale - 0.5;
+            const int ix = static_cast<int>(std::floor(sx));
+            const double fx = sx - static_cast<double>(ix);
+            double wx[4];
+            int px[4];
+            for (int k = 0; k < 4; ++k) {
+                wx[k] = catmull_rom_weight(fx - static_cast<double>(k - 1));
+                px[k] = std::clamp(ix + k - 1, 0, static_cast<int>(kPortraitSize) - 1);
+            }
+            double vr = 0.0;
+            double vg = 0.0;
+            double vb = 0.0;
+            for (int ky = 0; ky < 4; ++ky) {
+                const std::size_t row_off = static_cast<std::size_t>(py[ky]) * kPortraitSize;
+                for (int kx = 0; kx < 4; ++kx) {
+                    const double w = wx[kx] * wy[ky];
+                    const std::size_t idx = row_off + static_cast<std::size_t>(px[kx]);
+                    vr += r[idx] * w;
+                    vg += g[idx] * w;
+                    vb += b[idx] * w;
+                }
+            }
+            const std::size_t out_idx = static_cast<std::size_t>(y) * dw + x;
+            ur[out_idx] = std::clamp(vr, 0.0, 255.0);
+            ug[out_idx] = std::clamp(vg, 0.0, 255.0);
+            ub[out_idx] = std::clamp(vb, 0.0, 255.0);
+        }
+    }
+
+    // Mild unsharp mask, subtle edge vignette, and dark machined steel bevel frame.
+    renderer::LargeArt art;
+    art.width = dw;
+    art.height = dh;
+    art.channels = 4;
+    art.pixels.resize(dst_pixels * 4);
+    const double half_w = static_cast<double>(dw) * 0.5;
+    const double half_h = static_cast<double>(dh) * 0.5;
+    for (uint32_t y = 0; y < dh; ++y) {
+        const double ny = (static_cast<double>(y) - half_h) / half_h;
+        for (uint32_t x = 0; x < dw; ++x) {
+            const double nx = (static_cast<double>(x) - half_w) / half_w;
+            double br = 0.0;
+            double bg = 0.0;
+            double bb = 0.0;
+            for (int dy = -1; dy <= 1; ++dy) {
+                const uint32_t yy = static_cast<uint32_t>(
+                    std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(dh) - 1)
+                );
+                const std::size_t row_off = static_cast<std::size_t>(yy) * dw;
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const uint32_t xx = static_cast<uint32_t>(
+                        std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(dw) - 1)
+                    );
+                    const std::size_t idx = row_off + xx;
+                    br += ur[idx];
+                    bg += ug[idx];
+                    bb += ub[idx];
+                }
+            }
+            br /= 9.0;
+            bg /= 9.0;
+            bb /= 9.0;
+            const std::size_t out_idx = static_cast<std::size_t>(y) * dw + x;
+            double cr = ur[out_idx] + (ur[out_idx] - br) * 0.55;
+            double cg = ug[out_idx] + (ug[out_idx] - bg) * 0.55;
+            double cb = ub[out_idx] + (ub[out_idx] - bb) * 0.55;
+
+            const double dist = std::sqrt(nx * nx + ny * ny);
+            const double vig = 1.0 - std::min(0.28, std::max(0.0, (dist - 0.65) * 0.42));
+            cr = ((cr - 128.0) * 1.08 + 126.0) * vig;
+            cg = ((cg - 128.0) * 1.08 + 126.0) * vig;
+            cb = ((cb - 128.0) * 1.08 + 126.0) * vig;
+
+            if (x == 0 || y == 0 || x == dw - 1 || y == dh - 1) {
+                cr = 14.0;
+                cg = 16.0;
+                cb = 18.0;
+            } else if (x == 1 || y == 1) {
+                cr = cr * 0.55 + 115.0;
+                cg = cg * 0.55 + 120.0;
+                cb = cb * 0.55 + 124.0;
+            } else if (x == dw - 2 || y == dh - 2) {
+                cr = cr * 0.45 + 22.0;
+                cg = cg * 0.45 + 24.0;
+                cb = cb * 0.45 + 26.0;
+            }
+
+            art.pixels[out_idx * 4 + 0] = clamp_channel(cr);
+            art.pixels[out_idx * 4 + 1] = clamp_channel(cg);
+            art.pixels[out_idx * 4 + 2] = clamp_channel(cb);
+            art.pixels[out_idx * 4 + 3] = 255;
+        }
+    }
+    return art;
+}
+
+} // namespace
 
 bool Runtime::large_frame_wanted() const noexcept {
     return large_art_scale_ != 0 && menu_drawing_noted_ && screen_ != Screen::match &&
@@ -1875,6 +2093,8 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
         // A picture that cannot be read is a picture the game does not hold.
         art.reset();
     }
+    if (!art && large_art_scale_ >= 2)
+        art = remaster_unit_portrait(op, large_art_scale_);
     const std::size_t bytes = art ? art->pixels.size() : 0;
     if (large_art_bytes_ + bytes > most_kept_bytes) {
         large_art_.clear();
@@ -1883,6 +2103,92 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
     large_art_bytes_ += bytes;
     const auto placed = large_art_.emplace(key, std::move(art)).first;
     return placed->second ? &*placed->second : nullptr;
+}
+
+void Runtime::present_hud_large_frame() {
+    if (large_art_scale_ == 0 || !hud_drawing_noted_ || !gamma_identity_ ||
+        sdl_.renderer == nullptr || photo_mode() ||
+        oa::ui::display_layout::placed_mode(match_layout_))
+        return;
+    if (hud_drawing_.width == 0 || hud_drawing_.height == 0 ||
+        hud_drawing_.width != match_hud_cpu_.width ||
+        hud_drawing_.height != match_hud_cpu_.height)
+        return;
+    const uint64_t mark = renderer::draw_list_mark(hud_drawing_);
+    if (!hud_large_mark_ || *hud_large_mark_ != mark) {
+        renderer::replay_small(hud_drawing_, hud_large_check_);
+        renderer::replay_large(
+            hud_drawing_,
+            large_art_scale_,
+            [this](const renderer::DrawOp& op) { return large_art_of(op); },
+            hud_large_frame_
+        );
+        hud_large_mark_ = mark;
+    }
+    renderer::same_tiles(hud_large_check_, match_hud_cpu_, std::nullopt, hud_large_same_);
+    if (hud_large_same_.runs.empty())
+        return;
+    const int width = static_cast<int>(hud_large_frame_.width);
+    const int height = static_cast<int>(hud_large_frame_.height);
+    float texture_w = 0.0F;
+    float texture_h = 0.0F;
+    if (hud_large_texture_ != nullptr &&
+        (!SDL_GetTextureSize(hud_large_texture_, &texture_w, &texture_h) ||
+         static_cast<int>(texture_w) != width || static_cast<int>(texture_h) != height))
+        release_hud_large_texture();
+    if (hud_large_texture_ == nullptr) {
+        hud_large_texture_ = SDL_CreateTexture(
+            sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, width, height
+        );
+        if (hud_large_texture_ == nullptr ||
+            !SDL_SetTextureScaleMode(hud_large_texture_, SDL_SCALEMODE_LINEAR) ||
+            !SDL_SetTextureBlendMode(hud_large_texture_, SDL_BLENDMODE_NONE)) {
+            release_hud_large_texture();
+            return;
+        }
+    }
+    if (!hud_large_texture_mark_ || *hud_large_texture_mark_ != mark) {
+        if (!SDL_UpdateTexture(hud_large_texture_, nullptr, hud_large_frame_.rgb.data(), width * 3)) {
+            release_hud_large_texture();
+            return;
+        }
+        hud_large_texture_mark_ = mark;
+    }
+    const auto scale = static_cast<float>(large_art_scale_);
+    for (const auto& strip : match_hud_strips()) {
+        if (strip.w <= 0 || strip.h <= 0 || strip.source_w <= 0 || strip.source_h <= 0)
+            continue;
+        const auto sx0 = static_cast<uint32_t>(strip.source_x);
+        const auto sy0 = static_cast<uint32_t>(strip.source_y);
+        const uint32_t sx1 = sx0 + static_cast<uint32_t>(strip.source_w);
+        const uint32_t sy1 = sy0 + static_cast<uint32_t>(strip.source_h);
+        const float across = static_cast<float>(strip.w) / static_cast<float>(strip.source_w);
+        const float down = static_cast<float>(strip.h) / static_cast<float>(strip.source_h);
+        for (const renderer::SameRun& run : hud_large_same_.runs) {
+            const uint32_t ix0 = std::max(run.x, sx0);
+            const uint32_t iy0 = std::max(run.y, sy0);
+            const uint32_t ix1 = std::min(run.x + run.width, sx1);
+            const uint32_t iy1 = std::min(run.y + renderer::large_frame_tile, sy1);
+            if (ix1 <= ix0 || iy1 <= iy0)
+                continue;
+            const SDL_FRect from{
+                static_cast<float>(ix0) * scale,
+                static_cast<float>(iy0) * scale,
+                static_cast<float>(ix1 - ix0) * scale,
+                static_cast<float>(iy1 - iy0) * scale
+            };
+            const float left =
+                static_cast<float>(strip.x) + static_cast<float>(ix0 - sx0) * across;
+            const float top =
+                static_cast<float>(strip.y) + static_cast<float>(iy0 - sy0) * down;
+            const float right =
+                static_cast<float>(strip.x) + static_cast<float>(ix1 - sx0) * across;
+            const float bottom =
+                static_cast<float>(strip.y) + static_cast<float>(iy1 - sy0) * down;
+            const SDL_FRect to{left, top, right - left, bottom - top};
+            SDL_RenderTexture(sdl_.renderer, hud_large_texture_, &from, &to);
+        }
+    }
 }
 
 void Runtime::present_large_frame(const SDL_FRect& picture) {
