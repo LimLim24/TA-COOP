@@ -1973,14 +1973,33 @@ void Runtime::present_large_frame(const SDL_FRect& picture) {
     }
     if (large_frame_same_.sparks.empty() || !spark)
         return;
-    SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
-    SDL_SetRenderDrawColor(sdl_.renderer, (*spark)[0], (*spark)[1], (*spark)[2], 255);
-    for (const renderer::SparkPixel& pixel : large_frame_same_.sparks) {
-        const float left = column(pixel.x);
-        const float top = row(pixel.y);
-        const SDL_FRect at{left, top, column(pixel.x + 1) - left, row(pixel.y + 1) - top};
-        SDL_RenderFillRect(sdl_.renderer, &at);
-    }
+    // Draw each menu spark as a layered glowing energy point over the larger
+    // frame rather than a flat source-pixel block.
+    SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_BLEND);
+    const auto draw_spark_layer = [&](float expand, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+        SDL_SetRenderDrawColor(sdl_.renderer, r, g, b, a);
+        for (const renderer::SparkPixel& pixel : large_frame_same_.sparks) {
+            const float left = column(pixel.x);
+            const float top = row(pixel.y);
+            const float width = column(pixel.x + 1) - left;
+            const float height = row(pixel.y + 1) - top;
+            const float pad_x = width * expand;
+            const float pad_y = height * expand;
+            const SDL_FRect at{
+                left - pad_x, top - pad_y, width + pad_x * 2.0F, height + pad_y * 2.0F
+            };
+            SDL_RenderFillRect(sdl_.renderer, &at);
+        }
+    };
+    const uint8_t sr = (*spark)[0];
+    const uint8_t sg = (*spark)[1];
+    const uint8_t sb = (*spark)[2];
+    const auto bright = [](uint8_t channel) {
+        return static_cast<uint8_t>(channel + (255U - channel) * 3U / 4U);
+    };
+    draw_spark_layer(1.25F, sr, sg, sb, 56);
+    draw_spark_layer(0.55F, sr, sg, sb, 148);
+    draw_spark_layer(0.0F, bright(sr), bright(sg), bright(sb), 255);
 }
 
 [[nodiscard]] oa::ui::gui_input::MenuObject Runtime::input_menu() const {
