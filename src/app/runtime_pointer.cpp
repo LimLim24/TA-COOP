@@ -968,6 +968,19 @@ void Runtime::apply_window_edge(bool force_release) {
         capture_focus_click_ = false;
     }
     const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+#ifdef __EMSCRIPTEN__
+    // A browser keeps no pointer on its page by a grab, in a window or full
+    // screen: the pointer crosses to whatever lies beside the page. Capture
+    // there holds it by the browser's pointer lock, which SDL takes with its
+    // relative mode: the pointer then moves inside the page only, as far as
+    // its edges. The browser lets it go at its own key, and SDL takes it
+    // again at the next press of a button.
+    const bool locked =
+        !force_release && window_edge_mode() == oa::ui::engine_settings::WindowEdge::capture &&
+        !capture_waits_for_click_ && battlefield_in_play() && (flags & SDL_WINDOW_INPUT_FOCUS) != 0;
+    if (SDL_GetWindowRelativeMouseMode(window) != locked)
+        std::ignore = SDL_SetWindowRelativeMouseMode(window, locked);
+#endif
     if ((flags & SDL_WINDOW_FULLSCREEN) != 0) {
         // The rect is the sticky edge's. The grab stays full screen's.
         std::ignore = SDL_SetWindowMouseRect(window, nullptr);
