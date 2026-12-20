@@ -2645,7 +2645,13 @@ void Runtime::rebuild_surface() {
             surface_.rgb.assign(static_cast<std::size_t>(kCanvasWidth) * kCanvasHeight * 3U, 0);
         }
         ++accelerated_.screen_revision;
-        draw_screen_packages();
+        if (large_art_scale_ != 0) {
+            const renderer::DrawNotes notes(menu_drawing_);
+            draw_screen_packages();
+            menu_drawing_noted_ = !menu_drawing_.ops.empty();
+        } else {
+            draw_screen_packages();
+        }
         stamp_battle_room();
         tick_and_draw_cursor();
         return;
