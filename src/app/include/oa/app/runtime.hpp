@@ -16341,6 +16341,14 @@ class Runtime final : public menu::Host,
     /// Destroys the match HUD's larger frame texture.
     void release_hud_large_texture() noexcept;
 
+    /// Renders a crisp 2x HD minimap (de-dithered full-res terrain, smooth
+    /// tactical fog of war, anti-aliased range rings, outlined unit blips,
+    /// and a sharp camera viewport frame) over the top-left HUD minimap well.
+    void present_hd_minimap();
+
+    /// Destroys the HD minimap texture and clears its cached base terrain.
+    void release_hd_minimap_texture() noexcept;
+
     /// Returns the current frontend screen's gadgets and selection as the input handlers' menu.
     ///
     /// @return the menu
@@ -24766,6 +24774,13 @@ class Runtime final : public menu::Host,
     /// The mark of the drawing hud_large_texture_ holds.
     std::optional<uint64_t> hud_large_texture_mark_;
     renderer::SameTiles hud_large_same_; ///< kept between frames for its memory
+    /// Cached 2x de-dithered terrain RGB for the HD minimap, keyed by world pointer.
+    const oa::World* hd_minimap_world_ = nullptr;
+    uint32_t hd_minimap_w_ = 0;
+    uint32_t hd_minimap_h_ = 0;
+    std::vector<uint8_t> hd_minimap_base_;
+    std::vector<uint8_t> hd_minimap_rgb_;
+    SDL_Texture* hd_minimap_texture_ = nullptr;
     // A package overlay stands over the main menu, so it takes the
     // MAINMENU.GUI laid out under that overlay.
     bool main_menu_overlay_ = false;

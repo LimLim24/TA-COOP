@@ -22,7 +22,9 @@
 #include "xrgb_conversion.hpp"
 #include "oa/base/float_precision.hpp"
 #include "oa/platform/machine.hpp"
+#include "oa/present/world_renderer/world_camera.hpp"
 #include "oa/ui/frontend_dialogs.hpp"
+#include "oa/ui/hud/shape_cues.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -1198,6 +1200,7 @@ void Runtime::finish_match_layers(
     if (accelerated_.reading_back)
         return;
     present_hud_large_frame();
+    present_hd_minimap();
     // The layers laid out 1:1 reach the display's pixels on a window at
     // native density: NEAREST, but in the accelerated tier at a density
     // that is not a whole number.
@@ -1863,6 +1866,18 @@ void Runtime::release_hud_large_texture() noexcept {
         SDL_DestroyTexture(hud_large_texture_);
     hud_large_texture_ = nullptr;
     hud_large_texture_mark_.reset();
+    release_hd_minimap_texture();
+}
+
+void Runtime::release_hd_minimap_texture() noexcept {
+    if (hd_minimap_texture_ != nullptr)
+        SDL_DestroyTexture(hd_minimap_texture_);
+    hd_minimap_texture_ = nullptr;
+    hd_minimap_world_ = nullptr;
+    hd_minimap_w_ = 0;
+    hd_minimap_h_ = 0;
+    hd_minimap_base_.clear();
+    hd_minimap_rgb_.clear();
 }
 
 namespace {
@@ -2264,6 +2279,470 @@ void Runtime::present_hud_large_frame() {
             SDL_RenderTexture(sdl_.renderer, hud_large_texture_, &from, &to);
         }
     }
+}
+
+void Runtime::present_hd_minimap() {
+    if (!match_ || !selected_tnt_ || !gamma_identity_ || sdl_.renderer == nullptr ||
+        photo_mode() || match_interface_hidden() ||
+        oa::ui::display_layout::placed_mode(match_layout_))
+        return;
+    const auto& world = match_->state();
+    if (radar_state_.built_for != &world)
+        return;
+    const auto& game = world.game;
+    const int pic_w = game.radar_width;
+    const int pic_h = game.radar_height;
+    if (pic_w <= 0 || pic_h <= 0 || game.map_pixel_width <= 0 || game.map_pixel_height <= 0)
+        return;
+
+    const uint32_t hd_w = static_cast<uint32_t>(pic_w) * 2U;
+    const uint32_t hd_h = static_cast<uint32_t>(pic_h) * 2U;
+    const std::size_t hd_pixels = static_cast<std::size_t>(hd_w) * hd_h;
+
+    // Build and cache the 2x de-dithered terrain image once per map/match.
+    if (hd_minimap_world_ != &world || hd_minimap_w_ != hd_w || hd_minimap_h_ != hd_h ||
+        hd_minimap_base_.size() != hd_pixels * 3U) {
+        hd_minimap_world_ = &world;
+        hd_minimap_w_ = hd_w;
+        hd_minimap_h_ = hd_h;
+        hd_minimap_base_.assign(hd_pixels * 3U, 0);
+        const auto& map = *selected_tnt_;
+        const bool has_tnt_minimap =
+            map.minimap.has_value() && map.minimap->width >= hd_w && map.minimap->height >= hd_h &&
+            map.minimap->palette_indices.size() >=
+                static_cast<std::size_t>(map.minimap->width) * map.minimap->height;
+        const bool has_tiles =
+            map.attribute_width == map.tile_width * 2U &&
+            map.tile_indices.size() >= static_cast<std::size_t>(map.tile_width) * map.tile_height &&
+            map.tile_palette_indices.size() >= static_cast<std::size_t>(map.tile_count) * 1024U;
+        const int32_t tiles_per_row = std::max<int32_t>(1, game.map_width / 2);
+
+        std::vector<double> r(hd_pixels, 0.0), g(hd_pixels, 0.0), b(hd_pixels, 0.0);
+        for (uint32_t y = 0; y < hd_h; ++y) {
+            for (uint32_t x = 0; x < hd_w; ++x) {
+                uint8_t idx = 0;
+                if (has_tnt_minimap) {
+                    idx = map.minimap->palette_indices
+                              [static_cast<std::size_t>(y) * map.minimap->width + x];
+                } else if (has_tiles) {
+                    const int32_t map_x = static_cast<int32_t>(
+                        static_cast<int64_t>(game.map_pixel_width) * x / hd_w
+                    );
+                    const int32_t map_y = static_cast<int32_t>(
+                        static_cast<int64_t>(game.map_pixel_height) * y / hd_h
+                    );
+                    const auto tile_idx =
+                        static_cast<std::size_t>(tiles_per_row) * (map_y / 32) + (map_x / 32);
+                    int32_t tile = tile_idx < map.tile_indices.size()
+                                       ? static_cast<int32_t>(map.tile_indices[tile_idx])
+                                       : 0;
+                    if (tile < 0 || static_cast<uint32_t>(tile) >= map.tile_count)
+                        tile = 0;
+                    idx = map.tile_palette_indices
+                              [(static_cast<std::size_t>(tile) * 32U + (map_y % 32)) * 32U +
+                               (map_x % 32)];
+                } else if (radar_state_.surfaces.picture != nullptr) {
+                    const auto sx = std::min<uint32_t>(
+                        x / 2U, static_cast<uint32_t>(std::max(0, pic_w - 1))
+                    );
+                    const auto sy = std::min<uint32_t>(
+                        y / 2U, static_cast<uint32_t>(std::max(0, pic_h - 1))
+                    );
+                    idx = radar_state_.surfaces.picture
+                              ->pixels[sy * radar_state_.surfaces.picture->pitch + sx];
+                }
+                const auto pal = static_cast<std::size_t>(idx) * 4U;
+                const std::size_t out = static_cast<std::size_t>(y) * hd_w + x;
+                r[out] = static_cast<double>(match_palette_[pal + 0]);
+                g[out] = static_cast<double>(match_palette_[pal + 1]);
+                b[out] = static_cast<double>(match_palette_[pal + 2]);
+            }
+        }
+
+        // Single-pass 3x3 edge-preserving bilateral de-dither + subtle contrast lift.
+        constexpr double kInv2Sigma2 = 1.0 / (2.0 * 24.0 * 24.0);
+        for (int y = 0; y < static_cast<int>(hd_h); ++y) {
+            for (int x = 0; x < static_cast<int>(hd_w); ++x) {
+                const std::size_t c = static_cast<std::size_t>(y) * hd_w + static_cast<std::size_t>(x);
+                const double cr = r[c];
+                const double cg = g[c];
+                const double cb = b[c];
+                double sr = 0.0;
+                double sg = 0.0;
+                double sb = 0.0;
+                double sw = 0.0;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    const int yy = std::clamp(y + dy, 0, static_cast<int>(hd_h) - 1);
+                    const std::size_t row_off = static_cast<std::size_t>(yy) * hd_w;
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int xx = std::clamp(x + dx, 0, static_cast<int>(hd_w) - 1);
+                        const std::size_t i = row_off + static_cast<std::size_t>(xx);
+                        const double dr = r[i] - cr;
+                        const double dg = g[i] - cg;
+                        const double db = b[i] - cb;
+                        const double spatial =
+                            (dx == 0 && dy == 0) ? 2.2 : ((dx == 0 || dy == 0) ? 1.0 : 0.65);
+                        const double w = spatial * std::exp(-(dr * dr + dg * dg + db * db) * kInv2Sigma2);
+                        sr += r[i] * w;
+                        sg += g[i] * w;
+                        sb += b[i] * w;
+                        sw += w;
+                    }
+                }
+                const double mr = ((sr / sw) - 128.0) * 1.07 + 128.0;
+                const double mg = ((sg / sw) - 128.0) * 1.07 + 128.0;
+                const double mb = ((sb / sw) - 128.0) * 1.07 + 128.0;
+                hd_minimap_base_[c * 3U + 0] = clamp_channel(mr);
+                hd_minimap_base_[c * 3U + 1] = clamp_channel(mg);
+                hd_minimap_base_[c * 3U + 2] = clamp_channel(mb);
+            }
+        }
+    }
+
+    hd_minimap_rgb_.resize(hd_pixels * 3U);
+
+    // 1. Composite terrain with smooth bilinear Fog of War & sleek tactical shroud.
+    const int grid_w = std::max(1, game.map_width / 2);
+    const int grid_h = std::max(1, game.map_height / 2);
+    const auto grid_cells = static_cast<std::size_t>(grid_w) * static_cast<std::size_t>(grid_h);
+    const bool has_sight =
+        radar_state_.sight_bits.size() >= grid_cells && radar_state_.coverage.size() >= grid_cells;
+    const auto viewer_bit = static_cast<uint16_t>(1U << (game.viewpoint_player & 0x1FU));
+
+    for (uint32_t y = 0; y < hd_h; ++y) {
+        const double gy = (static_cast<double>(y) + 0.5) * static_cast<double>(grid_h) /
+                              static_cast<double>(hd_h) -
+                          0.5;
+        const int y0 = std::clamp(static_cast<int>(std::floor(gy)), 0, grid_h - 1);
+        const int y1 = std::clamp(y0 + 1, 0, grid_h - 1);
+        const double fy = std::clamp(gy - static_cast<double>(y0), 0.0, 1.0);
+        const double scan = (y & 1U) != 0 ? 0.965 : 1.0;
+
+        for (uint32_t x = 0; x < hd_w; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * hd_w + x;
+            const double br = static_cast<double>(hd_minimap_base_[idx * 3U + 0]);
+            const double bg = static_cast<double>(hd_minimap_base_[idx * 3U + 1]);
+            const double bb = static_cast<double>(hd_minimap_base_[idx * 3U + 2]);
+
+            double explored = 1.0;
+            double seen = 1.0;
+            if (has_sight) {
+                const double gx = (static_cast<double>(x) + 0.5) * static_cast<double>(grid_w) /
+                                      static_cast<double>(hd_w) -
+                                  0.5;
+                const int x0 = std::clamp(static_cast<int>(std::floor(gx)), 0, grid_w - 1);
+                const int x1 = std::clamp(x0 + 1, 0, grid_w - 1);
+                const double fx = std::clamp(gx - static_cast<double>(x0), 0.0, 1.0);
+                const auto c00 = static_cast<std::size_t>(y0) * grid_w + x0;
+                const auto c10 = static_cast<std::size_t>(y0) * grid_w + x1;
+                const auto c01 = static_cast<std::size_t>(y1) * grid_w + x0;
+                const auto c11 = static_cast<std::size_t>(y1) * grid_w + x1;
+                const auto exp_of = [&](std::size_t c) {
+                    return (radar_state_.sight_bits[c] & viewer_bit) != 0 ? 1.0 : 0.0;
+                };
+                const auto cov_of = [&](std::size_t c) {
+                    return radar_state_.coverage[c] != 0 ? 1.0 : 0.0;
+                };
+                const double e0 = exp_of(c00) * (1.0 - fx) + exp_of(c10) * fx;
+                const double e1 = exp_of(c01) * (1.0 - fx) + exp_of(c11) * fx;
+                explored = e0 * (1.0 - fy) + e1 * fy;
+                const double s0 = cov_of(c00) * (1.0 - fx) + cov_of(c10) * fx;
+                const double s1 = cov_of(c01) * (1.0 - fx) + cov_of(c11) * fx;
+                seen = (s0 * (1.0 - fy) + s1 * fy) * explored;
+            }
+
+            // Sleek dark slate tactical shroud for explored-but-unseen terrain,
+            // deep charcoal for unexplored, vivid terrain for live vision.
+            const double luma = 0.299 * br + 0.587 * bg + 0.114 * bb;
+            const double shroud_r = (luma * 0.40 + br * 0.14) * 0.90;
+            const double shroud_g = (luma * 0.40 + bg * 0.14) * 0.96;
+            const double shroud_b = (luma * 0.40 + bb * 0.14) * 1.06;
+
+            const double vis_r = shroud_r * (1.0 - seen) + br * seen;
+            const double vis_g = shroud_g * (1.0 - seen) + bg * seen;
+            const double vis_b = shroud_b * (1.0 - seen) + bb * seen;
+
+            const double out_r = (12.0 * (1.0 - explored) + vis_r * explored) * scan;
+            const double out_g = (15.0 * (1.0 - explored) + vis_g * explored) * scan;
+            const double out_b = (19.0 * (1.0 - explored) + vis_b * explored) * scan;
+
+            hd_minimap_rgb_[idx * 3U + 0] = clamp_channel(out_r);
+            hd_minimap_rgb_[idx * 3U + 1] = clamp_channel(out_g);
+            hd_minimap_rgb_[idx * 3U + 2] = clamp_channel(out_b);
+        }
+    }
+
+    const auto blend_px = [&](int px, int py, double r, double g, double b, double alpha) {
+        if (px < 0 || py < 0 || px >= static_cast<int>(hd_w) || py >= static_cast<int>(hd_h) ||
+            alpha <= 0.0)
+            return;
+        const double a = std::min(1.0, alpha);
+        const std::size_t off =
+            (static_cast<std::size_t>(py) * hd_w + static_cast<std::size_t>(px)) * 3U;
+        hd_minimap_rgb_[off + 0] =
+            clamp_channel(static_cast<double>(hd_minimap_rgb_[off + 0]) * (1.0 - a) + r * a);
+        hd_minimap_rgb_[off + 1] =
+            clamp_channel(static_cast<double>(hd_minimap_rgb_[off + 1]) * (1.0 - a) + g * a);
+        hd_minimap_rgb_[off + 2] =
+            clamp_channel(static_cast<double>(hd_minimap_rgb_[off + 2]) * (1.0 - a) + b * a);
+    };
+
+    const auto draw_aa_ring = [&](double cx,
+                                  double cy,
+                                  double radius,
+                                  double r,
+                                  double g,
+                                  double b,
+                                  bool dashed,
+                                  bool blink_phase) {
+        if (radius < 1.5)
+            return;
+        const int min_x = std::max(0, static_cast<int>(std::floor(cx - radius - 3.0)));
+        const int max_x = std::min(static_cast<int>(hd_w) - 1, static_cast<int>(std::ceil(cx + radius + 3.0)));
+        const int min_y = std::max(0, static_cast<int>(std::floor(cy - radius - 3.0)));
+        const int max_y = std::min(static_cast<int>(hd_h) - 1, static_cast<int>(std::ceil(cy + radius + 3.0)));
+        for (int py = min_y; py <= max_y; ++py) {
+            const double dy = (static_cast<double>(py) + 0.5) - cy;
+            for (int px = min_x; px <= max_x; ++px) {
+                const double dx = (static_cast<double>(px) + 0.5) - cx;
+                const double d = std::hypot(dx, dy);
+                const double edge = std::abs(d - radius);
+                if (edge > 2.4)
+                    continue;
+                if (dashed) {
+                    const double ang = std::atan2(dy, dx) + 3.14159265358979323846;
+                    const int seg = static_cast<int>(std::floor(ang * 12.0 / 3.14159265358979323846));
+                    if (((seg + (blink_phase ? 1 : 0)) & 1) != 0)
+                        continue;
+                }
+                const double core = std::clamp(1.15 - edge, 0.0, 1.0);
+                const double glow = std::clamp(1.0 - edge / 2.4, 0.0, 1.0) * 0.28;
+                blend_px(px, py, r, g, b, std::max(core * 0.92, glow));
+            }
+        }
+    };
+
+    const auto draw_aa_blip =
+        [&](double cx, double cy, double radius, double r, double g, double b, bool hovered) {
+            const double outer = radius + 1.15;
+            const int min_x = std::max(0, static_cast<int>(std::floor(cx - outer - 1.0)));
+            const int max_x =
+                std::min(static_cast<int>(hd_w) - 1, static_cast<int>(std::ceil(cx + outer + 1.0)));
+            const int min_y = std::max(0, static_cast<int>(std::floor(cy - outer - 1.0)));
+            const int max_y =
+                std::min(static_cast<int>(hd_h) - 1, static_cast<int>(std::ceil(cy + outer + 1.0)));
+            for (int py = min_y; py <= max_y; ++py) {
+                const double dy = (static_cast<double>(py) + 0.5) - cy;
+                for (int px = min_x; px <= max_x; ++px) {
+                    const double dx = (static_cast<double>(px) + 0.5) - cx;
+                    const double d = std::hypot(dx, dy);
+                    if (d > outer + 0.6)
+                        continue;
+                    const double out_a = std::clamp(outer + 0.5 - d, 0.0, 1.0);
+                    blend_px(px, py, 10.0, 13.0, 16.0, out_a * 0.88);
+                    if (d < radius + 0.5) {
+                        const double in_a = std::clamp(radius + 0.45 - d, 0.0, 1.0);
+                        // Subtle top-left specular lift for crisp readability
+                        const double hi = (dx < 0.0 && dy < 0.0 && d < radius * 0.65) ? 34.0 : 0.0;
+                        blend_px(
+                            px,
+                            py,
+                            std::min(255.0, r + hi),
+                            std::min(255.0, g + hi),
+                            std::min(255.0, b + hi),
+                            in_a
+                        );
+                    }
+                }
+            }
+            if (hovered)
+                draw_aa_ring(cx, cy, radius + 2.6, 255.0, 248.0, 196.0, false, false);
+        };
+
+    const auto unit_hd_x = [&](const oa::FixedVec3& pos) {
+        const double wx = static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.x) >> 16));
+        return wx * static_cast<double>(hd_w) / static_cast<double>(game.map_pixel_width);
+    };
+    const auto unit_hd_y = [&](const oa::FixedVec3& pos) {
+        const double wz = static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.z) >> 16));
+        const double wy = static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.y) >> 16));
+        return (wz - wy * 0.5) * static_cast<double>(hd_h) / static_cast<double>(game.map_pixel_height);
+    };
+    const auto dist_hd = [&](int32_t distance) {
+        return static_cast<double>(distance) * static_cast<double>(hd_w) /
+               static_cast<double>(game.map_pixel_width);
+    };
+
+    const bool blink =
+        (game.radar_blink_flags & oa::present::world_renderer::radar_flag_blink) != 0;
+    const uint32_t listed =
+        std::min(radar_state_.hot_unit_count, static_cast<uint32_t>(radar_state_.hot_units.size()));
+
+    // 2. Smooth anti-aliased sensor / jammer / interceptor range rings for selected units.
+    for (uint32_t i = 0; i < listed; ++i) {
+        const oa::Unit* unit = oa::world_unit_at(&world, radar_state_.hot_units[i].unit_id);
+        if (unit == nullptr || unit->type_index == 0 || (unit->flags & OA_UNIT_FLAG_SELECTED) == 0)
+            continue;
+        const oa::UnitDef* def = oa::world_unit_def_of(&world, unit);
+        if (def == nullptr)
+            continue;
+        const double cx = unit_hd_x(unit->position);
+        const double cy = unit_hd_y(unit->position);
+        if ((unit->state_flags & OA_UNIT_STATE_ACTIVE) != 0 ||
+            (def->abilities & OA_UNIT_DEF_ABILITY_ON_OFFABLE) == 0) {
+            if (def->radar_distance > 0)
+                draw_aa_ring(cx, cy, dist_hd(def->radar_distance), 58.0, 245.0, 112.0, false, false);
+            if (def->sonar_distance > 0)
+                draw_aa_ring(cx, cy, dist_hd(def->sonar_distance), 64.0, 224.0, 245.0, false, false);
+            if (def->radar_distance_jam > 0)
+                draw_aa_ring(cx, cy, dist_hd(def->radar_distance_jam), 255.0, 174.0, 48.0, false, false);
+            if (def->sonar_distance_jam > 0)
+                draw_aa_ring(cx, cy, dist_hd(def->sonar_distance_jam), 255.0, 152.0, 64.0, false, false);
+        }
+        if ((def->flags & OA_UNIT_DEF_FLAG_ANTI_WEAPONS) != 0) {
+            for (const oa::UnitWeapon& slot : unit->weapons) {
+                const oa::WeaponDef* weapon = oa::world_weapon_def(&world, slot.def);
+                if (weapon == nullptr || (weapon->flags & OA_WEAPON_FLAG_INTERCEPTOR) == 0)
+                    continue;
+                const double rad =
+                    dist_hd(weapon->coverage - oa::present::world_renderer::interceptor_ring_inset);
+                draw_aa_ring(cx, cy, rad, 118.0, 234.0, 255.0, slot.stockpile != 0, blink);
+            }
+        }
+    }
+
+    // 3. Crisp unit blips with dark outline and hover/damage emphasis.
+    for (uint32_t i = 0; i < listed; ++i) {
+        const oa::Unit* unit = oa::world_unit_at(&world, radar_state_.hot_units[i].unit_id);
+        if (unit == nullptr || unit->type_index == 0 || unit->owner_index >= OA_PLAYER_COUNT)
+            continue;
+        const uint8_t colour = oa::ui::hud::player_dot_color(world, unit->owner_index);
+        const auto ink = palette_rgb(colour);
+        double ur = static_cast<double>(ink[0]);
+        double ug = static_cast<double>(ink[1]);
+        double ub = static_cast<double>(ink[2]);
+        if (unit->damage_countdown != 0 && !blink) {
+            ur = (ur + 255.0) * 0.5;
+            ug = (ug + 246.0) * 0.5;
+            ub = (ub + 190.0) * 0.5;
+        }
+        const oa::UnitDef* def = oa::world_unit_def_of(&world, unit);
+        const bool major =
+            def != nullptr && ((def->abilities & OA_UNIT_DEF_ABILITY_COMMANDER) != 0 ||
+                               (def->flags & OA_UNIT_DEF_FLAG_BUILDER) != 0);
+        const double radius = major ? 3.2 : 2.5;
+        draw_aa_blip(
+            unit_hd_x(unit->position),
+            unit_hd_y(unit->position),
+            radius,
+            ur,
+            ug,
+            ub,
+            unit->id == game.cursor_unit_id
+        );
+    }
+
+    // 4. Crisp golden-yellow camera viewport rectangle with corner brackets.
+    const int off_x = game.radar_offset_x;
+    const int off_y = game.radar_offset_y;
+    const int vx0 = std::clamp((game.radar_view_rect.x1 - off_x) * 2, 0, static_cast<int>(hd_w) - 1);
+    const int vy0 = std::clamp((game.radar_view_rect.y1 - off_y) * 2, 0, static_cast<int>(hd_h) - 1);
+    const int vx1 = std::clamp((game.radar_view_rect.x2 - off_x) * 2 + 1, 0, static_cast<int>(hd_w) - 1);
+    const int vy1 = std::clamp((game.radar_view_rect.y2 - off_y) * 2 + 1, 0, static_cast<int>(hd_h) - 1);
+    if (vx1 > vx0 && vy1 > vy0) {
+        // Subtle outer dark shadow for contrast over bright snow/desert maps
+        for (int x = vx0 - 1; x <= vx1 + 1; ++x) {
+            blend_px(x, vy0 - 1, 8.0, 10.0, 12.0, 0.72);
+            blend_px(x, vy1 + 1, 8.0, 10.0, 12.0, 0.72);
+        }
+        for (int y = vy0; y <= vy1; ++y) {
+            blend_px(vx0 - 1, y, 8.0, 10.0, 12.0, 0.72);
+            blend_px(vx1 + 1, y, 8.0, 10.0, 12.0, 0.72);
+        }
+        // Main crisp golden-yellow viewport border
+        for (int x = vx0; x <= vx1; ++x) {
+            blend_px(x, vy0, 248.0, 228.0, 130.0, 0.94);
+            blend_px(x, vy1, 248.0, 228.0, 130.0, 0.94);
+        }
+        for (int y = vy0; y <= vy1; ++y) {
+            blend_px(vx0, y, 248.0, 228.0, 130.0, 0.94);
+            blend_px(vx1, y, 248.0, 228.0, 130.0, 0.94);
+        }
+        // Bright 6px corner brackets
+        const int arm = std::min({6, (vx1 - vx0) / 3, (vy1 - vy0) / 3});
+        for (int k = 0; k <= arm; ++k) {
+            blend_px(vx0 + k, vy0 + 1, 255.0, 248.0, 196.0, 0.85);
+            blend_px(vx1 - k, vy0 + 1, 255.0, 248.0, 196.0, 0.85);
+            blend_px(vx0 + k, vy1 - 1, 255.0, 248.0, 196.0, 0.85);
+            blend_px(vx1 - k, vy1 - 1, 255.0, 248.0, 196.0, 0.85);
+            blend_px(vx0 + 1, vy0 + k, 255.0, 248.0, 196.0, 0.85);
+            blend_px(vx1 - 1, vy0 + k, 255.0, 248.0, 196.0, 0.85);
+            blend_px(vx0 + 1, vy1 - k, 255.0, 248.0, 196.0, 0.85);
+            blend_px(vx1 - 1, vy1 - k, 255.0, 248.0, 196.0, 0.85);
+        }
+    }
+
+    // 5. Upload & present over the minimap well with a clean dark brushed-steel recess.
+    float tex_w = 0.0F;
+    float tex_h = 0.0F;
+    if (hd_minimap_texture_ != nullptr &&
+        (!SDL_GetTextureSize(hd_minimap_texture_, &tex_w, &tex_h) ||
+         static_cast<uint32_t>(tex_w) != hd_w || static_cast<uint32_t>(tex_h) != hd_h)) {
+        SDL_DestroyTexture(hd_minimap_texture_);
+        hd_minimap_texture_ = nullptr;
+    }
+    if (hd_minimap_texture_ == nullptr) {
+        hd_minimap_texture_ = SDL_CreateTexture(
+            sdl_.renderer,
+            SDL_PIXELFORMAT_RGB24,
+            SDL_TEXTUREACCESS_STREAMING,
+            static_cast<int>(hd_w),
+            static_cast<int>(hd_h)
+        );
+        if (hd_minimap_texture_ == nullptr ||
+            !SDL_SetTextureScaleMode(hd_minimap_texture_, SDL_SCALEMODE_LINEAR) ||
+            !SDL_SetTextureBlendMode(hd_minimap_texture_, SDL_BLENDMODE_NONE)) {
+            if (hd_minimap_texture_ != nullptr)
+                SDL_DestroyTexture(hd_minimap_texture_);
+            hd_minimap_texture_ = nullptr;
+            return;
+        }
+    }
+    if (!SDL_UpdateTexture(
+            hd_minimap_texture_, nullptr, hd_minimap_rgb_.data(), static_cast<int>(hd_w * 3U)
+        ))
+        return;
+
+    const auto well_rect = oa::ui::display_layout::source_rect_to_canvas(
+        match_layout_, 0, 0, oa::present::world_renderer::radar_picture_size,
+        oa::present::world_renderer::radar_picture_size
+    );
+    const auto map_rect =
+        oa::ui::display_layout::source_rect_to_canvas(match_layout_, off_x, off_y, pic_w, pic_h);
+
+    // Clean matte dark-steel well covering non-square letterbox margins
+    SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(sdl_.renderer, 14, 17, 21, 255);
+    const SDL_FRect well_f{
+        static_cast<float>(well_rect.x),
+        static_cast<float>(well_rect.y),
+        static_cast<float>(well_rect.width),
+        static_cast<float>(well_rect.height)
+    };
+    SDL_RenderFillRect(sdl_.renderer, &well_f);
+
+    const SDL_FRect dst{
+        static_cast<float>(map_rect.x),
+        static_cast<float>(map_rect.y),
+        static_cast<float>(map_rect.width),
+        static_cast<float>(map_rect.height)
+    };
+    SDL_RenderTexture(sdl_.renderer, hd_minimap_texture_, nullptr, &dst);
+
+    // Crisp recessed steel inner bezel around the minimap
+    SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(sdl_.renderer, 118, 126, 136, 160);
+    SDL_RenderRect(sdl_.renderer, &dst);
 }
 
 void Runtime::present_large_frame(const SDL_FRect& picture) {
