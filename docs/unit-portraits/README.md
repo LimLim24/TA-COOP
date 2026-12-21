@@ -1,6 +1,6 @@
 # Unit portraits
 
-Use the [approved style sheet](style.webp) for lighting, material finish and readability. The five approved portraits are unchanged. The Solar Collector draft uses a textured model posed from the Go routine in rev31.gp3. Its four hinged panels rotate 90 degrees outward over 1.5 seconds. The central pyramid stays in place. Use the fully deployed silhouette, as the unanimated mesh is closed.
+Use the [approved style sheet](style.webp) for lighting, material finish and readability. The five approved portraits are unchanged. The Solar Collector draft uses a textured model posed from the Go routine in rev31.gp3. The 64 px build images come from anims/armcom1.gaf, separate from the 96 px PCX portraits. Use the GAF camera and straight cell rows. Its four hinged panels rotate 90 degrees outward over 1.5 seconds. The central pyramid stays in place. Use the fully deployed silhouette, as the unanimated mesh is closed.
 
 ![Six construction portraits in a two-column grid](batch-001.webp)
 
@@ -8,7 +8,7 @@ Use the [approved style sheet](style.webp) for lighting, material finish and rea
 
 | Position | Verified ID | Geometry to retain | Status |
 | --- | --- | --- | --- |
-| Top left | ARMSOLAR | Four low trapezoidal wings around a fixed solar pyramid with a blue cap | Draft |
+| Top left | ARMSOLAR | Four low trapezoidal wings around a fixed solar pyramid with a pale cap in the build icon | Draft |
 | Top right | ARMWIN | Check hub, mast and blade count against the deployed pose | Approved |
 | Middle left | ARMESTOR | Yellow panels and crossed roof beams | Approved |
 | Middle right | ARMMSTOR | Closed roof with raised bridge and rails, no loose ingots | Approved |
@@ -41,3 +41,7 @@ Loose files take priority, then GP3, CCX, UFO and HPI in alphabetical order with
 
 3. Review three sizes. Keep a 512 px square master, check the 128 px display version and compare at 64 px beside the source. Check orientation, scale, clipping, distinct silhouettes and team colour. Inspect a crowded build menu before shipping.
 4. Update this queue with the verified ID, review status and link to the approved original work. “Paired” means both references decoded. Use separate statuses for **sources checked**, **draft**, **approved** and **in game**. Only mark **in game** after checking the real build menu. Leave the existing runtime fallback in place for unreviewed units.
+
+## Build menu replacements
+
+The first six units have 128 × 128 RGBA assets for all three frames in the 2× art pack. The engine chooses each filename using the 64 × 64 GAF frame converted through the match palette, including alpha. Check the normal, brighter and disabled frames in a match before marking them in game.
