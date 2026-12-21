@@ -249,9 +249,9 @@ function askParts(missing, partOf) {
   const music = of("music");
   const label = () => {
     const extra = $("partsmusic").checked ? music : 0;
-    $("partsbattles").textContent = `Battles only (${of("game") + extra} MB)`;
+    $("partsbattles").textContent = `Skirmish only (${of("game") + extra} MB)`;
     $("partsall").textContent =
-      `Battles and campaign (${of("game", "campaign") + extra} MB)`;
+      `Skirmish and campaign (${of("game", "campaign") + extra} MB)`;
     $("partsbattles").dataset.size = `${of("game") + extra} MB`;
     $("partsall").dataset.size = `${of("game", "campaign") + extra} MB`;
   };
@@ -1342,7 +1342,7 @@ $("rest").addEventListener("click", async () => {
           size,
         );
       };
-      sized(0, "partsbattles", "BATTLES");
+      sized(0, "partsbattles", "SKIRMISH");
       if (shown("partsall")) sized(1, "partsall", "+ CAMPAIGN");
       if (shown("partsmusicrow"))
         button(
