@@ -45,3 +45,24 @@ Loose files take priority, then GP3, CCX, UFO and HPI in alphabetical order with
 ## Build menu replacements
 
 The first six units have 128 × 128 RGBA assets for all three frames in the 2× art pack. The engine chooses each filename using the 64 × 64 GAF frame converted through the match palette, including alpha. Check the normal, brighter and disabled frames in a match before marking them in game.
+
+## Offline model viewer
+
+An agent with a checkout and access to the player's local game directory can build a self-contained HTML file using Python 3.9+ with no extra packages. From the repository root, choose a new filename outside the checkout and the game directory.
+
+```sh
+python tools/coop/web/model_viewer.py "/path/to/game" "../TA-model-viewer.html"
+```
+
+Open the generated file locally. Search by ID or name, drag to rotate and compare the pose with the portrait. The first ARM commander page uses the original GAF buttons and shows available 2× replacements beside them. Other units use PCX portraits where available.
+
+For an agent without a browser, Node.js 22+ can export a transparent 512 px PNG from this build without installing packages. Use a new output path. The last three arguments are yaw and pitch in degrees and the solar opening percentage from 0 to 100.
+
+```sh
+node tools/coop/web/export_model.cjs "../TA-model-viewer.html" armsolar "../solar-open.png" 37 30 100
+node tools/coop/web/export_model.cjs "../TA-model-viewer.html" armsolar "../solar-closed.png" 37 30 0
+```
+
+Only the solar collector reads scripted hinge angles. Wind and extractor spins are illustrative. Other models show the static hierarchy, including any hidden parts. Lighting and texture coordinates are approximate. Use a live capture to settle uncertain poses. The viewer does not execute game scripts.
+
+The generated HTML embeds game assets. Keep it and exported PNGs private. GitHub access alone provides the source code. Agents without the archives can use a privately supplied viewer built with this version, or the specific reference images supplied by the player. Never upload the built viewer, archive contents or reference renders to public issues or branches.

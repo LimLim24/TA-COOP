@@ -20,10 +20,10 @@ EXTENSIONS = (".gp3", ".ccx", ".ufo", ".hpi")
 FETCH_ERRORS = (ValueError, OSError, KeyError, IndexError, struct.error, zlib.error)
 
 
-def assets(root, stack):
+def assets(root, stack, extra_folders=()):
     """Index loose assets first, then expansion archives and the base game."""
     files = {}
-    folders = {"units", "unitpics", "objects3d"}
+    folders = {"units", "unitpics", "objects3d", *extra_folders}
     paths = sorted(root.iterdir(), key=lambda path: path.name.lower())
     for folder in paths:
         if folder.is_dir() and folder.name.lower() in folders:

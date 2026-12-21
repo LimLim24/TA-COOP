@@ -56,3 +56,7 @@ as they bind people, and this file adds only how agents work.
 For build-menu art, start with the [portrait guide and review queue](docs/unit-portraits/README.md).
 Check the original portrait and model together. Use the deployed pose for ARMSOLAR. Keep private
 reference sheets outside Git.
+
+For textured views follow [the offline viewer instructions](docs/unit-portraits/README.md#offline-model-viewer).
+Use the headless export for selected units when no browser is available.
+Keep the generated HTML, reference renders and game archives outside Git.
