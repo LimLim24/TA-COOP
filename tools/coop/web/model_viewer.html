@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+SPDX-License-Identifier: GPL-3.0-only
+-->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TA · Unit viewer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1120px;padding:3vw;font:16px system-ui;background:#101419;color:#f3f5f7}
+header,nav,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}
+button,select,input{font:inherit;color:inherit;border-radius:6px;border:1px solid #41515a;background:#202931;padding:9px;max-width:100%;accent-color:#89e0cf}
+button{cursor:pointer}
+input[type=range]{padding:0;vertical-align:middle}
+button:hover{background:#34454c}
+h1{font-size:24px}
+small,p,label{color:#aebfc9}
+b{color:#89e0cf}
+main{display:grid;grid-template-columns:1fr 230px;gap:20px;margin:20px 0}
+canvas{width:100%;max-height:65vh;object-fit:contain;display:block;touch-action:none;cursor:grab;background:radial-gradient(#394957,#1a232c);border-radius:10px}
+figure{margin:0 0 20px}
+img{width: min(100%,190px);border-radius:6px}
+#old{image-rendering:pixelated}
+figcaption{margin:8px 0}
+section{padding:14px 0}
+p{line-height:1.5;font-size:14px}
+#play{color:#89e0cf}
+ @media(max-width:740px){main{grid-template-columns:1fr}
+aside{display:flex;gap:12px}
+figure{width:46%}
+}
+[hidden]{display:none}
+
+</style>
+<header>
+<h1>Unit viewer <small> / ARM + CORE</small>
+</h1>
+<b>
+<span id="count">
+</span> models · offline</b>
+</header>
+<nav>
+<input id="search" placeholder="Find a unit" aria-label="Search units">
+<button id="prev" aria-label="Previous">←</button>
+<select id="pick" aria-label="Unit">
+</select>
+<button id="next" aria-label="Next">→</button>
+<button id="home">Solar collector</button>
+</nav>
+<main>
+<div>
+<canvas width="650" height="650" id="stage">
+</canvas>
+<section>
+<button id="play">Replay opening</button>
+<label id="deploy">Open <input id="opening" type="range" min="0" max="100" value="100">
+</label>
+<button id="reset">Reset view</button>
+<button id="top">Overhead</button>
+</section>
+<section>
+<label>Turn <input id="yaw" type="range" min="-180" max="180">
+</label>
+<label>Tilt <input id="pitch" type="range" min="-85" max="90">
+</label>
+</section>
+<p id="note">
+</p>
+</div>
+<aside>
+<figure>
+<figcaption id="source">Original</figcaption>
+<img id="old" alt="No portrait available">
+</figure>
+<figure id="newpic">
+<figcaption>Build menu · 2×</figcaption>
+<img id="draft" alt="New build icon">
+</figure>
+</aside>
+</main>
+<p>Drag the model to rotate. This reference viewer uses the original meshes, first texture frames and a simplified lighting and texture projection. Inactive or hidden parts may appear. It does not run the game engine.</p>
+<script id="models" type="application/json">MODEL_DATA</script>
+<script>
+/* RENDERER */
+const [data, images] = JSON.parse(document.getElementById('models').textContent);
+const [units,,, turns] = data;
+const draw = makeRenderer(data);
+const $ = id => document.getElementById(id),
+  pick = $('pick'),
+  cv = $('stage'),
+  ctx = cv.getContext('2d');
+$('count').textContent = Object.keys(units).length;
+$('home').hidden = !units.armsolar;
+let id = 'armsolar',
+  time = 0,
+  frame = 0,
+  drag = null;
+function paint() {
+  if (!pick.value) return;
+  const n = cv.width;
+  ctx.putImageData(new ImageData(draw(id, n, +$('yaw').value, +$('pitch').value, +$('opening').value / 100, time), n, n), 0, 0);
+}
+function stop() {
+  cancelAnimationFrame(frame);
+  frame = 0;
+}
+function reset() {
+  stop();
+  time = 0;
+  $('opening').value = 100;
+  $('yaw').value = id === 'armsolar' ? 37 : 35;
+  $('pitch').value = id === 'armsolar' ? 30 : 32;
+  paint();
+}
+function choose() {
+  if (!pick.value) {
+    stop();
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    $('old').hidden = true;
+    $('newpic').hidden = true;
+    $('source').textContent = '';
+    $('note').textContent = 'No matching units';
+    return;
+  }
+  id = pick.value;
+  let [old, draft] = images[id];
+  $('newpic').hidden = !draft;
+  $('source').textContent = old ? 'Original · ' + images[id][2] : 'No matching portrait';
+  for (let [el, src] of [['old', old], ['draft', draft]]) {
+    if (src) $(el).src = 'data:image/png;base64,' + src;
+    $(el).hidden = !src;
+  }
+  const solar = id === 'armsolar' && !!turns.dish1,
+    motion = ['armwin', 'armmex'].includes(id);
+  $('play').hidden = !solar && !motion;
+  $('play').textContent = solar ? 'Replay opening' : 'Preview rotation';
+  $('deploy').hidden = !solar;
+  $('note').textContent = solar ? 'ARMSOLAR · Four 90° hinge turns from the Go routine in the local script.' : motion ? 'Illustrative spin speed. The game varies the speed during play.' : 'Static model. No script animation applied.';
+  reset();
+}
+function filter() {
+  const q = $('search').value.toLowerCase();
+  pick.replaceChildren();
+  for (const [key, [name]] of Object.entries(units)) {
+    let title = key.toUpperCase() + ' · ' + name;
+    if (title.toLowerCase().includes(q)) pick.add(new Option(title, key));
+  }
+  if (!pick.length) pick.add(new Option('No matching units', ''));
+  if (!q && units.armsolar) pick.value = 'armsolar';
+  choose();
+}
+$('search').oninput = filter;
+pick.onchange = choose;
+$('home').onclick = () => {
+  $('search').value = '';
+  filter();
+};
+for (let [key, step] of [['prev', -1], ['next', 1]]) $(key).onclick = () => {
+  pick.selectedIndex = (pick.selectedIndex + step + pick.length) % pick.length;
+  choose();
+};
+$('reset').onclick = reset;
+$('top').onclick = () => {
+  $('pitch').value = 90;
+  $('yaw').value = 0;
+  paint();
+};
+for (let key of ['opening', 'pitch', 'yaw']) $(key).oninput = () => {
+  stop();
+  paint();
+};
+$('play').onclick = () => {
+  stop();
+  const start = performance.now(),
+    solar = id === 'armsolar';
+  function tick(now) {
+    time = (now - start) / 1000;
+    if (solar) $('opening').value = Math.min(100, time * turns.dish1[2] * 100 / 90);
+    paint();
+    if (time < (solar ? 90 / turns.dish1[2] : 6)) frame = requestAnimationFrame(tick);
+  }
+  frame = requestAnimationFrame(tick);
+};
+cv.onpointerdown = e => {
+  cv.setPointerCapture(e.pointerId);
+  drag = [e.clientX, e.clientY, +$('yaw').value, +$('pitch').value];
+};
+cv.onpointermove = e => {
+  if (!drag) return;
+  $('yaw').value = (drag[2] + e.clientX - drag[0] + 3780) % 360 - 180;
+  $('pitch').value = drag[3] + (e.clientY - drag[1]) * .5;
+  paint();
+};
+cv.onpointerup = cv.onpointercancel = () => drag = null;
+filter();
+</script>
+</html>
