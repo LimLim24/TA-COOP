@@ -589,6 +589,28 @@ async function restoreUserFolder(FS) {
   return known;
 }
 
+// The computer player that plays the Hard seats. The room gives its two
+// files, and they go in the game's own Brains folder before the game starts,
+// fresh each time so a newer room's version replaces an older one. Without
+// them the game's built-in computer player plays Hard, as it did.
+const HARD_BRAIN_DIR = `${USER_DIR}/Documents/Open Annihilation/Brains/warlord`;
+async function installHardBrain(FS) {
+  try {
+    const files = [];
+    for (const name of ["oabrain.yaml", "brain.lua"]) {
+      const reply = await fetch(`brain/${name}`, { cache: "no-store" });
+      if (!reply.ok) throw new Error(`${name}: ${reply.status}`);
+      files.push([name, new Uint8Array(await reply.arrayBuffer())]);
+    }
+    FS.mkdirTree(HARD_BRAIN_DIR);
+    for (const [name, bytes] of files)
+      FS.writeFile(`${HARD_BRAIN_DIR}/${name}`, bytes);
+    note("page: the Hard computer player (Warlord) is in place");
+  } catch (error) {
+    note(`page: no Hard computer player from the room (${error.message})`);
+  }
+}
+
 function fileStamp(FS, path) {
   const stat = FS.stat(path);
   return `${stat.size}:${+stat.mtime}`;
@@ -1049,6 +1071,7 @@ async function play() {
         keepInPlace(FS, name, file.size, (...read) => reader(index, ...read)),
       );
       const userFiles = await restoreUserFolder(FS);
+      await installHardBrain(FS);
       keepUserFolder(FS, userFiles);
       // Before the game looks for its network: none (a server without the
       // relay, or one that is full) leaves single player as it was.

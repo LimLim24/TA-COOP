@@ -40,6 +40,10 @@ import game_look  # noqa: E402
 import page_network  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
+# The computer player that plays the Hard seats (brains/warlord). The page
+# puts these files in the game's own Brains folder before the game starts.
+BRAIN = ROOT / "brains" / "warlord"
+BRAIN_FILES = ("oabrain.yaml", "brain.lua")
 SITE = ROOT / "build-web" / "engine-app" / "site"
 # The page keeps the archives per address, so a fixed port finds them again.
 ROOM_PORT = 47817
@@ -375,6 +379,19 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
             kind = "application/json" if path.endswith(".json") else "image/png"
             self.send_response(200)
             self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith("/brain/"):
+            name = path[len("/brain/") :]
+            source = BRAIN / name
+            if name not in BRAIN_FILES or not source.is_file():
+                self.send_error(404)
+                return
+            body = source.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

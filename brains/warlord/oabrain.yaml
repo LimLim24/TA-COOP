@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: The Open Annihilation Authors; see COPYRIGHT
+# SPDX-License-Identifier: GPL-3.0-only
+
+oabrain: 1
+id: warlord
+name: Warlord
+version: "1.0"
+author:
+  name: TA-COOP
+description: "Claims metal fast, keeps every factory building, and attacks in growing waves until the enemy is gone."
+tags:
+  - economy
+  - rush
+works-with:
+  - "*"
+fullAwareness: true
+levels:
+  - id: easy
+    name: Easy
+    difficulty: easy
+  - id: medium
+    name: Medium
+    difficulty: medium
+  - id: hard
+    name: Hard
+    difficulty: hard
+entry: brain.lua

@@ -8414,14 +8414,20 @@ class Runtime final : public menu::Host,
     /// the brain lacks is dropped. A value it does not allow takes the
     /// option's default.
     ///
+    /// TA-COOP: a computer in `hard_computers` that names no brain, or has
+    /// no seat, is played by `hard_computer_brain` (Warlord) when that brain
+    /// is installed and no other brain is the default (`with_hard_brain`).
+    ///
     /// @param seats the setup's seats
     /// @param computer_players the computer players, each a slot 0 to 9
     /// @param setup_difficulty the setup's difficulty
+    /// @param hard_computers the computer players set to Hard; empty for none
     /// @return one seat for each computer player that plays a brain
     [[nodiscard]] std::vector<BrainSeat> resolve_brain_seats(
         const oa::data::brain_library::Seats& seats,
         std::span<const uint8_t> computer_players,
-        oa::data::brain_library::Difficulty setup_difficulty
+        oa::data::brain_library::Difficulty setup_difficulty,
+        std::span<const uint8_t> hard_computers = {}
     );
 
     /// Holds the brains the next match seats.

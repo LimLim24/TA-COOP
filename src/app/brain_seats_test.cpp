@@ -581,6 +581,52 @@ void shipped_classic_replaces_a_changed_install(const fs::path& classic_dir) {
     OA_CHECK(!seats::package_is_classic(*named.brain));
 }
 
+// TA-COOP: Hard computers that chose no brain take Warlord, others keep theirs.
+void hard_computers_take_the_hard_brain() {
+    namespace brain = oa::data::brain_library;
+    brain::Listing listing;
+    brain::InstalledBrain warlord;
+    warlord.manifest.id = std::string(seats::hard_computer_brain);
+    listing.brains.push_back(warlord);
+
+    brain::Seats held;
+    brain::Seat blank;
+    blank.place = 1;
+    blank.level = "easy";
+    held.seats.push_back(blank);
+    brain::Seat chosen;
+    chosen.place = 2;
+    chosen.brain = "steady-commander";
+    chosen.level = "medium";
+    held.seats.push_back(chosen);
+
+    const uint8_t hard[] = {1, 2, 3};
+    const brain::Seats played = seats::with_hard_brain(held, hard, listing);
+    OA_CHECK(played.seats.size() == 3);
+    // The blank seat takes Warlord at the setup's level.
+    OA_CHECK(played.seats[0].place == 1);
+    OA_CHECK(played.seats[0].brain == "warlord");
+    OA_CHECK(played.seats[0].level.empty());
+    // A seat that chose a brain keeps it.
+    OA_CHECK(played.seats[1].brain == "steady-commander");
+    OA_CHECK(played.seats[1].level == "medium");
+    // A computer with no seat gets one.
+    OA_CHECK(played.seats[2].place == 3);
+    OA_CHECK(played.seats[2].brain == "warlord");
+
+    // A computer that is not Hard is left alone.
+    const uint8_t only_three[] = {3};
+    const brain::Seats some = seats::with_hard_brain(held, only_three, listing);
+    OA_CHECK(some.seats.size() == 3);
+    OA_CHECK(some.seats[0].brain.empty());
+    OA_CHECK(some.seats[0].level == "easy");
+
+    // Without Warlord installed nothing changes: the built-in player plays.
+    const brain::Seats none = seats::with_hard_brain(held, hard, brain::Listing{});
+    OA_CHECK(none.seats.size() == 2);
+    OA_CHECK(none.seats[0].brain.empty());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -597,6 +643,7 @@ int main(int argc, char** argv) {
         seat_spec_views_match();
         notices_cut_a_reason_on_a_character();
         log_writes_the_header_and_stops_at_one_mebibyte();
+        hard_computers_take_the_hard_brain();
         if (argc < 2) {
             std::fprintf(stderr, "app-brain-seats: the brains/classic folder is required\n");
             return 1;
