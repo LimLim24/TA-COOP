@@ -50,3 +50,9 @@ as they bind people, and this file adds only how agents work.
   [docs/development/testing.md](docs/development/testing.md)), which includes the source checks
   (`doc-links`, `style-ratchet`, `format-check`, `licensing-check`). Report
   what ran, what skipped and what failed.
+
+## Unit portraits
+
+For build-menu art, start with the [portrait guide and review queue](docs/unit-portraits/README.md).
+Check the original portrait and model together. Use the deployed pose for ARMSOLAR. Keep private
+reference sheets outside Git.
