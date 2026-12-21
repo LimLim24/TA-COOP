@@ -241,7 +241,80 @@ class Looks(unittest.TestCase):
         # Each character is found in its font's sheet by its code.
         left, width, height, _, _ = places["fonts"]["big"]["glyphs"][str(ord("A"))]
         self.assertEqual((width, height), (6, 10))
-        self.assertEqual(left, (ord("A") - 32) * 6)
+        # A clear column follows each character in the sheet.
+        self.assertEqual(left, (ord("A") - 32) * 7)
+        self.assertEqual(places["scale"], 1)
+        self.assertEqual(places["slot"], list(game_look.PAGE_SLOT_FRAME))
+
+    def test_the_page_is_drawn_finer_from_larger_pictures(self):
+        import json
+
+        files = game_files()
+        (self.folder / "totala1.hpi").write_bytes(make_archive(files))
+        plain = game_look.page_art(self.folder)
+        # The names the game gives the larger pictures of the menu and the
+        # three button faces, reckoned from the art itself.
+        menu = game_look.read_pcx(files[game_look.TITLE])
+        colours = game_look._colours(files[game_look.COLOURS])
+        faces = game_look.read_gaf(files[game_look.GADGETS])["buttons0"][12:15]
+        names = [game_look.art_key(1, menu.width, menu.height, menu.data)]
+        for width, height, _, _, _, pixels in faces:
+            names.append(
+                game_look.art_key(
+                    2,
+                    width,
+                    height,
+                    b"".join(bytes(colours[p]) + b"\xff" for p in pixels),
+                )
+            )
+        self.assertRegex(names[0], r"^[0-9a-f]{16}\.png$")
+        inside = {
+            game_look.LARGER_INSIDE + name: b"larger " + name.encode() for name in names
+        }
+
+        # With any of them missing the page stays as it was.
+        other = self.folder / "other"
+        other.mkdir()
+        partial = {game_look.LARGER_INSIDE + names[0]: b"the menu alone"}
+        (other / "part.ufo").write_bytes(make_archive(partial))
+        self.assertEqual(game_look.page_art(self.folder, [other / "part.ufo"]), plain)
+        self.assertEqual(
+            game_look.page_art(self.folder, [other / "missing.ufo"]), plain
+        )
+
+        (other / "all.ufo").write_bytes(make_archive(inside))
+        art = game_look.page_art(
+            self.folder, [other / "missing.ufo", other / "all.ufo"]
+        )
+        self.assertEqual(art["menu.png"], b"larger " + names[0].encode())
+        for face in range(3):
+            self.assertEqual(
+                art[f"button{face}.png"], b"larger " + names[face + 1].encode()
+            )
+        places = json.loads(art["look.json"])
+        self.assertEqual(places["scale"], game_look.PAGE_LARGER)
+        # The fonts' sheets are that many times the size; the places stay in
+        # the font's own pixels.
+        size = lambda body: struct.unpack(">II", body[16:24])
+        plain_width, plain_height = size(plain["big.png"])
+        self.assertEqual(size(art["big.png"]), (plain_width * 4, plain_height * 4))
+        self.assertEqual(places["fonts"], json.loads(plain["look.json"])["fonts"])
+
+    def test_enlarging_rounds_the_steps_of_a_slant(self):
+        # A slant of two pixels: each step's inner corner is filled, its
+        # outer corner cut, and a pixel with no slant beside it is four.
+        ink, clear = b"\x05\x06\x07\xff", b"\0\0\0\0"
+        width, height, pixels = game_look._enlarged(2, 2, ink + clear + ink + ink, 2)
+        self.assertEqual((width, height), (4, 4))
+        cell = lambda x, y: pixels[(y * 4 + x) * 4 :][:4]
+        self.assertEqual(cell(0, 0), ink)
+        self.assertEqual(cell(2, 0), clear)
+        self.assertEqual(cell(2, 1), ink)  # the inner corner
+        self.assertEqual(cell(3, 1), clear)
+        self.assertEqual(cell(3, 3), ink)
+        # A clear pixel is one value whatever colour lay under it.
+        _, _, same = game_look._enlarged(1, 1, b"\x09\x09\x09\0", 4)
+        self.assertEqual(same, clear * 16)
 
     def test_a_folder_without_the_art_gives_the_page_none(self):
         self.assertIsNone(game_look.page_art(self.folder))

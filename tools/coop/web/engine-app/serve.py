@@ -355,7 +355,7 @@ def make_server(site, port, game_dir=None, access=None, extras=()):
         offered=game_files(game_dir, extras),
         network=page_network.Relay(),
         access=access,
-        look=game_look.page_art(game_dir) if game_dir else None,
+        look=game_look.page_art(game_dir, extras) if game_dir else None,
     )
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
