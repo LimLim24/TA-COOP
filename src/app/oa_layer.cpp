@@ -1293,7 +1293,8 @@ struct Runtime::SettingsScreen final : LayerScreen {
         if (dialog == nullptr)
             return LayerAnswer::close;
         if (in_match_) {
-            if (runtime_.screen_ != Screen::match || !runtime_.ingame_menu_column_shown()) {
+            if (runtime_.screen_ != Screen::match ||
+                (!runtime_.match_preferences_open() && !runtime_.ingame_menu_column_shown())) {
                 // OK always closes the dialog; a failed save is reported
                 // where it happens.
                 ++revision_;
@@ -1301,7 +1302,7 @@ struct Runtime::SettingsScreen final : LayerScreen {
                     runtime_.take_engine_settings_action(settings::DialogAction::accepted);
                 return LayerAnswer::close;
             }
-        } else if (runtime_.screen_ != Screen::main_menu) {
+        } else if (runtime_.screen_ != Screen::main_menu && runtime_.screen_ != Screen::options) {
             // Cancel always closes an open dialog.
             std::ignore = runtime_.take_engine_settings_action(settings::DialogAction::cancelled);
             return LayerAnswer::close;
@@ -4924,7 +4925,7 @@ void OaLayer::present_front_end(const SDL_FRect& area) {
 }
 
 bool OaLayer::match_button_shown(Runtime& runtime) {
-    return runtime.ingame_menu_column_shown() && runtime.engine_settings_fonts() != nullptr;
+    return runtime.match_preferences_open() && runtime.engine_settings_fonts() != nullptr;
 }
 
 bool OaLayer::match_fits_safe_area(const Runtime& runtime) {
@@ -4999,40 +5000,100 @@ OaLayer::match_button_rect(const layout::MatchLayout& match_layout, bool fit) no
 LayerDrawing OaLayer::match_button_face(
     const artless::ScreenResources* resources, settings::ButtonLook look, bool darkened
 ) {
-    // In the in-game menu's own art: the game's button plate, the OA stamp
-    // that marks a part 3.1c does not have, and the menu's caption font.
+    // Render OA Settings as a normal TA brushed-steel button box inside Options
+    // (PREFS.GUI), matching SOUND / MUSIC / INTERFACE / VISUALS / OK / Cancel
+    // with bright golden-yellow caption text and no extra icon badge.
     const artless::SourceRect rect{0, 0, match_button_source_width, match_button_source_height};
     artless::RoomArt art;
     art.resources = resources;
     if (resources != nullptr)
         art.palette = artless::room_palette(*resources);
     artless::RoomCanvas canvas = artless::room_canvas(rect, nullptr);
-    const artless::SourceRect stamp = artless::room_stamp_rect(rect);
     const std::string caption =
         artless::room_text(oa::data::languages::interface_text(kMatchButtonWords));
+    const bool pressed = look == settings::ButtonLook::pressed;
+    const bool hovered = look == settings::ButtonLook::hovered;
+
     artless::RoomButtonLook button;
     button.rect = rect;
     button.caption = caption;
-    button.inset_left = stamp.x - rect.x + stamp.width + 2;
-    button.condition = look == settings::ButtonLook::pressed ? artless::ButtonCondition::pressed
-                                                             : artless::ButtonCondition::normal;
+    button.condition = pressed ? artless::ButtonCondition::pressed : artless::ButtonCondition::normal;
     button.narrower_font = true;
     artless::draw_room_button(canvas, art, button);
-    artless::draw_room_stamp(canvas, art, stamp, room_stamp_icon());
-    // Its pixels, and clear where no part of it is drawn.
+
     std::vector<uint8_t> rgba;
     artless::room_canvas_rgba(canvas, rgba);
+    const int32_t w = rect.width;
+    const int32_t h = rect.height;
     LayerDrawing face;
-    face.picture.width = static_cast<uint32_t>(rect.width);
-    face.picture.height = static_cast<uint32_t>(rect.height);
-    const std::size_t pixels = static_cast<std::size_t>(rect.width) * rect.height;
+    face.picture.width = static_cast<uint32_t>(w);
+    face.picture.height = static_cast<uint32_t>(h);
+    const std::size_t pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
     face.picture.rgb.resize(pixels * 3U);
-    face.opacity.resize(pixels);
-    for (std::size_t pixel = 0; pixel < pixels && pixel * 4U + 3U < rgba.size(); ++pixel) {
-        face.picture.rgb[pixel * 3U] = rgba[pixel * 4U];
-        face.picture.rgb[pixel * 3U + 1U] = rgba[pixel * 4U + 1U];
-        face.picture.rgb[pixel * 3U + 2U] = rgba[pixel * 4U + 2U];
-        face.opacity[pixel] = rgba[pixel * 4U + 3U];
+    face.opacity.assign(pixels, 255);
+
+    const auto clamp_u8 = [](double v) noexcept -> uint8_t {
+        if (v <= 0.0)
+            return 0;
+        if (v >= 255.0)
+            return 255;
+        return static_cast<uint8_t>(std::lround(v));
+    };
+
+    for (int32_t y = 0; y < h; ++y) {
+        const double t = h > 1 ? static_cast<double>(y) / static_cast<double>(h - 1) : 0.0;
+        const double lift = pressed ? 16.0 : (hovered ? 10.0 : 0.0);
+        const double base_r = (108.0 + lift) * (1.0 - t) + (60.0 + lift * 0.6) * t;
+        const double base_g = (112.0 + lift) * (1.0 - t) + (64.0 + lift * 0.6) * t;
+        const double base_b = (118.0 + lift) * (1.0 - t) + (70.0 + lift * 0.6) * t;
+        for (int32_t x = 0; x < w; ++x) {
+            const std::size_t idx = static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                    static_cast<std::size_t>(x);
+            double r = base_r;
+            double g = base_g;
+            double b = base_b;
+
+            // Recessed outer slot + crisp 3D steel bevel matching remastered buttons.
+            if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
+                r = 14.0; g = 17.0; b = 21.0;
+            } else if (x == 1 || y == 1) {
+                if (pressed) {
+                    r = 24.0; g = 27.0; b = 31.0;
+                } else {
+                    r = 186.0; g = 192.0; b = 198.0;
+                }
+            } else if (x == w - 2 || y == h - 2) {
+                if (pressed) {
+                    r = 174.0; g = 180.0; b = 186.0;
+                } else {
+                    r = 26.0; g = 29.0; b = 33.0;
+                }
+            } else if (idx * 4U + 3U < rgba.size() && rgba[idx * 4U + 3U] != 0) {
+                // Keep the rendered caption glyph pixels and brighten them to match
+                // the golden-yellow menu text palette.
+                const uint8_t sr = rgba[idx * 4U + 0];
+                const uint8_t sg = rgba[idx * 4U + 1];
+                const uint8_t sb = rgba[idx * 4U + 2];
+                const uint8_t mx = std::max({sr, sg, sb});
+                const uint8_t mn = std::min({sr, sg, sb});
+                if (mx >= 90 && (mx - mn) >= 18 && sr >= sb) {
+                    const double gt = std::clamp(
+                        (static_cast<double>(y) - 8.0) / static_cast<double>(std::max(1, h - 16)),
+                        0.0,
+                        1.0
+                    );
+                    r = 255.0 * (1.0 - gt) + 216.0 * gt;
+                    g = 248.0 * (1.0 - gt) + 186.0 * gt;
+                    b = 186.0 * (1.0 - gt) + 88.0 * gt;
+                } else if (mx <= 34) {
+                    r = 12.0; g = 14.0; b = 16.0;
+                }
+            }
+
+            face.picture.rgb[idx * 3U + 0] = clamp_u8(r);
+            face.picture.rgb[idx * 3U + 1] = clamp_u8(g);
+            face.picture.rgb[idx * 3U + 2] = clamp_u8(b);
+        }
     }
     if (darkened)
         artless::blend_source_rect(
@@ -5085,9 +5146,10 @@ bool OaLayer::refresh_match() {
     look.height = laid_out.height;
     look.scale = laid_out.scale;
     look.button = {button_at.x, button_at.y, button_at.width, button_at.height};
-    // The layer shows while the in-game menu's column shows, the button in it.
+    // The layer shows while the in-game Options panel (PREFS.GUI) shows, with
+    // OA Settings in the standard slot between VISUALS and OK.
     look.button_shown = fonts != nullptr && runtime_.screen_ == Screen::match &&
-                        runtime_.ingame_menu_column_shown();
+                        runtime_.match_preferences_open();
     look.button_look = static_cast<uint8_t>(
         button_pressed_ && button_hovered_ ? settings::ButtonLook::pressed
         : button_hovered_                  ? settings::ButtonLook::hovered

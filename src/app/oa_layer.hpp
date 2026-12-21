@@ -663,17 +663,16 @@ automation_kind(const oa::ui::kit::AutomationEntry& entry) noexcept;
 class OaLayer {
   public:
 
-    /// The in-game OA Settings button's left column in the in-game menu's
-    /// column, in source pixels: Resume's left edge.
-    static constexpr int32_t match_button_source_x = 14;
-    /// The in-game OA Settings button's top row in the in-game menu's
-    /// column, in source pixels: under Resume, clear of its frame.
-    static constexpr int32_t match_button_source_y = 455;
-    /// The in-game OA Settings button's width, in source pixels: Resume's.
+    /// The in-game OA Settings button's left column inside the in-game Options
+    /// column (PREFS.GUI), in source pixels: aligned with SOUND/VISUALS/OK.
+    static constexpr int32_t match_button_source_x = 13;
+    /// The in-game OA Settings button's top row inside PREFS.GUI (126 + 192),
+    /// in the standard 42-pixel slot between VISUALS and OK.
+    static constexpr int32_t match_button_source_y = 318;
+    /// The in-game OA Settings button's width, in source pixels: standard PREFS button.
     static constexpr int32_t match_button_source_width = 96;
-    /// The in-game OA Settings button's height, in source pixels: what the
-    /// column leaves under Resume.
-    static constexpr int32_t match_button_source_height = 24;
+    /// The in-game OA Settings button's height, in source pixels: standard PREFS button.
+    static constexpr int32_t match_button_source_height = 31;
 
     /// Makes an empty layer.
     ///
