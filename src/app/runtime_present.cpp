@@ -1867,6 +1867,79 @@ void Runtime::release_hud_large_texture() noexcept {
 
 namespace {
 
+/// Smooths the two-tone rules across the brushed metal of the double-size
+/// buttons once, before caching. The HUD has lettering and lamps on the
+/// face itself, so only the exposed metal takes the neighbouring colours.
+void smooth_button_face(renderer::LargeArt& art) {
+    const uint32_t width = art.width;
+    const uint32_t height = art.height;
+    const bool menu =
+        (height == 40 && (width == 160 || width == 192 || width == 224 || width == 240 ||
+                          width == 642)) ||
+        (height == 62 && width == 192);
+    const bool hud = (height == 60 && (width == 108 || width == 110)) ||
+                     (height == 42 && (width == 226 || width == 228)) ||
+                     (height == 36 && width == 116);
+    if ((!menu && !hud) || art.channels != 4)
+        return;
+    const auto pixel = [&](uint32_t x, uint32_t y) {
+        return art.pixels.data() + (y * width + x) * 4U;
+    };
+    constexpr uint32_t sample = 8;
+    constexpr uint8_t rim = 14;
+    constexpr uint8_t menu_edge = 24;
+    if (*pixel(0, sample) != rim || (menu && *pixel(1, sample) != menu_edge))
+        return;
+
+    constexpr uint8_t raised = 162;
+    constexpr uint8_t disabled = 63;
+    constexpr uint8_t pressed = 23;
+    const uint8_t edge = *pixel(1, sample);
+    if (hud && edge != raised && edge != disabled && edge != pressed)
+        return;
+
+    // Pressing a menu button shifts the two rows down one pixel.
+    uint32_t row = height == 62 ? 24U : height * 3U / 8U;
+    constexpr int menu_contrast = 60;
+    constexpr int hud_contrast = 22;
+    const auto contrast = [&](uint32_t y) {
+        return *pixel(sample, y + 1) - *pixel(sample, y);
+    };
+    if (menu && contrast(row) < menu_contrast)
+        ++row;
+    if (contrast(row) < (menu ? menu_contrast : hud_contrast))
+        return;
+
+    if (menu) {
+        // The vertical pair sits between identical stretches of the face.
+        // On controls with lamps it lies just to the left of their panel.
+        uint32_t x = width / 2;
+        while (x < width - sample && *pixel(x + 1, sample) - *pixel(x, sample) < menu_contrast)
+            ++x;
+        if (x == width - sample)
+            return;
+        for (uint32_t y = 0; y < height; ++y) {
+            if (std::memcmp(pixel(x - 1, y), pixel(x + 2, y), 4) != 0)
+                return;
+        }
+        for (uint32_t y = 0; y < height; ++y) {
+            std::memcpy(pixel(x, y), pixel(x - 1, y), 4);
+            std::memcpy(pixel(x + 1, y), pixel(x - 1, y), 4);
+        }
+    }
+
+    for (uint32_t y : {row, row + 1}) {
+        const uint32_t neighbour = y == row ? row - 1 : row + 2;
+        const uint32_t inset = menu ? 5U : 4U;
+        std::array<uint8_t, 4> metal{};
+        std::memcpy(metal.data(), pixel(sample, y), metal.size());
+        for (uint32_t x = inset; x < width - inset; ++x) {
+            if ((menu && x == inset) || std::memcmp(pixel(x, y), metal.data(), 4) == 0)
+                std::memcpy(pixel(x, y), pixel(sample, neighbour), 4);
+        }
+    }
+}
+
 [[nodiscard]] double catmull_rom_weight(double t) noexcept {
     const double a = std::abs(t);
     if (a < 1.0)
@@ -2093,6 +2166,8 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
         // A picture that cannot be read is a picture the game does not hold.
         art.reset();
     }
+    if (art && large_art_scale_ == 2)
+        smooth_button_face(*art);
     if (!art && large_art_scale_ >= 2)
         art = remaster_unit_portrait(op, large_art_scale_);
     const std::size_t bytes = art ? art->pixels.size() : 0;
