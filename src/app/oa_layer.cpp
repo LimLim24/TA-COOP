@@ -5017,7 +5017,8 @@ LayerDrawing OaLayer::match_button_face(
     artless::RoomButtonLook button;
     button.rect = rect;
     button.caption = caption;
-    button.condition = pressed ? artless::ButtonCondition::pressed : artless::ButtonCondition::normal;
+    button.condition =
+        pressed ? artless::ButtonCondition::pressed : artless::ButtonCondition::normal;
     button.narrower_font = true;
     artless::draw_room_button(canvas, art, button);
 
@@ -5055,18 +5056,28 @@ LayerDrawing OaLayer::match_button_face(
 
             // Recessed outer slot + crisp 3D steel bevel matching remastered buttons.
             if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
-                r = 14.0; g = 17.0; b = 21.0;
+                r = 14.0;
+                g = 17.0;
+                b = 21.0;
             } else if (x == 1 || y == 1) {
                 if (pressed) {
-                    r = 24.0; g = 27.0; b = 31.0;
+                    r = 24.0;
+                    g = 27.0;
+                    b = 31.0;
                 } else {
-                    r = 186.0; g = 192.0; b = 198.0;
+                    r = 186.0;
+                    g = 192.0;
+                    b = 198.0;
                 }
             } else if (x == w - 2 || y == h - 2) {
                 if (pressed) {
-                    r = 174.0; g = 180.0; b = 186.0;
+                    r = 174.0;
+                    g = 180.0;
+                    b = 186.0;
                 } else {
-                    r = 26.0; g = 29.0; b = 33.0;
+                    r = 26.0;
+                    g = 29.0;
+                    b = 33.0;
                 }
             } else if (idx * 4U + 3U < rgba.size() && rgba[idx * 4U + 3U] != 0) {
                 // Keep the rendered caption glyph pixels and brighten them to match
@@ -5086,7 +5097,9 @@ LayerDrawing OaLayer::match_button_face(
                     g = 248.0 * (1.0 - gt) + 186.0 * gt;
                     b = 186.0 * (1.0 - gt) + 88.0 * gt;
                 } else if (mx <= 34) {
-                    r = 12.0; g = 14.0; b = 16.0;
+                    r = 12.0;
+                    g = 14.0;
+                    b = 16.0;
                 }
             }
 
@@ -5148,8 +5161,8 @@ bool OaLayer::refresh_match() {
     look.button = {button_at.x, button_at.y, button_at.width, button_at.height};
     // The layer shows while the in-game Options panel (PREFS.GUI) shows, with
     // OA Settings in the standard slot between VISUALS and OK.
-    look.button_shown = fonts != nullptr && runtime_.screen_ == Screen::match &&
-                        runtime_.match_preferences_open();
+    look.button_shown =
+        fonts != nullptr && runtime_.screen_ == Screen::match && runtime_.match_preferences_open();
     look.button_look = static_cast<uint8_t>(
         button_pressed_ && button_hovered_ ? settings::ButtonLook::pressed
         : button_hovered_                  ? settings::ButtonLook::hovered

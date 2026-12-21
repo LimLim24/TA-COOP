@@ -599,7 +599,12 @@ void Runtime::enter_single_player_panel() {
     offers.saved_games = offers_saved_games();
     offers.any_mission = offers_any_mission();
     offers.skirmish = offers_skirmish();
-    offers.campaigns = side_has_campaign(0) || side_has_campaign(1);
+    // A campaign is offered only with its missions' briefings among the
+    // game's files. A copy of the game without them (the browser game keeps
+    // the campaign's archives out unless the player asks for them) lists a
+    // campaign by its name alone, with no mission to start.
+    offers.campaigns = (side_has_campaign(0) || side_has_campaign(1)) &&
+                       asset_count(&assets_, "camps\\briefs\\*.txt") > 0;
     oa::ui::frontend::apply_single_player_offers(offers_panel, offers);
     for (const std::string_view entry_name : {"LoadGame", "AnyMsn", "Skirmish", "NewCamp"}) {
         const auto found = oa::ui::frontend::panel_find(offers_panel, entry_name);

@@ -241,7 +241,8 @@ function rememberParts(choice) {
   } catch {}
 }
 
-// Asks what the player will play, with what each answer downloads.
+// Asks what the player will play. Each answer's button says what it
+// downloads; the game's look draws them in the menu's own slots.
 function askParts(missing, partOf) {
   const of = (...parts) =>
     megabytes(missing.filter((file) => parts.includes(partOf(file))));
@@ -251,14 +252,16 @@ function askParts(missing, partOf) {
     $("partsbattles").textContent = `Battles only (${of("game") + extra} MB)`;
     $("partsall").textContent =
       `Battles and campaign (${of("game", "campaign") + extra} MB)`;
+    $("partsbattles").dataset.size = `${of("game") + extra} MB`;
+    $("partsall").dataset.size = `${of("game", "campaign") + extra} MB`;
   };
   $("partsmusictext").textContent = `Music too (${music} MB)`;
-  $("partsmusic").parentElement.hidden = music === 0;
+  $("partsmusicrow").hidden = music === 0;
   $("partsall").hidden = of("campaign") === 0;
   $("partsmusic").onchange = label;
   label();
   panel("parts");
-  show("Choose what to download.");
+  show("What will you play?");
   return new Promise((resolve) => {
     const answer = (campaign) => () => {
       const choice = { campaign, music: $("partsmusic").checked };
@@ -1325,11 +1328,43 @@ $("rest").addEventListener("click", async () => {
         write("small", places.width - 8 - widthOf("small", rest), 22, rest);
       }
     }
+    if (shown("parts")) {
+      // What will be played: an answer in each of the top slots, what it
+      // downloads under it, and the music beside them.
+      const sized = (slot, id, caption) => {
+        button(slot, id, caption, false);
+        const [x, y] = places.slots[slot];
+        const size = $(id).dataset.size || "";
+        write(
+          "small",
+          x + Math.floor((buttonWidth - widthOf("small", size)) / 2),
+          y - 13,
+          size,
+        );
+      };
+      sized(0, "partsbattles", "BATTLES");
+      if (shown("partsall")) sized(1, "partsall", "+ CAMPAIGN");
+      if (shown("partsmusicrow"))
+        button(
+          3,
+          "partsmusicrow",
+          $("partsmusic").checked ? "MUSIC ON" : "MUSIC OFF",
+          false,
+        );
+    }
     const state = plain(status.textContent);
     write("small", places.width - 8 - widthOf("small", state), 469, state);
   };
 
-  for (const id of ["play", "host", "join", "fullscreenrow"]) {
+  for (const id of [
+    "play",
+    "host",
+    "join",
+    "fullscreenrow",
+    "partsbattles",
+    "partsall",
+    "partsmusicrow",
+  ]) {
     $(id).addEventListener("pointerdown", () => {
       held = id;
       draw();

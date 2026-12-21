@@ -206,13 +206,13 @@ SPDX-License-Identifier: GPL-3.0-only
         width: 40%;
       }
       body.game-look #unsupported,
-      body.game-look #parts:not([hidden]),
       body.game-look #choose:not([hidden]) {
         position: absolute;
         left: 50%;
         top: 62%;
         transform: translate(-50%, -50%);
       }
+      body.game-look #parts:not([hidden]),
       body.game-look #ready:not([hidden]) {
         display: block;
         position: absolute;
@@ -224,6 +224,7 @@ SPDX-License-Identifier: GPL-3.0-only
         box-shadow: none;
         opacity: 0;
       }
+      body.game-look #parts > *,
       body.game-look #ready > * {
         position: absolute;
         margin: 0;
@@ -234,18 +235,24 @@ SPDX-License-Identifier: GPL-3.0-only
         max-width: none;
       }
       body.game-look #play,
+      body.game-look #partsbattles,
       body.game-look #join {
         left: 21.72%;
       }
       body.game-look #host,
+      body.game-look #partsall,
+      body.game-look #partsmusicrow,
       body.game-look #fullscreenrow {
         left: 64.06%;
       }
       body.game-look #play,
+      body.game-look #partsbattles,
+      body.game-look #partsall,
       body.game-look #host {
         top: 82.08%;
       }
       body.game-look #join,
+      body.game-look #partsmusicrow,
       body.game-look #fullscreenrow {
         top: 89.79%;
       }
@@ -267,6 +274,7 @@ SPDX-License-Identifier: GPL-3.0-only
         width: 39%;
         height: 3.4%;
       }
+      body.game-look #parts input,
       body.game-look #ready label,
       body.game-look #ready input,
       body.game-look #restrow button,
@@ -325,23 +333,12 @@ SPDX-License-Identifier: GPL-3.0-only
         </p>
       </div>
       <div id="parts" class="panel" hidden>
-        <p>
-          What will you play? The game's files are copied into this browser
-          once; leaving the campaign out makes that much quicker. You can get
-          the rest later.
-        </p>
-        <p style="margin-top: 14px">
-          <button id="partsbattles" class="button">Battles only</button>
-        </p>
-        <p style="margin-top: 10px">
-          <button id="partsall" class="button">Battles and campaign</button>
-        </p>
-        <p class="small" style="margin-top: 12px">
-          <label
-            ><input id="partsmusic" type="checkbox" checked />
-            <span id="partsmusictext">Music too</span></label
-          >
-        </p>
+        <button id="partsbattles" class="button">Battles only</button>
+        <button id="partsall" class="button">Battles and campaign</button>
+        <label id="partsmusicrow" class="small"
+          ><input id="partsmusic" type="checkbox" checked />
+          <span id="partsmusictext">Music too</span></label
+        >
       </div>
       <div id="ready" class="panel" hidden>
         <p id="seat" hidden>

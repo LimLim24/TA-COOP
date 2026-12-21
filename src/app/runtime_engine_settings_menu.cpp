@@ -902,10 +902,9 @@ void Runtime::register_engine_settings_button() {
 void Runtime::open_engine_settings_from_menu() {
     // Nothing opens over a message box, over a frame a package owns, or a
     // second time.
-    if ((screen_ != Screen::options && screen_ != Screen::main_menu) ||
-        frame_owned_by_package() || oa::ui::frontend_dialogs::dialog_count() != 0 ||
-        engine_settings_dialog() != nullptr || saves_notice_shown() ||
-        engine_settings_fonts() == nullptr)
+    if ((screen_ != Screen::options && screen_ != Screen::main_menu) || frame_owned_by_package() ||
+        oa::ui::frontend_dialogs::dialog_count() != 0 || engine_settings_dialog() != nullptr ||
+        saves_notice_shown() || engine_settings_fonts() == nullptr)
         return;
     // The dialog is drawn and fed from engine_settings_dialog(), as the OA
     // layer's settings screen, over every other screen of the layer. A
