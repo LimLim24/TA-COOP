@@ -1061,19 +1061,56 @@ $("forget").addEventListener("click", forget);
         image.onerror = reject;
         image.src = `look/${name}`;
       });
-    const [menu, slot, buttons, big, small] = await Promise.all(
-      ["menu.png", "slot.png", "buttons.png", "big.png", "small.png"].map(
-        picture,
-      ),
+    // With larger pictures of the art (look.json's scale), each button face
+    // is a picture of its own and the slot is cut from the menu's.
+    const fine = places.scale > 1;
+    const [menu, big, small, ...rest] = await Promise.all(
+      [
+        "menu.png",
+        "big.png",
+        "small.png",
+        ...(fine
+          ? ["button0.png", "button1.png", "button2.png"]
+          : ["slot.png", "buttons.png"]),
+      ].map(picture),
     );
-    art = { menu, slot, buttons, big, small };
+    art = fine
+      ? { menu, big, small, faces: rest }
+      : { menu, big, small, slot: rest[0], buttons: rest[1] };
   } catch {
     return;
   }
+  // The pictures are `scale` times the menu's 640 by 480, and so is the
+  // canvas; everything below is placed in the menu's own pixels.
+  const scale = places.scale > 1 ? places.scale : 1;
   const look = $("look");
+  look.width = places.width * scale;
+  look.height = places.height * scale;
   const pen = look.getContext("2d");
-  pen.imageSmoothingEnabled = false;
+  pen.scale(scale, scale);
+  // Finer pictures are smoothed to the window's size; the game's own
+  // pixels are kept as they are.
+  pen.imageSmoothingEnabled = scale > 1;
+  pen.imageSmoothingQuality = "high";
+  if (scale > 1) look.style.imageRendering = "auto";
   document.body.classList.add("game-look");
+  // Draws a part of a picture, given and placed in the menu's own pixels.
+  const stamp = (image, left, top, width, height, x, y) =>
+    pen.drawImage(
+      image,
+      left * scale,
+      top * scale,
+      width * scale,
+      height * scale,
+      x,
+      y,
+      width,
+      height,
+    );
+  const [slotLeft, slotTop, slotRight, slotBottom] = places.slot || [
+    0, 0, 0, 0,
+  ];
+  const slotWidth = art.slot ? art.slot.width : slotRight - slotLeft;
 
   // The game's fonts have Latin-1 alone; what they lack becomes plain.
   const plain = (text) =>
@@ -1093,7 +1130,7 @@ $("forget").addEventListener("click", forget);
     for (const character of text) {
       const [left, width, height, originX, originY] = glyph(font, character);
       if (width && character !== " ")
-        pen.drawImage(
+        stamp(
           art[font],
           left,
           0,
@@ -1101,8 +1138,6 @@ $("forget").addEventListener("click", forget);
           height,
           x - originX,
           y + baseline - originY,
-          width,
-          height,
         );
       x += width + gap;
     }
@@ -1115,17 +1150,18 @@ $("forget").addEventListener("click", forget);
   const button = (slot, id, caption, greyed) => {
     const [x, y] = places.slots[slot];
     const face = greyed ? 2 : held === id ? 1 : 0;
-    pen.drawImage(
-      art.buttons,
-      0,
-      face * buttonHeight,
-      buttonWidth,
-      buttonHeight,
-      x,
-      y,
-      buttonWidth,
-      buttonHeight,
-    );
+    if (art.faces)
+      pen.drawImage(art.faces[face], x, y, buttonWidth, buttonHeight);
+    else
+      stamp(
+        art.buttons,
+        0,
+        face * buttonHeight,
+        buttonWidth,
+        buttonHeight,
+        x,
+        y,
+      );
     const gap = widthOf("big", caption, 1) <= buttonWidth - 10 ? 1 : 0;
     const down = face === 1 ? 1 : 0;
     // A greyed button's caption is dimmed with it.
@@ -1141,7 +1177,7 @@ $("forget").addEventListener("click", forget);
   };
 
   const draw = () => {
-    pen.drawImage(art.menu, 0, 0);
+    pen.drawImage(art.menu, 0, 0, places.width, places.height);
     const shown = (id) => !$(id).hidden;
     if (shown("ready")) {
       button(
@@ -1160,11 +1196,21 @@ $("forget").addEventListener("click", forget);
       );
       if (shown("seat")) {
         const [x, y] = places.name;
-        pen.drawImage(art.slot, x, y);
+        if (art.slot) pen.drawImage(art.slot, x, y);
+        else
+          stamp(
+            art.menu,
+            slotLeft,
+            slotTop,
+            slotRight - slotLeft,
+            slotBottom - slotTop,
+            x,
+            y,
+          );
         const label = "Your Name";
         write(
           "small",
-          x + Math.floor((art.slot.width - widthOf("small", label, 2)) / 2),
+          x + Math.floor((slotWidth - widthOf("small", label, 2)) / 2),
           y - 13,
           label,
           2,
@@ -1178,7 +1224,7 @@ $("forget").addEventListener("click", forget);
           "big",
           x +
             Math.floor(
-              (art.slot.width - widthOf("big", plain($("name").value))) / 2,
+              (slotWidth - widthOf("big", plain($("name").value))) / 2,
             ),
           y + 12,
           name,

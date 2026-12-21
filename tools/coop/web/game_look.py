@@ -649,14 +649,110 @@ def _opaque(picture):
     return out
 
 
-def _sheet(lettering):
+def _twice(width, height, cells):
+    """A picture twice the size, the steps of its slanted edges rounded.
+
+    `cells` is one value a pixel. Each pixel becomes four; a corner of the
+    four takes a neighbour's value where the two neighbours on its sides are
+    the same and the other two differ from them (the Scale2x rule, as the
+    game itself enlarges lettering).
+    """
+    out = [0] * (width * height * 4)
+    wide = width * 2
+    for y in range(height):
+        above = (y - 1 if y else y) * width
+        below = (y + 1 if y + 1 < height else y) * width
+        row = y * width
+        for x in range(width):
+            here = cells[row + x]
+            up = cells[above + x]
+            down = cells[below + x]
+            left = cells[row + (x - 1 if x else x)]
+            right = cells[row + (x + 1 if x + 1 < width else x)]
+            at = y * 2 * wide + x * 2
+            if up != down and left != right:
+                out[at] = left if left == up else here
+                out[at + 1] = right if up == right else here
+                out[at + wide] = left if left == down else here
+                out[at + wide + 1] = right if down == right else here
+            else:
+                out[at] = out[at + 1] = out[at + wide] = out[at + wide + 1] = here
+    return out
+
+
+def _enlarged(width, height, pixels, times):
+    """Bytes of red, green, blue and alpha made 2 or 4 times larger, edges rounded.
+
+    Returns (width, height, bytes) of the larger picture.
+    """
+    cells = [
+        (
+            int.from_bytes(pixels[at : at + 4], "little")
+            if pixels[at + 3]
+            else 0  # one value for every clear pixel, whatever lies under it
+        )
+        for at in range(0, width * height * 4, 4)
+    ]
+    while times > 1:
+        cells = _twice(width, height, cells)
+        width, height, times = width * 2, height * 2, times // 2
+    return width, height, b"".join(cell.to_bytes(4, "little") for cell in cells)
+
+
+# How many times larger the larger pictures of the game's art are that the
+# page can be drawn from (src/ui/frontend-renderer/README.md, "A larger
+# frame"), and where an archive holds them.
+PAGE_LARGER = 4
+LARGER_INSIDE = "bitmaps/large/"
+
+
+def art_key(kind, width, height, pixels):
+    """The name the game gives the larger picture of a piece of its art.
+
+    `kind` is 1 for a picture of red, green and blue and 2 for a sprite of
+    those and alpha. The same reckoning as the engine's art_key and art_file,
+    without the folder.
+    """
+    key = 0xCBF29CE484222325
+    for byte in bytes([kind]) + struct.pack("<II", width, height) + bytes(pixels):
+        key = ((key ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"{key:016x}.png"
+
+
+def _larger_pictures(archives, names):
+    """The larger pictures of the names asked for, or None unless all are found.
+
+    `archives` are paths of game archives that may hold them; the first that
+    holds a name gives it.
+    """
+    found = {}
+    for path in archives:
+        try:
+            archive = Archive(path)
+        except (OSError, ValueError):
+            continue
+        try:
+            for name in names:
+                if name not in found and LARGER_INSIDE + name in archive.entries:
+                    found[name] = archive.read(LARGER_INSIDE + name)
+        except UNREADABLE:
+            pass
+        finally:
+            archive.close()
+    return found if len(found) == len(set(names)) else None
+
+
+def _sheet(lettering, larger=1):
     """A font's characters side by side as a PNG, and where each is in it.
 
     Returns the PNG and {"height", "baseline", "glyphs"}, glyphs mapping a
-    character's code to [left in the sheet, width, height, origin x, origin y].
+    character's code to [left in the sheet, width, height, origin x, origin y],
+    all in the font's own pixels. With `larger` 2 or 4 the PNG is that many
+    times the size, the steps of the characters' slanted edges rounded.
     """
     glyphs = {}
-    width = sum(glyph[0] for glyph in lettering.glyphs[32:256])
+    # A clear column after each character keeps them apart when enlarged.
+    width = sum(glyph[0] + 1 for glyph in lettering.glyphs[32:256] if glyph[0])
     height = max((glyph[1] for glyph in lettering.glyphs[32:256]), default=1) or 1
     pixels = bytearray(max(width, 1) * height * 4)
     left = 0
@@ -675,19 +771,29 @@ def _sheet(lettering):
                         at = (row * width + left + column) * 4
                         pixels[at : at + 3] = lettering.colours[colour]
                         pixels[at + 3] = 255
-        left += glyph_width
+        left += glyph_width + 1
+    if larger > 1:
+        width, height, pixels = _enlarged(max(width, 1), height, pixels, larger)
     return png(max(width, 1), height, pixels), dict(
         height=lettering.height, baseline=lettering.baseline, glyphs=glyphs
     )
 
 
-def page_art(folder):
+def page_art(folder, larger=()):
     """The art the game's page in the browser is drawn with, or None where the folder lacks it.
 
     A dictionary of file name to bytes: menu.png (the main menu), slot.png
     (one framed slot), buttons.png (a button raised, pressed and greyed, one
     under the other), big.png and small.png (the two fonts' characters), and
     look.json, which says where everything goes.
+
+    `larger` are paths of archives that may hold larger pictures of the
+    game's art. Where they hold the main menu's and the three button faces',
+    the page is drawn PAGE_LARGER times finer: menu.png is the larger menu,
+    button0.png, button1.png and button2.png the larger faces (raised,
+    pressed, greyed), the fonts are made larger here, and look.json's
+    "scale" says so. slot.png and buttons.png stay as they are, for a page
+    that knows no scale.
     """
     import json
 
@@ -710,10 +816,24 @@ def page_art(folder):
             )
         if len(buttons) != width * height * 4 * 3:
             return None
-        big, big_places = _sheet(Lettering(files[LETTERING], colours))
-        small, small_places = _sheet(Lettering(files[SMALL_LETTERING], colours))
+        menu_name = art_key(1, menu.width, menu.height, menu.data)
+        face_names = [
+            art_key(
+                2,
+                width,
+                height,
+                buttons[face * width * height * 4 :][: width * height * 4],
+            )
+            for face in range(3)
+        ]
+        large = _larger_pictures(larger, [menu_name, *face_names]) if larger else None
+        scale = PAGE_LARGER if large else 1
+        big, big_places = _sheet(Lettering(files[LETTERING], colours), scale)
+        small, small_places = _sheet(Lettering(files[SMALL_LETTERING], colours), scale)
         slot = menu.crop(*PAGE_SLOT_FRAME)
         places = dict(
+            scale=scale,
+            slot=list(PAGE_SLOT_FRAME),
             width=SOURCE_WIDTH,
             height=SOURCE_HEIGHT,
             slots=[list(slot_at) for slot_at in PAGE_SLOTS],
@@ -721,8 +841,16 @@ def page_art(folder):
             name=list(PAGE_NAME_AT),
             fonts=dict(big=big_places, small=small_places),
         )
+        extra = {}
+        if large:
+            extra = {f"button{face}.png": large[face_names[face]] for face in range(3)}
         return {
-            "menu.png": png(menu.width, menu.height, _opaque(menu)),
+            **extra,
+            "menu.png": (
+                large[menu_name]
+                if large
+                else png(menu.width, menu.height, _opaque(menu))
+            ),
             "slot.png": png(slot.width, slot.height, _opaque(slot)),
             "buttons.png": png(width, height * 3, buttons),
             "big.png": big,
