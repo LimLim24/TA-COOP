@@ -70,7 +70,7 @@ function show(text, fraction) {
   lastShown = logged;
 }
 function panel(name) {
-  for (const id of ["unsupported", "choose", "ready"])
+  for (const id of ["unsupported", "choose", "parts", "ready"])
     $(id).hidden = id !== name;
 }
 
@@ -180,9 +180,23 @@ async function keepOffered() {
   const kept = new Map(
     (await keptFiles()).map(([name, file]) => [name, file.size]),
   );
-  const wanted = offered.files.filter(
+  const missing = offered.files.filter(
     ({ name, size }) => kept.get(name) !== size && keptName(`x/${name}`),
   );
+  // The server says what each file is for (serve.py, game_parts). Every
+  // battle needs the game's own; the campaign and the music are the
+  // player's choice, asked once and remembered in this browser.
+  const partOf = (file) => file.part || "game";
+  let choice = partsChosen();
+  if (!choice && missing.some((file) => partOf(file) !== "game"))
+    choice = await askParts(missing, partOf);
+  choice = choice || { campaign: true, music: true };
+  const chosen = (file) =>
+    partOf(file) === "game" ||
+    (partOf(file) === "campaign" && choice.campaign) ||
+    (partOf(file) === "music" && choice.music);
+  const wanted = missing.filter(chosen);
+  leftOut = missing.filter((file) => !chosen(file));
   if (wanted.length === 0) return true;
   return keep(
     wanted.map(({ name, size }) => [
@@ -197,6 +211,64 @@ async function keepOffered() {
       },
     ]),
   );
+}
+
+// The offered files this player chose to leave out, and what the page says
+// of them: which parts they are and how large.
+let leftOut = [];
+const megabytes = (files) =>
+  Math.round(files.reduce((sum, file) => sum + file.size, 0) / 1048576);
+function restText() {
+  if (leftOut.length === 0) return "";
+  const parts = new Set(leftOut.map((file) => file.part));
+  const names = ["campaign", "music"].filter((part) => parts.has(part));
+  return `Download the ${names.join(" and ")} (${megabytes(leftOut)} MB)`;
+}
+
+// The player's remembered answer to what they will play, or null.
+const PARTS_KEY = "ta-coop-parts";
+function partsChosen() {
+  try {
+    const choice = JSON.parse(localStorage.getItem(PARTS_KEY));
+    return choice && typeof choice === "object" ? choice : null;
+  } catch {
+    return null;
+  }
+}
+function rememberParts(choice) {
+  try {
+    localStorage.setItem(PARTS_KEY, JSON.stringify(choice));
+  } catch {}
+}
+
+// Asks what the player will play, with what each answer downloads.
+function askParts(missing, partOf) {
+  const of = (...parts) =>
+    megabytes(missing.filter((file) => parts.includes(partOf(file))));
+  const music = of("music");
+  const label = () => {
+    const extra = $("partsmusic").checked ? music : 0;
+    $("partsbattles").textContent = `Battles only (${of("game") + extra} MB)`;
+    $("partsall").textContent =
+      `Battles and campaign (${of("game", "campaign") + extra} MB)`;
+  };
+  $("partsmusictext").textContent = `Music too (${music} MB)`;
+  $("partsmusic").parentElement.hidden = music === 0;
+  $("partsall").hidden = of("campaign") === 0;
+  $("partsmusic").onchange = label;
+  label();
+  panel("parts");
+  show("Choose what to download.");
+  return new Promise((resolve) => {
+    const answer = (campaign) => () => {
+      const choice = { campaign, music: $("partsmusic").checked };
+      rememberParts(choice);
+      panel(null);
+      resolve(choice);
+    };
+    $("partsbattles").onclick = answer(false);
+    $("partsall").onclick = answer(true);
+  });
 }
 
 async function forget() {
@@ -216,6 +288,8 @@ async function refresh() {
   const bytes = files.reduce((sum, [, file]) => sum + file.size, 0);
   panel("ready");
   for (const id of ["play", "host"]) $(id).disabled = false;
+  $("rest").textContent = restText();
+  $("restrow").hidden = leftOut.length === 0;
   show(
     `${archives.length} archives and ${files.length - archives.length} music tracks ` +
       `(${Math.round(bytes / 1048576)} MB) are kept in this browser.`,
@@ -1022,6 +1096,13 @@ $("join").addEventListener("click", () => {
   play();
 });
 $("forget").addEventListener("click", forget);
+// The parts left out before are downloaded after all.
+$("rest").addEventListener("click", async () => {
+  rememberParts({ campaign: true, music: true });
+  $("restrow").hidden = true;
+  await keepOffered();
+  await refresh();
+});
 
 (async () => {
   const problem = unsupported();
@@ -1239,6 +1320,10 @@ $("forget").addEventListener("click", forget);
       }
       const other = "Use a different game folder";
       write("small", places.width - 8 - widthOf("small", other), 6, other);
+      if (shown("restrow")) {
+        const rest = plain($("rest").textContent);
+        write("small", places.width - 8 - widthOf("small", rest), 22, rest);
+      }
     }
     const state = plain(status.textContent);
     write("small", places.width - 8 - widthOf("small", state), 469, state);

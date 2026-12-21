@@ -76,6 +76,70 @@ def game_files(folder, extras=()):
     return found
 
 
+# What an offered file is for, so that a player downloads only what they
+# will play: "game" (every battle needs it), "campaign" (missions, their
+# briefings and their pictures), "music", and "unused" (what the game never
+# reads: the installer's files and the map editor's pieces).
+UNUSED_FOLDERS = ("install/", "installres/", "sections/")
+MISSION = re.compile(rb"missionfile\s*=\s*([^;\r\n]+)", re.IGNORECASE)
+
+
+def game_parts(offered, extras=()):
+    """{kept name: part} for the files game_files found.
+
+    An archive is "unused" when all it holds is in the installer's or the map
+    editor's folders, and "campaign" when all it holds besides those is
+    briefings, the maps the campaigns name as their missions, and the
+    missions' pictures. Any
+    other archive, one that cannot be read, and every extra is "game": a
+    file is left out of a download only when it is known what it is.
+    """
+    extras = {Path(path).name.lower() for path in extras}
+    listed = {}
+    missions = set()
+    for name, path in offered.items():
+        if name.startswith("music/") or name in extras:
+            continue
+        try:
+            archive = game_look.Archive(path)
+        except (OSError, ValueError):
+            continue
+        try:
+            listed[name] = sorted(archive.entries)
+            for inside in listed[name]:
+                if inside.startswith("camps/") and inside.endswith(".tdf"):
+                    for mission in MISSION.findall(archive.read(inside)):
+                        mission = mission.decode("latin-1").strip().lower()
+                        missions.add(mission.rsplit(".", 1)[0])
+        except game_look.UNREADABLE:
+            # What could not be read through is not known: it stays "game".
+            listed.pop(name, None)
+        finally:
+            archive.close()
+
+    def part(name):
+        if name.startswith("music/"):
+            return "music"
+        inside = [entry for entry in listed.get(name, ()) if "/" in entry]
+        if not inside:
+            return "game"
+        if all(entry.startswith(UNUSED_FOLDERS) for entry in inside):
+            return "unused"
+        # What the game never reads does not make an archive anything else.
+        inside = [entry for entry in inside if not entry.startswith(UNUSED_FOLDERS)]
+        campaign = all(
+            entry.startswith(("camps/", "bitmaps/glamour/"))
+            or (
+                entry.startswith("maps/")
+                and entry[len("maps/") :].rsplit(".", 1)[0] in missions
+            )
+            for entry in inside
+        )
+        return "campaign" if campaign else "game"
+
+    return {name: part(name) for name in offered}
+
+
 # The page a browser sees before it has signed in. It stands alone (no
 # other file is served to a stranger) and looks like the game's page.
 SIGN_IN_PAGE = """<!doctype html>
@@ -191,9 +255,17 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
     }
 
     def __init__(
-        self, *args, offered=None, network=None, access=None, look=None, **kwargs
+        self,
+        *args,
+        offered=None,
+        parts=None,
+        network=None,
+        access=None,
+        look=None,
+        **kwargs,
     ):
         self.offered = offered or {}
+        self.parts = parts or {}
         self.look = look or {}
         self.network = network
         self.access = access or Access()
@@ -309,7 +381,11 @@ class IsolatedHandler(http.server.SimpleHTTPRequestHandler):
             return
         if path == "/game-files.json" and self.offered:
             files = [
-                {"name": name, "size": source.stat().st_size}
+                {
+                    "name": name,
+                    "size": source.stat().st_size,
+                    "part": self.parts.get(name, "game"),
+                }
                 for name, source in self.offered.items()
             ]
             body = json.dumps({"files": files}).encode()
@@ -349,10 +425,15 @@ def make_server(site, port, game_dir=None, access=None, extras=()):
     It listens on this computer alone either way: with a password (access)
     it is a Tailscale link on this computer that carries the others to it.
     """
+    # What the game never reads is not offered at all.
+    found = game_files(game_dir, extras)
+    parts = game_parts(found, extras)
+    offered = {name: path for name, path in found.items() if parts[name] != "unused"}
     handler = functools.partial(
         IsolatedHandler,
         directory=str(site),
-        offered=game_files(game_dir, extras),
+        offered=offered,
+        parts=parts,
         network=page_network.Relay(),
         access=access,
         look=game_look.page_art(game_dir, extras) if game_dir else None,

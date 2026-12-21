@@ -44,6 +44,76 @@ class EngineAppServeTests(unittest.TestCase):
         response = connection.getresponse()
         return response, response.read()
 
+    def test_each_file_is_offered_with_what_it_is_for(self):
+        import large_art
+
+        campaign = b"[HEADER]\r\n{\r\nmissionfile=First Strike.ota;\r\n}\r\n"
+        made = {
+            # Briefings, a mission's map and its picture, with installer leftovers.
+            "missions.hpi": {
+                "camps/arm.tdf": campaign,
+                "camps/briefs/arm01.wav": b"brief",
+                "maps/first strike.tnt": b"map",
+                "maps/first strike.ota": b"ota",
+                "bitmaps/glamour/arm01.pcx": b"picture",
+                "installres/setup.ini": b"leftover",
+            },
+            # A map no campaign names makes an archive the game's.
+            "maps.ufo": {
+                "maps/first strike.tnt": b"map",
+                "maps/Green Haven.tnt": b"map",
+            },
+            "units.ccx": {"units/armcom.fbi": b"unit", "anims/armcom.gaf": b"gaf"},
+            # The installer's files and the map editor's pieces.
+            "setup.hpi": {"install/setup.exe": b"exe", "installres/a.bmp": b"bmp"},
+            "editor.hpi": {"sections/green/a.sct": b"sct", "copyright.txt": b"c"},
+        }
+        for name, files in made.items():
+            (self.game / name).write_bytes(large_art.archive(files))
+        found = serve.game_files(self.game)
+        parts = serve.game_parts(found)
+        self.assertEqual(
+            parts,
+            {
+                "missions.hpi": "campaign",
+                "maps.ufo": "game",
+                "units.ccx": "game",
+                "setup.hpi": "unused",
+                "editor.hpi": "unused",
+                # An archive that cannot be read stays the game's.
+                "totala1.hpi": "game",
+                "rev31.gp3": "game",
+                "music/3.mp3": "music",
+            },
+        )
+        # An extra is the game's whatever it holds.
+        self.assertEqual(
+            serve.game_parts(found, [self.game / "missions.hpi"])["missions.hpi"],
+            "game",
+        )
+
+        server, _ = serve.start(self.game, self.site, port=0)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        connection = HTTPConnection("127.0.0.1", server.server_address[1])
+        self.addCleanup(connection.close)
+
+        def fetch(path):
+            connection.request("GET", path)
+            response = connection.getresponse()
+            return response.status, response.read()
+
+        listed = {
+            file["name"]: file["part"]
+            for file in json.loads(fetch("/game-files.json")[1])["files"]
+        }
+        # What the game never reads is neither listed nor served.
+        self.assertEqual(
+            listed, {name: part for name, part in parts.items() if part != "unused"}
+        )
+        self.assertEqual(fetch("/game-files/missions.hpi")[0], 200)
+        self.assertEqual(fetch("/game-files/setup.hpi")[0], 404)
+
     def test_listens_on_loopback_alone(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         self.assertTrue(self.address.startswith("http://127.0.0.1:"))
