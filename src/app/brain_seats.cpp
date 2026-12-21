@@ -757,4 +757,37 @@ void BrainLog::report_unwritable() {
               << ": the log could not be written\n";
 }
 
+oa::data::brain_library::Seats with_hard_brain(
+    const oa::data::brain_library::Seats& seats,
+    std::span<const uint8_t> hard_computers,
+    const oa::data::brain_library::Listing& listing
+) {
+    namespace brain = oa::data::brain_library;
+    brain::Seats played = seats;
+    if (brain::find(listing, std::string(hard_computer_brain)) == nullptr)
+        return played;
+    for (const uint8_t player : hard_computers) {
+        brain::Seat* own = nullptr;
+        for (brain::Seat& seat : played.seats) {
+            if (seat.place == static_cast<int32_t>(player)) {
+                own = &seat;
+                break;
+            }
+        }
+        if (own == nullptr) {
+            brain::Seat taken;
+            taken.place = static_cast<int32_t>(player);
+            taken.brain = std::string(hard_computer_brain);
+            played.seats.push_back(std::move(taken));
+            continue;
+        }
+        if (!own->brain.empty())
+            continue;
+        own->brain = std::string(hard_computer_brain);
+        own->level.clear();
+        own->options.clear();
+    }
+    return played;
+}
+
 } // namespace oa::app

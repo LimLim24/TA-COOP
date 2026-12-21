@@ -79,6 +79,10 @@ def build(with_engine=True):
         for name in RUNTIME:
             path = WEB / name
             out.write(path, path.relative_to(ROOT))
+        # The computer player the Hard seats play, which the server gives the
+        # page (engine-app/serve.py BRAIN).
+        for name in ("oabrain.yaml", "brain.lua"):
+            out.write(ROOT / "brains" / "warlord" / name, f"brains/warlord/{name}")
         # The larger pictures of the game's menu art, as the one archive the
         # server gives the game (large_art.py). PNG files are packed already.
         pictures = large_art.packed()

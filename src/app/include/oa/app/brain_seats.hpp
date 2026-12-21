@@ -6,6 +6,7 @@
 #pragma once
 
 #include "oa/data/brain_library/library.hpp"
+#include "oa/data/brain_library/seats.hpp"
 #include "oa/formats/oabrain/manifest.hpp"
 #include "oa/sim/brains/seat.hpp"
 
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -362,5 +364,26 @@ class BrainLog {
     bool failed_{};
     bool reported_{};
 };
+
+/// The brain that plays TA-COOP's Hard computer players: `brains/warlord`.
+inline constexpr std::string_view hard_computer_brain = "warlord";
+
+/// Gives the Hard computer seats that chose no brain the Hard brain.
+///
+/// A computer in `hard_computers` whose seat names no brain, or that has no
+/// seat, comes back with a seat naming `hard_computer_brain` and no level,
+/// so it plays at the level the setup's difficulty gives. A seat that names
+/// a brain is left as it is. When that brain is not in `listing` the seats
+/// come back unchanged, and the built-in player plays them as before.
+///
+/// @param seats the seats the setup holds
+/// @param hard_computers the player slots of the computers set to Hard
+/// @param listing the brains installed here
+/// @return the seats to play
+[[nodiscard]] oa::data::brain_library::Seats with_hard_brain(
+    const oa::data::brain_library::Seats& seats,
+    std::span<const uint8_t> hard_computers,
+    const oa::data::brain_library::Listing& listing
+);
 
 } // namespace oa::app

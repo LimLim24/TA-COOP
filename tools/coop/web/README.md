@@ -40,6 +40,15 @@ EXE's place, which `battle_room.nsi` tells the window through
 `TA_COOP_EXE`. Started from the extracted ZIP, the window opens the
 release's page instead.
 
+## The Hard computer player
+
+A computer set to Hard is played by Warlord (`brains/warlord`), not the
+game's built-in player, unless a brain was chosen for that seat or made the
+default. The room gives the page the brain's two files (`/brain/…`), the
+page puts them in the game's own `Brains/warlord` folder before the game
+starts, and the game seats it (`with_hard_brain`). Easy and Medium are the
+built-in player as before.
+
 ## Checks
 
 ```sh

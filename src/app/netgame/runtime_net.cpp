@@ -1754,14 +1754,22 @@ struct NetworkPlay::NetHost {
         runtime.note_room_computers(lobby);
         const oa::data::brain_library::Seats room_seats = runtime.room_brain_seats();
         std::vector<uint8_t> room_computers;
+        // TA-COOP: this machine's computers that the room set to Hard (or
+        // gave no difficulty, which plays as Hard) and that chose no brain
+        // are played by Warlord, unless another brain is the default.
+        std::vector<uint8_t> hard_computers;
         room_computers.reserve(room_seats.seats.size());
         for (const oa::data::brain_library::Seat& room_seat : room_seats.seats) {
             if (room_seat.place < 0 || room_seat.place > 9)
                 continue;
-            room_computers.push_back(static_cast<uint8_t>(room_seat.place));
+            const auto slot = static_cast<uint8_t>(room_seat.place);
+            room_computers.push_back(slot);
+            if (slot < mp::kSlotCount &&
+                (!lobby.computer_difficulty_set[slot] || lobby.computer_difficulty[slot] >= 2))
+                hard_computers.push_back(slot);
         }
         runtime.seat_brains_once(runtime.resolve_brain_seats(
-            room_seats, room_computers, oa::data::brain_library::Difficulty::hard
+            room_seats, room_computers, oa::data::brain_library::Difficulty::hard, hard_computers
         ));
         if (!room_seats.seats.empty()) {
             oa::data::brain_library::Seats memory_seats = room_seats;

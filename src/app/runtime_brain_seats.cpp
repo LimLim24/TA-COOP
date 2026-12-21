@@ -311,10 +311,17 @@ brain::Seats& Runtime::setup_brain_seats(brain::Setup setup) {
 }
 
 std::vector<BrainSeat> Runtime::resolve_brain_seats(
-    const brain::Seats& seats,
+    const brain::Seats& given_seats,
     std::span<const uint8_t> computer_players,
-    brain::Difficulty setup_difficulty
+    brain::Difficulty setup_difficulty,
+    std::span<const uint8_t> hard_computers
 ) {
+    // TA-COOP: Warlord for the Hard computers that chose no brain, unless
+    // the player made some other brain the default.
+    const brain::Seats seats =
+        !hard_computers.empty() && default_brain().empty()
+            ? with_hard_brain(given_seats, hard_computers, installed_brains())
+            : given_seats;
     library::Inputs inputs;
     inputs.engine = content::this_engine_rules().engine;
     const EngineSettingsState& mods = engine_settings_state();
@@ -420,9 +427,16 @@ void Runtime::hand_setup_brain_seats(brain::Setup setup) {
     }
     const brain::Difficulty difficulty = difficulty_of(preferences_.difficulty);
     const brain::Seats& current = setup_brain_seats(setup);
-    std::vector<BrainSeat> play = resolve_brain_seats(current, computers, difficulty);
-
     const std::string fallback_id = default_brain();
+    // TA-COOP: on Hard, a computer that chose no brain is played by Warlord,
+    // unless the player made some other brain the default. What the setup
+    // remembers is left as it was, so Easy and Medium stay the built-in player.
+    std::vector<BrainSeat> play;
+    if (difficulty == brain::Difficulty::hard)
+        play = resolve_brain_seats(current, computers, difficulty, computers);
+    else
+        play = resolve_brain_seats(current, computers, difficulty);
+
     const brain::InstalledBrain* fallback = brain::find(installed_brains(), fallback_id);
     brain::Seats memory;
     for (const uint8_t player : computers) {

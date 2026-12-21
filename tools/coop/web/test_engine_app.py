@@ -114,6 +114,20 @@ class EngineAppServeTests(unittest.TestCase):
         self.assertEqual(fetch("/game-files/missions.hpi")[0], 200)
         self.assertEqual(fetch("/game-files/setup.hpi")[0], 404)
 
+    def test_the_hard_computer_player_is_given_to_the_page(self):
+        # The two files of brains/warlord, as the page asks for them, and
+        # nothing else from that route.
+        for name in serve.BRAIN_FILES:
+            response, body = self.get(f"/brain/{name}")
+            self.assertEqual(response.status, 200, name)
+            self.assertEqual(body, (serve.BRAIN / name).read_bytes())
+        manifest = (serve.BRAIN / "oabrain.yaml").read_text()
+        self.assertIn("\nid: warlord\n", manifest)
+        self.assertIn("entry: brain.lua", manifest)
+        for path in ("/brain/", "/brain/README.md", "/brain/../classic/brain.lua"):
+            response, _ = self.get(path)
+            self.assertEqual(response.status, 404, path)
+
     def test_listens_on_loopback_alone(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         self.assertTrue(self.address.startswith("http://127.0.0.1:"))
