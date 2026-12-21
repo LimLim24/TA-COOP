@@ -212,6 +212,7 @@ SPDX-License-Identifier: GPL-3.0-only
         top: 62%;
         transform: translate(-50%, -50%);
       }
+      body.game-look #parts:not([hidden]),
       body.game-look #ready:not([hidden]) {
         display: block;
         position: absolute;
@@ -223,6 +224,7 @@ SPDX-License-Identifier: GPL-3.0-only
         box-shadow: none;
         opacity: 0;
       }
+      body.game-look #parts > *,
       body.game-look #ready > * {
         position: absolute;
         margin: 0;
@@ -233,18 +235,24 @@ SPDX-License-Identifier: GPL-3.0-only
         max-width: none;
       }
       body.game-look #play,
+      body.game-look #partsbattles,
       body.game-look #join {
         left: 21.72%;
       }
       body.game-look #host,
+      body.game-look #partsall,
+      body.game-look #partsmusicrow,
       body.game-look #fullscreenrow {
         left: 64.06%;
       }
       body.game-look #play,
+      body.game-look #partsbattles,
+      body.game-look #partsall,
       body.game-look #host {
         top: 82.08%;
       }
       body.game-look #join,
+      body.game-look #partsmusicrow,
       body.game-look #fullscreenrow {
         top: 89.79%;
       }
@@ -260,8 +268,16 @@ SPDX-License-Identifier: GPL-3.0-only
         width: 27%;
         height: 3.4%;
       }
+      body.game-look #restrow {
+        left: 60%;
+        top: 4%;
+        width: 39%;
+        height: 3.4%;
+      }
+      body.game-look #parts input,
       body.game-look #ready label,
       body.game-look #ready input,
+      body.game-look #restrow button,
       body.game-look #forgetrow button {
         position: absolute;
         inset: 0;
@@ -316,6 +332,14 @@ SPDX-License-Identifier: GPL-3.0-only
           /></label>
         </p>
       </div>
+      <div id="parts" class="panel" hidden>
+        <button id="partsbattles" class="button">Skirmish only</button>
+        <button id="partsall" class="button">Skirmish and campaign</button>
+        <label id="partsmusicrow" class="small"
+          ><input id="partsmusic" type="checkbox" checked />
+          <span id="partsmusictext">Music too</span></label
+        >
+      </div>
       <div id="ready" class="panel" hidden>
         <p id="seat" hidden>
           <label class="label"
@@ -340,6 +364,9 @@ SPDX-License-Identifier: GPL-3.0-only
         </p>
         <p id="forgetrow" class="small">
           <button id="forget">Use a different folder</button>
+        </p>
+        <p id="restrow" class="small" hidden>
+          <button id="rest">Download the rest</button>
         </p>
       </div>
       <progress id="progress" hidden></progress>
