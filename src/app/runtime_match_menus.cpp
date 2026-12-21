@@ -1923,48 +1923,31 @@ void Runtime::draw_match_bars(int from_column) {
             const int layer_row = start_y + row;
             if (layer_row < 0 || layer_row >= rows)
                 continue;
-            const double t = strip_rows > 1
-                                 ? static_cast<double>(row) / static_cast<double>(strip_rows - 1)
-                                 : 0.0;
+            const double t =
+                strip_rows > 1 ? static_cast<double>(row) / static_cast<double>(strip_rows - 1) : 0.0;
             // Smooth dark brushed gunmetal ramp matching the remastered HUD buttons.
             double base_r = 38.0 * (1.0 - t) + 18.0 * t;
             double base_g = 43.0 * (1.0 - t) + 21.0 * t;
             double base_b = 50.0 * (1.0 - t) + 26.0 * t;
             if (is_top) {
                 if (row == 0) {
-                    base_r = 78.0;
-                    base_g = 86.0;
-                    base_b = 96.0;
+                    base_r = 78.0; base_g = 86.0; base_b = 96.0;
                 } else if (row == 1) {
-                    base_r = 52.0;
-                    base_g = 58.0;
-                    base_b = 66.0;
+                    base_r = 52.0; base_g = 58.0; base_b = 66.0;
                 } else if (row == strip_rows - 2) {
-                    base_r = 56.0;
-                    base_g = 62.0;
-                    base_b = 70.0;
+                    base_r = 56.0; base_g = 62.0; base_b = 70.0;
                 } else if (row == strip_rows - 1) {
-                    base_r = 10.0;
-                    base_g = 12.0;
-                    base_b = 15.0;
+                    base_r = 10.0; base_g = 12.0; base_b = 15.0;
                 }
             } else {
                 if (row == 0) {
-                    base_r = 10.0;
-                    base_g = 12.0;
-                    base_b = 15.0;
+                    base_r = 10.0; base_g = 12.0; base_b = 15.0;
                 } else if (row == 1) {
-                    base_r = 74.0;
-                    base_g = 82.0;
-                    base_b = 92.0;
+                    base_r = 74.0; base_g = 82.0; base_b = 92.0;
                 } else if (row == 2) {
-                    base_r = 48.0;
-                    base_g = 54.0;
-                    base_b = 62.0;
+                    base_r = 48.0; base_g = 54.0; base_b = 62.0;
                 } else if (row == strip_rows - 1) {
-                    base_r = 11.0;
-                    base_g = 13.0;
-                    base_b = 16.0;
+                    base_r = 11.0; base_g = 13.0; base_b = 16.0;
                 }
             }
             const auto br = static_cast<uint8_t>(std::clamp(base_r, 0.0, 255.0));
@@ -1997,8 +1980,8 @@ void Runtime::draw_match_bars(int from_column) {
             for (int column = std::max(0, from_column - x);
                  column < frame_width && x + column < width;
                  ++column) {
-                const auto offset =
-                    static_cast<std::size_t>(row) * top->width + static_cast<std::size_t>(column);
+                const auto offset = static_cast<std::size_t>(row) * top->width +
+                                    static_cast<std::size_t>(column);
                 if (offset >= top->coverage.size() || top->coverage[offset] == 0)
                     continue;
                 const auto colour = static_cast<std::size_t>(top->pixels[offset]) * 4U;
