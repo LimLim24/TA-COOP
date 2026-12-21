@@ -1,6 +1,6 @@
 # Unit portraits
 
-Use the [approved style sheet](style.webp) for lighting, material finish and readability. The five approved portraits are unchanged. The revised Solar Collector shows the open pose from the portrait. Its static model is closed.
+Use the [approved style sheet](style.webp) for lighting, material finish and readability. The five approved portraits are unchanged. The Solar Collector draft uses a textured model posed from the Go routine in rev31.gp3. Its four hinged panels rotate 90 degrees outward over 1.5 seconds. The central pyramid stays in place. Use the fully deployed silhouette, as the unanimated mesh is closed.
 
 ![Six construction portraits in a two-column grid](batch-001.webp)
 
@@ -8,7 +8,7 @@ Use the [approved style sheet](style.webp) for lighting, material finish and rea
 
 | Position | Verified ID | Geometry to retain | Status |
 | --- | --- | --- | --- |
-| Top left | ARMSOLAR | Four open blue panels around a central tower with an ivory cap | Draft |
+| Top left | ARMSOLAR | Four low trapezoidal wings around a fixed solar pyramid with a blue cap | Draft |
 | Top right | ARMWIN | Check hub, mast and blade count against the deployed pose | Approved |
 | Middle left | ARMESTOR | Yellow panels and crossed roof beams | Approved |
 | Middle right | ARMMSTOR | Closed roof with raised bridge and rails, no loose ingots | Approved |
@@ -17,7 +17,7 @@ Use the [approved style sheet](style.webp) for lighting, material finish and rea
 
 [Full review queue](queue.csv) · 272 unique definitions in 46 batches. The first six use portraits from ccdata.ccx and models from totala1.hpi. Four IDs lack matching portraits in this installation. Keep those on hold until a reference is supplied.
 
-Agents with access to the private TA-unit-references.zip can open the numbered HTML files directly. Otherwise regenerate the sheets below. Match by ID across installations, since the roster can vary.
+For textured geometry use the private TA-model-viewer.html when available. Only ARMSOLAR has script-derived motion in this viewer. The earlier private pack has an obsolete collector draft. Agents with access to the private TA-unit-references.zip can open the numbered HTML files directly. Otherwise regenerate the sheets below. Match by ID across installations, since the roster can vary.
 
 ## Make the reference sheets
 
