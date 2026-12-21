@@ -1343,7 +1343,7 @@ $("rest").addEventListener("click", async () => {
         );
       };
       sized(0, "partsbattles", "SKIRMISH");
-      if (shown("partsall")) sized(1, "partsall", "+ CAMPAIGN");
+      if (shown("partsall")) sized(1, "partsall", "CAMPAIGN");
       if (shown("partsmusicrow"))
         button(
           3,
