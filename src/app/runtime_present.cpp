@@ -2159,6 +2159,148 @@ void smooth_button_face(renderer::LargeArt& art) {
     return art;
 }
 
+// Synthesizes a seamless 2x dark brushed-steel industrial armor bezel for the
+// in-match HUD background (top bar, bottom bar, and left sidebar column),
+// smoothly upscaling PANELTOP's METAL/ENERGY/+/- badges over the machined plate.
+[[nodiscard]] std::optional<renderer::LargeArt> remaster_hud_bezel(
+    const renderer::DrawOp& op, uint32_t scale
+) {
+    if (op.kind != renderer::DrawKind::picture || op.x != 0 || op.y != 0 || op.width < 640 ||
+        op.height < 480 || scale < 2 ||
+        op.pixels.size() < static_cast<std::size_t>(op.width) * op.height * 3U)
+        return std::nullopt;
+
+    const uint32_t dw = op.width * scale;
+    const uint32_t dh = op.height * scale;
+    const uint32_t side_w = 128U * scale;
+    const uint32_t top_h = 32U * scale;
+    const uint32_t bot_y0 = (480U - 32U) * scale;
+    const uint32_t bot_y1 = 480U * scale;
+
+    renderer::LargeArt art;
+    art.width = dw;
+    art.height = dh;
+    art.channels = 3;
+    art.pixels.assign(static_cast<std::size_t>(dw) * dh * 3U, 0);
+
+    const auto grain_of = [](uint32_t y, uint32_t x) noexcept -> double {
+        const uint32_t h = ((y * 2654435761U) ^ ((x >> 3) * 2246822519U));
+        return (static_cast<double>(h & 0xFFU) / 255.0 - 0.5) * 4.5;
+    };
+
+    const auto sample_src = [&](double sx, double sy, double& sr, double& sg, double& sb) {
+        const double cx = std::clamp(sx, 0.0, static_cast<double>(op.width - 1));
+        const double cy = std::clamp(sy, 0.0, static_cast<double>(op.height - 1));
+        const uint32_t x0 = static_cast<uint32_t>(std::floor(cx));
+        const uint32_t y0 = static_cast<uint32_t>(std::floor(cy));
+        const uint32_t x1 = std::min(x0 + 1U, op.width - 1U);
+        const uint32_t y1 = std::min(y0 + 1U, op.height - 1U);
+        const double fx = cx - static_cast<double>(x0);
+        const double fy = cy - static_cast<double>(y0);
+        const auto px = [&](uint32_t xx, uint32_t yy, uint32_t c) -> double {
+            return static_cast<double>(
+                op.pixels[(static_cast<std::size_t>(yy) * op.width + xx) * 3U + c]
+            );
+        };
+        const auto bilerp = [&](uint32_t c) {
+            const double top = px(x0, y0, c) * (1.0 - fx) + px(x1, y0, c) * fx;
+            const double bot = px(x0, y1, c) * (1.0 - fx) + px(x1, y1, c) * fx;
+            return top * (1.0 - fy) + bot * fy;
+        };
+        sr = bilerp(0);
+        sg = bilerp(1);
+        sb = bilerp(2);
+    };
+
+    const double inv_scale = 1.0 / static_cast<double>(scale);
+    for (uint32_t y = 0; y < dh; ++y) {
+        const bool in_top = (y < top_h);
+        const bool in_bot = (y >= bot_y0 && y < bot_y1);
+        const double row_grain = grain_of(y, 0);
+
+        for (uint32_t x = 0; x < dw; ++x) {
+            const bool in_side = (x < side_w);
+            if (!in_side && !in_top && !in_bot)
+                continue;
+
+            const std::size_t out = (static_cast<std::size_t>(y) * dw + x) * 3U;
+            if (in_side) {
+                // Dark machined gunmetal sidebar armor column with vertical steel edge trim.
+                const double ht = static_cast<double>(x) / static_cast<double>(side_w);
+                double r = 24.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 8.0 + row_grain * 0.7;
+                double g = 27.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 9.0 + row_grain * 0.7;
+                double b = 32.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 10.0 + row_grain * 0.7;
+                if (x == 0) {
+                    r = 60.0; g = 66.0; b = 74.0;
+                } else if (x == side_w - 2U) {
+                    r = 66.0; g = 74.0; b = 84.0;
+                } else if (x == side_w - 1U) {
+                    r = 10.0; g = 12.0; b = 15.0;
+                }
+                art.pixels[out + 0] = clamp_channel(r);
+                art.pixels[out + 1] = clamp_channel(g);
+                art.pixels[out + 2] = clamp_channel(b);
+                continue;
+            }
+
+            // Top or bottom horizontal brushed-steel bezel strip.
+            const uint32_t local_y = in_top ? y : (y - bot_y0);
+            const uint32_t strip_h = in_top ? top_h : (bot_y1 - bot_y0);
+            const double t = static_cast<double>(local_y) / static_cast<double>(strip_h - 1U);
+            double r = (40.0 * (1.0 - t) + 18.0 * t) + row_grain + grain_of(y, x) * 0.35;
+            double g = (45.0 * (1.0 - t) + 21.0 * t) + row_grain + grain_of(y, x) * 0.35;
+            double b = (52.0 * (1.0 - t) + 26.0 * t) + row_grain + grain_of(y, x) * 0.35;
+
+            if (in_top) {
+                if (local_y == 0) {
+                    r = 92.0; g = 100.0; b = 112.0;
+                } else if (local_y == 1) {
+                    r = 64.0; g = 71.0; b = 80.0;
+                } else if (local_y == strip_h - 3U) {
+                    r = 64.0; g = 71.0; b = 80.0;
+                } else if (local_y == strip_h - 2U) {
+                    r = 28.0; g = 32.0; b = 38.0;
+                } else if (local_y == strip_h - 1U) {
+                    r = 9.0; g = 11.0; b = 14.0;
+                }
+                // Composite smooth upscaled METAL / ENERGY / + / - labels and dark troughs.
+                const double sx = (static_cast<double>(x) + 0.5) * inv_scale - 0.5;
+                const double sy = (static_cast<double>(y) + 0.5) * inv_scale - 0.5;
+                double sr = 0.0, sg = 0.0, sb = 0.0;
+                sample_src(sx, sy, sr, sg, sb);
+                const double mx = std::max({sr, sg, sb});
+                const double mn = std::min({sr, sg, sb});
+                const bool is_label = (mx >= 72.0) || (mx >= 54.0 && (mx - mn) >= 32.0);
+                const bool is_trough =
+                    (local_y >= 9U * scale && local_y <= 18U * scale && mx <= 16.0);
+                if (is_label) {
+                    const double blend = std::clamp((mx - 54.0) / 36.0, 0.0, 1.0);
+                    r = r * (1.0 - blend) + sr * blend;
+                    g = g * (1.0 - blend) + sg * blend;
+                    b = b * (1.0 - blend) + sb * blend;
+                } else if (is_trough) {
+                    r = 10.0; g = 12.0; b = 15.0;
+                }
+            } else {
+                if (local_y == 0) {
+                    r = 9.0; g = 11.0; b = 14.0;
+                } else if (local_y == 1) {
+                    r = 86.0; g = 94.0; b = 106.0;
+                } else if (local_y == 2) {
+                    r = 56.0; g = 62.0; b = 70.0;
+                } else if (local_y == strip_h - 1U) {
+                    r = 10.0; g = 12.0; b = 15.0;
+                }
+            }
+
+            art.pixels[out + 0] = clamp_channel(r);
+            art.pixels[out + 1] = clamp_channel(g);
+            art.pixels[out + 2] = clamp_channel(b);
+        }
+    }
+    return art;
+}
+
 } // namespace
 
 bool Runtime::large_frame_wanted() const noexcept {
@@ -2183,8 +2325,12 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
     }
     if (art && large_art_scale_ == 2)
         smooth_button_face(*art);
-    if (!art && large_art_scale_ >= 2)
-        art = remaster_unit_portrait(op, large_art_scale_);
+    if (!art && large_art_scale_ >= 2) {
+        if (screen_ == Screen::match && op.kind == renderer::DrawKind::picture)
+            art = remaster_hud_bezel(op, large_art_scale_);
+        else
+            art = remaster_unit_portrait(op, large_art_scale_);
+    }
     const std::size_t bytes = art ? art->pixels.size() : 0;
     if (large_art_bytes_ + bytes > most_kept_bytes) {
         large_art_.clear();

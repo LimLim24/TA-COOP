@@ -1904,35 +1904,6 @@ void Runtime::draw_match_bars(int from_column) {
     };
     const auto top = bar_art("PANELTOP");
     const auto bottom = bar_art("PANELBOT");
-    // A piece of art, unscaled: its first `piece_rows` rows from (x, y),
-    // on the layer's columns from `from_column` on.
-    const auto piece =
-        [&](const oa::formats::gaf::RenderedFrame& frame, int x, int y, int piece_rows) {
-            const int frame_width = frame.width;
-            const int shown_rows = std::min<int>(piece_rows, frame.height);
-            for (int row = 0; row < shown_rows; ++row) {
-                const int layer_row = y + row;
-                if (layer_row < 0 || layer_row >= rows)
-                    continue;
-                for (int column = std::max(0, from_column - x);
-                     column < frame_width && x + column < width;
-                     ++column) {
-                    const auto offset = static_cast<std::size_t>(row) * frame.width +
-                                        static_cast<std::size_t>(column);
-                    if (offset >= frame.coverage.size() || frame.coverage[offset] == 0)
-                        continue;
-                    const auto colour = static_cast<std::size_t>(frame.pixels[offset]) * 4U;
-                    if (colour + 2 >= palette.size())
-                        continue;
-                    const auto at = (static_cast<std::size_t>(layer_row) * background.width +
-                                     static_cast<std::size_t>(x + column)) *
-                                    3U;
-                    background.rgb[at] = palette[colour];
-                    background.rgb[at + 1] = palette[colour + 1];
-                    background.rgb[at + 2] = palette[colour + 2];
-                }
-            }
-        };
     // Under ui.interface-fixes bar-clamp art reaching the battlefield keeps
     // one row less than its top edge.
     const auto& fixes = ui_rules().interface_fixes;
@@ -1942,22 +1913,106 @@ void Runtime::draw_match_bars(int from_column) {
     const int top_rows = oa::ui::hud::top_panel_rows(
         top ? static_cast<int32_t>(top->height) : kBattlefieldTop, kBattlefieldTop, clamp
     );
-    // The top bar: PANELTOP from column 129, then PANELBOT at its own width
-    // after it, to the layer's right edge, each from its first row.
-    int x = oa::ui::display_layout::kSourceBarArtLeft;
+    // Paint a clean, seamless dark machined gunmetal bezel across the top and
+    // bottom bars (eliminating noisy 256-colour dither and vertical tiling seams
+    // on widescreen), then composite PANELTOP's bright METAL/ENERGY/+/- graphics
+    // and recessed bar troughs cleanly over it.
+    const auto paint_bezel_strip = [&](int start_x, int start_y, int strip_rows, bool is_top) {
+        const int x0 = std::max(start_x, from_column);
+        for (int row = 0; row < strip_rows; ++row) {
+            const int layer_row = start_y + row;
+            if (layer_row < 0 || layer_row >= rows)
+                continue;
+            const double t =
+                strip_rows > 1 ? static_cast<double>(row) / static_cast<double>(strip_rows - 1) : 0.0;
+            // Smooth dark brushed gunmetal ramp matching the remastered HUD buttons.
+            double base_r = 38.0 * (1.0 - t) + 18.0 * t;
+            double base_g = 43.0 * (1.0 - t) + 21.0 * t;
+            double base_b = 50.0 * (1.0 - t) + 26.0 * t;
+            if (is_top) {
+                if (row == 0) {
+                    base_r = 78.0; base_g = 86.0; base_b = 96.0;
+                } else if (row == 1) {
+                    base_r = 52.0; base_g = 58.0; base_b = 66.0;
+                } else if (row == strip_rows - 2) {
+                    base_r = 56.0; base_g = 62.0; base_b = 70.0;
+                } else if (row == strip_rows - 1) {
+                    base_r = 10.0; base_g = 12.0; base_b = 15.0;
+                }
+            } else {
+                if (row == 0) {
+                    base_r = 10.0; base_g = 12.0; base_b = 15.0;
+                } else if (row == 1) {
+                    base_r = 74.0; base_g = 82.0; base_b = 92.0;
+                } else if (row == 2) {
+                    base_r = 48.0; base_g = 54.0; base_b = 62.0;
+                } else if (row == strip_rows - 1) {
+                    base_r = 11.0; base_g = 13.0; base_b = 16.0;
+                }
+            }
+            const auto br = static_cast<uint8_t>(std::clamp(base_r, 0.0, 255.0));
+            const auto bg = static_cast<uint8_t>(std::clamp(base_g, 0.0, 255.0));
+            const auto bb = static_cast<uint8_t>(std::clamp(base_b, 0.0, 255.0));
+            for (int col = x0; col < width; ++col) {
+                const auto at = (static_cast<std::size_t>(layer_row) * background.width +
+                                 static_cast<std::size_t>(col)) *
+                                3U;
+                background.rgb[at] = br;
+                background.rgb[at + 1] = bg;
+                background.rgb[at + 2] = bb;
+            }
+        }
+    };
+
+    const int bar_left = oa::ui::display_layout::kSourceBarArtLeft;
+    paint_bezel_strip(bar_left, 0, top_rows, true);
+    paint_bezel_strip(bar_left, kCanvasHeight - kBattlefieldBottom, kBattlefieldBottom, false);
+
+    // Composite PANELTOP's bright foreground labels (METAL, ENERGY, +, -) and
+    // dark recessed resource troughs cleanly onto the new gunmetal top bezel.
+    int x = bar_left;
     if (top) {
-        piece(*top, x, 0, top_rows);
+        const int frame_width = top->width;
+        const int shown_rows = std::min<int>(top_rows, top->height);
+        for (int row = 0; row < shown_rows; ++row) {
+            if (row < 0 || row >= rows)
+                continue;
+            for (int column = std::max(0, from_column - x);
+                 column < frame_width && x + column < width;
+                 ++column) {
+                const auto offset = static_cast<std::size_t>(row) * top->width +
+                                    static_cast<std::size_t>(column);
+                if (offset >= top->coverage.size() || top->coverage[offset] == 0)
+                    continue;
+                const auto colour = static_cast<std::size_t>(top->pixels[offset]) * 4U;
+                if (colour + 2 >= palette.size())
+                    continue;
+                const uint8_t pr = palette[colour];
+                const uint8_t pg = palette[colour + 1];
+                const uint8_t pb = palette[colour + 2];
+                const uint8_t mx = std::max({pr, pg, pb});
+                const uint8_t mn = std::min({pr, pg, pb});
+                const bool is_label = (mx >= 76) || (mx >= 58 && (mx - mn) >= 36);
+                const bool is_trough = (row >= 9 && row <= 18 && mx <= 12);
+                if (!is_label && !is_trough)
+                    continue;
+                const auto at = (static_cast<std::size_t>(row) * background.width +
+                                 static_cast<std::size_t>(x + column)) *
+                                3U;
+                if (is_trough) {
+                    background.rgb[at] = 10;
+                    background.rgb[at + 1] = 12;
+                    background.rgb[at + 2] = 15;
+                } else {
+                    background.rgb[at] = pr;
+                    background.rgb[at + 1] = pg;
+                    background.rgb[at + 2] = pb;
+                }
+            }
+        }
         x += top->width;
     }
     top_bar_pieces_ = {x, bottom ? static_cast<int32_t>(bottom->width) : 0};
-    if (!bottom || bottom->width == 0)
-        return;
-    for (; x < width; x += bottom->width)
-        piece(*bottom, x, 0, top_rows);
-    // The bottom bar: PANELBOT from column 129 at its own width, its first
-    // 32 rows on the bar's.
-    for (x = oa::ui::display_layout::kSourceBarArtLeft; x < width; x += bottom->width)
-        piece(*bottom, x, kCanvasHeight - kBattlefieldBottom, kBattlefieldBottom);
 }
 
 void Runtime::extend_match_bars(int width) {
