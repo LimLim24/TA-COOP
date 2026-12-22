@@ -24787,6 +24787,11 @@ class Runtime final : public menu::Host,
     std::vector<uint8_t> hd_minimap_base_;
     std::vector<uint8_t> hd_minimap_rgb_;
     SDL_Texture* hd_minimap_texture_ = nullptr;
+    /// Main-Menu-style dark armor plate texture for the HUD bezel & sidebar extension.
+    std::optional<renderer::LargeArt> hud_bezel_art_;
+    SDL_Texture* hud_bezel_ext_texture_ = nullptr;
+    int hud_bezel_ext_w_ = 0;
+    int hud_bezel_ext_h_ = 0;
     // A package overlay stands over the main menu, so it takes the
     // MAINMENU.GUI laid out under that overlay.
     bool main_menu_overlay_ = false;
