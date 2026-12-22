@@ -2452,9 +2452,9 @@ void Runtime::present_hud_large_frame() {
         }
     }
 
-    // Continue the dark brushed-steel sidebar armor plate and right-edge
-    // machined trim seamlessly down to the bottom of the screen whenever the
-    // left column ends above the window's bottom edge (eliminating the black void).
+    // Continue the left sidebar's dark brushed-steel armor column seamlessly
+    // down to the bottom of the screen with zero horizontal break below the
+    // order buttons and a clean corner flow into the bottom bar.
     int side_bottom = 0;
     for (const auto& strip : match_hud_strips()) {
         if (strip.w > 0 && strip.h > 0 && strip.x < match_layout_.left)
@@ -2466,78 +2466,50 @@ void Runtime::present_hud_large_frame() {
         const float sh = static_cast<float>(match_layout_.height - side_bottom);
         SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
 
-        // Dark gunmetal horizontal gradient fill matching armpan/corpan.
+        // Exact same dark gunmetal horizontal ramp as armpan/corpan so there is
+        // zero visible seam below ATTACK/D-GUN.
         const int bands = std::max(1, match_layout_.left);
         for (int bx = 0; bx < bands; ++bx) {
             const double ht = static_cast<double>(bx) / static_cast<double>(bands);
-            const double lift = (1.0 - std::abs(ht - 0.5) * 1.4) * 8.0;
+            const double center = 1.0 - std::abs(ht - 0.5) * 2.0;
+            const double r = 21.0 + center * 10.0;
+            const double g = 25.0 + center * 11.0;
+            const double b = 30.0 + center * 13.0;
             SDL_SetRenderDrawColor(
-                sdl_.renderer,
-                clamp_channel(23.0 + lift),
-                clamp_channel(26.0 + lift),
-                clamp_channel(31.0 + lift),
-                255
+                sdl_.renderer, clamp_channel(r), clamp_channel(g), clamp_channel(b), 255
             );
             const SDL_FRect col{static_cast<float>(bx), sy, 1.0F, sh};
             SDL_RenderFillRect(sdl_.renderer, &col);
         }
 
-        // Subtle horizontal brushed-steel grain lines.
+        // Subtle matching horizontal brushed-steel grain.
         SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_BLEND);
-        for (int py = side_bottom + 2; py < match_layout_.height - 2; py += 2) {
+        for (int py = side_bottom; py < match_layout_.height - 1; ++py) {
             const uint32_t h = static_cast<uint32_t>(py) * 2654435761U;
             const bool light = (h & 1U) != 0;
-            const auto alpha = static_cast<uint8_t>(6U + ((h >> 8) & 7U));
+            const auto alpha = static_cast<uint8_t>(4U + ((h >> 8) & 5U));
             SDL_SetRenderDrawColor(
                 sdl_.renderer, light ? 255 : 0, light ? 255 : 0, light ? 255 : 0, alpha
             );
-            SDL_RenderLine(sdl_.renderer, 2.0F, static_cast<float>(py), sw - 3.0F, static_cast<float>(py));
+            SDL_RenderLine(
+                sdl_.renderer, 1.0F, static_cast<float>(py), sw - 3.0F, static_cast<float>(py)
+            );
         }
 
-        // Recessed inner armor plate with subtle bevel & corner rivets when tall enough.
-        if (sh >= 40.0F && sw >= 40.0F) {
-            const float inset = 10.0F;
-            const SDL_FRect plate{inset, sy + inset, sw - inset * 2.0F - 2.0F, sh - inset * 2.0F};
-            SDL_SetRenderDrawColor(sdl_.renderer, 16, 19, 23, 150);
-            SDL_RenderFillRect(sdl_.renderer, &plate);
-            SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 220);
-            SDL_RenderLine(sdl_.renderer, plate.x, plate.y, plate.x + plate.w, plate.y);
-            SDL_RenderLine(sdl_.renderer, plate.x, plate.y, plate.x, plate.y + plate.h);
-            SDL_SetRenderDrawColor(sdl_.renderer, 74, 82, 92, 150);
-            SDL_RenderLine(
-                sdl_.renderer, plate.x, plate.y + plate.h, plate.x + plate.w, plate.y + plate.h
-            );
-            SDL_RenderLine(
-                sdl_.renderer, plate.x + plate.w, plate.y, plate.x + plate.w, plate.y + plate.h
-            );
-            // Corner rivets
-            const float rx[2] = {plate.x + 6.0F, plate.x + plate.w - 8.0F};
-            const float ry[2] = {plate.y + 6.0F, plate.y + plate.h - 8.0F};
-            for (float cx : rx) {
-                for (float cy : ry) {
-                    const SDL_FRect riv_dark{cx, cy, 3.0F, 3.0F};
-                    const SDL_FRect riv_hi{cx, cy, 1.5F, 1.5F};
-                    SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 220);
-                    SDL_RenderFillRect(sdl_.renderer, &riv_dark);
-                    SDL_SetRenderDrawColor(sdl_.renderer, 96, 104, 114, 180);
-                    SDL_RenderFillRect(sdl_.renderer, &riv_hi);
-                }
-            }
-        }
-
-        // Clean horizontal seam joining the lower plate to the button column above.
-        SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 235);
-        SDL_RenderLine(sdl_.renderer, 0.0F, sy, sw - 2.0F, sy);
-        SDL_SetRenderDrawColor(sdl_.renderer, 74, 82, 92, 175);
-        SDL_RenderLine(sdl_.renderer, 2.0F, sy + 1.0F, sw - 3.0F, sy + 1.0F);
-
-        // Continuous vertical machined steel edge trim down to the bottom of the screen.
-        SDL_SetRenderDrawColor(sdl_.renderer, 68, 76, 86, 175);
+        // Continuous vertical steel edge trim flowing cleanly down to the bottom
+        // bar's battlefield edge (stopping at the bottom bar so the L-corner flows).
+        const float bot_bar_top =
+            static_cast<float>(match_layout_.top + match_layout_.battlefield_height());
+        const float trim_end = std::max(sy, std::min(sy + sh, bot_bar_top));
+        SDL_SetRenderDrawColor(sdl_.renderer, 68, 76, 86, 165);
         SDL_RenderLine(sdl_.renderer, 0.0F, sy, 0.0F, sy + sh);
-        SDL_SetRenderDrawColor(sdl_.renderer, 74, 82, 92, 200);
-        SDL_RenderLine(sdl_.renderer, sw - 2.0F, sy, sw - 2.0F, sy + sh);
-        SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 245);
-        SDL_RenderLine(sdl_.renderer, sw - 1.0F, sy, sw - 1.0F, sy + sh);
+        if (trim_end > sy) {
+            SDL_SetRenderDrawColor(sdl_.renderer, 72, 80, 90, 190);
+            SDL_RenderLine(sdl_.renderer, sw - 2.0F, sy, sw - 2.0F, trim_end);
+            SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 245);
+            SDL_RenderLine(sdl_.renderer, sw - 1.0F, sy, sw - 1.0F, trim_end);
+        }
+        // Subtle bottom-edge finish matching the bottom bar's bottom edge.
         SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 240);
         SDL_RenderLine(sdl_.renderer, 0.0F, sy + sh - 1.0F, sw, sy + sh - 1.0F);
     }
@@ -3000,11 +2972,6 @@ void Runtime::present_hd_minimap() {
         static_cast<float>(map_rect.height)
     };
     SDL_RenderTexture(sdl_.renderer, hd_minimap_texture_, nullptr, &dst);
-
-    // Crisp recessed steel inner bezel around the minimap
-    SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(sdl_.renderer, 118, 126, 136, 160);
-    SDL_RenderRect(sdl_.renderer, &dst);
 }
 
 void Runtime::present_large_frame(const SDL_FRect& picture) {
