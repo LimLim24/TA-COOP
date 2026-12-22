@@ -7,6 +7,7 @@
 // the dialog that shows them is in oa/ui/engine_settings/dialog.hpp.
 #pragma once
 
+#include "oa/platform/app_loop.hpp"
 #include "oa/data/languages.hpp"
 #include "oa/data/limits.hpp"
 #include "oa/data/mod_profile/overrides.hpp"
@@ -669,16 +670,41 @@ enum class AntiAliasing : uint8_t {
     x4 = 4,
     x8 = 8,
     x16 = 16,
+    /// Smooth edges, which a web browser's build offers in place of the
+    /// factors: nothing is drawn larger, and the graphics card smooths the
+    /// battlefield's edges by multisampling.
+    msaa = 32,
+    fxaa = 64, ///< the same, by a pass over the finished picture
 };
 
+/// Whether this build offers Smooth edges (AntiAliasing::msaa and fxaa) in
+/// place of enhanced anti-aliasing's factors.
+inline constexpr bool offers_smooth_edges = oa::platform::loop_returns_between_turns;
+
 /// The levels of enhanced anti-aliasing, in the order the dialog offers them.
-inline constexpr std::array<AntiAliasing, 5> anti_aliasing_levels{
+#if defined(__EMSCRIPTEN__)
+inline constexpr std::array anti_aliasing_levels{
+    AntiAliasing::off, AntiAliasing::msaa, AntiAliasing::fxaa
+};
+#else
+inline constexpr std::array anti_aliasing_levels{
     AntiAliasing::off,
     AntiAliasing::x2,
     AntiAliasing::x4,
     AntiAliasing::x8,
     AntiAliasing::x16,
 };
+#endif
+
+/// Returns how many times finer, along each axis, a level draws.
+///
+/// @param level the level
+/// @return the factor; 1 for off and for Smooth edges, which draws nothing larger
+[[nodiscard]] constexpr uint32_t drawn_factor(AntiAliasing level) noexcept {
+    return level == AntiAliasing::msaa || level == AntiAliasing::fxaa
+               ? 1U
+               : static_cast<uint32_t>(level);
+}
 
 /// Performance graph: how many seconds of frames the frame statistics'
 /// graph shows. The value is that number. The graph keeps its columns, so a

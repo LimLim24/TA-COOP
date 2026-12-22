@@ -1983,6 +1983,10 @@ else()
 endif()
 if(OA_BUILD_PLATFORM)
   add_executable(oa-game ${oa_game_sources})
+  # Smooth edges over the page's own graphics context (smooth_edges.hpp).
+  if(EMSCRIPTEN)
+    target_sources(oa-game PRIVATE src/app/smooth_edges_browser.cpp)
+  endif()
   target_link_libraries(oa-game PRIVATE oa-app-renderer-live oa-app-renderer-legacy
     oa-app-card-transform oa-app-renderer-effects oa-app-water-classic
     oa-app-bench)

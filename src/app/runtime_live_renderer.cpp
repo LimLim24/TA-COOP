@@ -1959,7 +1959,9 @@ bool Runtime::render_live_match_surface() {
                                    error,
                                    tiling && photo_tile_supersample_ > 0
                                        ? photo_tile_supersample_
-                                       : static_cast<uint32_t>(engine_settings().anti_aliasing),
+                                       : oa::ui::engine_settings::drawn_factor(
+                                             engine_settings().anti_aliasing
+                                         ),
                                    &parts.scene.atlas_update,
                                    &inputs.water,
                                    &ground,

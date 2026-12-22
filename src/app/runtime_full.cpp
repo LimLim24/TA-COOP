@@ -29,6 +29,7 @@
 // the HUD, the painters and the readers that keep a picture run as in the
 // Basic tier. It is reached only when the tier decided for the frame is
 // Full.
+#include "smooth_edges.hpp"
 #include "oa/app/runtime.hpp"
 
 #include "full_fog.hpp"
@@ -756,6 +757,18 @@ anti_aliasing_level_of(oa::present::model::UnitSupersampling level) noexcept {
 /// @return the factor
 [[nodiscard]] uint32_t supersample_asked(oa::present::model::UnitSupersampling level) noexcept {
     return policy::supersample_factor(anti_aliasing_level_of(level));
+}
+
+/// Returns how Smooth edges smooths a frame at the row's level.
+///
+/// @param level the row's level
+/// @return the way; off for every level but Smooth edges' own
+[[nodiscard]] smooth_edges::Mode
+smooth_edges_of(oa::ui::engine_settings::AntiAliasing level) noexcept {
+    using oa::ui::engine_settings::AntiAliasing;
+    return level == AntiAliasing::msaa   ? smooth_edges::Mode::msaa
+           : level == AntiAliasing::fxaa ? smooth_edges::Mode::fxaa
+                                         : smooth_edges::Mode::off;
 }
 
 /// Returns a count of bytes in whole mebibytes, for the log.
@@ -2588,7 +2601,17 @@ bool Runtime::present_full_match_layers(bool dialogs) {
         // card's own.
         if (render_fault_due(RenderFaultPoint::card))
             throw FullCardError(std::string(forced_card_failure));
-        if (!full.executor.execute(frame, full.final_target))
+        // Below zoom 1 the moved target already holds two texels a display
+        // pixel, and a frame drawn into a texture is a photo's.
+        const bool smoothing =
+            !moved && full.final_target == nullptr &&
+            smooth_edges::begin(sdl_.renderer, smooth_edges_of(engine_settings().anti_aliasing));
+        const bool executed = full.executor.execute(frame, full.final_target);
+        if (smoothing)
+            smooth_edges::end(
+                sdl_.renderer, {battlefield.x, battlefield.y, battlefield.width, battlefield.height}
+            );
+        if (!executed)
             throw_frame_failure(full.executor, "the frame");
         oa::base::float_precision::restore_program_float_control();
         full.execute_ns = nanoseconds_since(execute_start);

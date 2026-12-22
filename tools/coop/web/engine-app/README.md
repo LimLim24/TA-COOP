@@ -75,6 +75,15 @@ zooms.
   distortion is not drawn in the page, whatever its setting: it needs the
   battlefield read back from the card, which in a browser holds the page's
   thread until the browser's graphics process has caught up.
+- **Smooth edges.** Settings › Graphics offers Off, MSAA and FXAA in the page
+  in place of Enhanced anti-aliasing, which draws the battlefield several
+  times larger. While the battlefield is drawn, the window's framebuffer is
+  stood in for by one of the page's own (`src/app/smooth_edges_browser.cpp`):
+  4x multisampled for MSAA, which smooths the outlines of units and
+  buildings, or a plain one for FXAA, a pass that also smooths the art's own
+  edges. The HUD is drawn after it. Zoomed out past the game's own scale
+  neither is used: the picture there is drawn at twice the size already. A
+  pixel of background can show where two faces of a unit meet with MSAA.
 - **Files.** The archives are read where the browser keeps them. Each
   appears in the game's file system under `/game` as a file whose reads go
   to a worker holding the kept file open: the game reads on the page's own
