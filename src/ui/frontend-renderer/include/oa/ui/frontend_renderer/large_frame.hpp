@@ -52,6 +52,7 @@ enum class DrawKind : uint8_t {
     fill,    ///< a rectangle of one colour
     sprite,  ///< a picture some of whose pixels are left as they were
     text,    ///< lettering: a sprite that has no larger picture
+    glow,    ///< pixels lit where they stand, such as the focus marker's outline
 };
 
 /// One noted piece of drawing.
@@ -63,7 +64,9 @@ struct DrawOp {
     uint32_t height = 0;             ///< in the menu's pixels
     std::array<uint8_t, 3> colour{}; ///< a fill's colour
     /// A picture's width * height pixels of red, green, blue; a sprite's or
-    /// lettering's of red, green, blue and 255 where drawn, 0 where not.
+    /// lettering's of red, green, blue and 255 where drawn, 0 where not. A
+    /// glow's of the lit red, green and blue and how strongly it is lit, 0
+    /// where it is not.
     std::vector<uint8_t> pixels;
 };
 
@@ -139,6 +142,19 @@ void note_indexed(
     const uint8_t* through
 );
 
+/// Notes pixels lit where they stand. At the menu's own size they are the
+/// colours given; larger, what is under them is lit by as much.
+///
+/// @param x left edge in the menu
+/// @param y top edge in the menu
+/// @param width the lit rectangle's width
+/// @param height the lit rectangle's height
+/// @param rgba width * height pixels: the lit red, green and blue, and how
+///     strongly the pixel is lit, 0 where it is not and 255 for white
+void note_glow(
+    int32_t x, int32_t y, uint32_t width, uint32_t height, std::span<const uint8_t> rgba
+);
+
 /// Holds back the notes of fills while it lives, for drawing that fills as
 /// part of something that is noted whole or not at all.
 class DrawNotesHeld {
@@ -180,6 +196,56 @@ struct LargeArt {
 /// @param file the file's bytes
 /// @return the picture, or nullopt for any other file
 [[nodiscard]] std::optional<LargeArt> read_large_art(std::span<const uint8_t> file);
+
+/// How a brushed-steel plate looks.
+enum class SteelLook : uint8_t {
+    raised,   ///< a button at rest
+    pressed,  ///< a button held down: lit, with its bevel turned over
+    disabled, ///< a button that does nothing: darker
+};
+
+/// Draws the plain brushed-steel plate of the remastered menu buttons.
+///
+/// @param width its width, in the larger frame's pixels
+/// @param height its height, in the larger frame's pixels
+/// @param look how it looks
+/// @return the plate, opaque, of four channels; empty when it is under 12 pixels a side
+[[nodiscard]] LargeArt steel_plate(uint32_t width, uint32_t height, SteelLook look);
+
+/// Draws pixels larger, with the steps of their edges smoothed.
+///
+/// @param rgba width * height pixels, 255 where drawn and 0 where not
+/// @param width their width
+/// @param height their height
+/// @param scale how many times larger, 2 or more
+/// @return the picture, of four channels
+[[nodiscard]] LargeArt
+enlarged_pixels(std::span<const uint8_t> rgba, uint32_t width, uint32_t height, uint32_t scale);
+
+/// Tells whether a pixel is of the menu lettering's olive yellow.
+[[nodiscard]] bool lettering_yellow(uint8_t red, uint8_t green, uint8_t blue) noexcept;
+
+/// Draws menu lettering larger, its olive yellow turned to bright gold.
+///
+/// Each yellow keeps its share of the lettering's own brightness: the
+/// darker yellows that fill the gaps inside small letters stay dark, so
+/// that an 'e' is not closed up. Pixels of other colours keep theirs.
+///
+/// @param rgba width * height pixels, 255 where drawn and 0 where not
+/// @param width the lettering's width
+/// @param height the lettering's height
+/// @param scale how many times larger, 2 or more
+/// @return the lettering, of four channels
+[[nodiscard]] LargeArt
+golden_lettering(std::span<const uint8_t> rgba, uint32_t width, uint32_t height, uint32_t scale);
+
+/// Draws a plain grey button of the game's menus larger, as a brushed-steel
+/// plate with its lettering or its symbol on it.
+///
+/// @param op a sprite
+/// @param scale how many times larger, 2 or more
+/// @return the button, or nullopt for a sprite that is no such button
+[[nodiscard]] std::optional<LargeArt> steel_button(const DrawOp& op, uint32_t scale);
 
 /// Finds an op's larger picture; returns null when there is none. The
 /// picture must stay alive until replay_large returns.

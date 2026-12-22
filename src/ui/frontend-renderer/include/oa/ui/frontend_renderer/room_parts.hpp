@@ -16,8 +16,10 @@
 #include "oa/formats/hpi.hpp"
 #include "oa/ui/frontend_renderer.hpp"
 #include "oa/ui/frontend_renderer/artless.hpp"
+#include "oa/ui/frontend_renderer/large_frame.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -33,6 +35,9 @@ struct RoomArt {
     /// the stamp and the frame of a list.
     const ScreenResources* resources{};
     PaletteBytes palette{}; ///< the palette the room is shown in
+    /// The menu under the parts is shown from its larger art, so buttons are
+    /// noted in the canvas to be drawn as its brushed-steel plates.
+    bool steel{};
 };
 
 /// Returns the palette a screen is shown in: its background's own palette,
@@ -42,11 +47,30 @@ struct RoomArt {
 /// @return the palette
 [[nodiscard]] PaletteBytes room_palette(const ScreenResources& resources) noexcept;
 
+/// The lamp a room's on and off button lights.
+enum class RoomLamp : uint8_t {
+    unlit,        ///< neither lamp: the art's third frame
+    green,        ///< the green lamp, which the room lights for On: the art's second frame
+    red,          ///< the red lamp, which the room lights for Off: the art's first frame
+    red_blinking, ///< the red lamp lit and dark in turn (room_lamp_shown); drawn alone, it is red
+};
+
+/// A button noted in a canvas, to be drawn larger as a brushed-steel plate.
+struct RoomPlate {
+    SourceRect rect{};              ///< its place, in the room frame's pixels
+    bool pressed{};                 ///< held down
+    bool disabled{};                ///< does nothing: darker
+    std::optional<RoomLamp> lamp{}; ///< its lamp, when it is a switch
+    std::vector<uint8_t> caption{}; ///< rect's pixels of its caption: RGBA, clear elsewhere
+    std::vector<uint8_t> drawn{};   ///< rect's pixels once the button was drawn: RGB
+};
+
 /// A picture of a room's parts, in the room frame's pixels.
 struct RoomCanvas {
-    SourceRect area{};              ///< the frame pixels the canvas covers
-    Surface surface{};              ///< its pixels, area.width by area.height
-    std::vector<uint8_t> covered{}; ///< a byte a pixel: nonzero where a part is drawn
+    SourceRect area{};               ///< the frame pixels the canvas covers
+    Surface surface{};               ///< its pixels, area.width by area.height
+    std::vector<uint8_t> covered{};  ///< a byte a pixel: nonzero where a part is drawn
+    std::vector<RoomPlate> plates{}; ///< the buttons drawn with RoomArt::steel, in order
 };
 
 /// Makes a canvas over part of a room's frame. Its pixels start as the
@@ -63,6 +87,14 @@ struct RoomCanvas {
 /// @param canvas the canvas
 /// @param[out] rgba the pixels, resized to area.width x area.height x 4
 void room_canvas_rgba(const RoomCanvas& canvas, std::vector<uint8_t>& rgba);
+
+/// Draws a canvas larger, its noted buttons as brushed-steel plates and the
+/// rest smoothed.
+///
+/// @param canvas the canvas
+/// @param scale how many times larger
+/// @return RGBA pixels, clear where no part is drawn; empty without noted buttons
+[[nodiscard]] LargeArt room_canvas_large(const RoomCanvas& canvas, uint32_t scale);
 
 /// Turns UTF-8 words into the bytes the room's fonts draw: the game's code
 /// page, or UTF-8 where game text holds it (present::encode_game_text).
@@ -203,14 +235,6 @@ room_button_group(const formats::gaf::Sequence& sequence, int32_t width, int32_t
 /// @param art the art
 /// @param look the button
 void draw_room_button(RoomCanvas& canvas, const RoomArt& art, const RoomButtonLook& look);
-
-/// The lamp a room's on and off button lights.
-enum class RoomLamp : uint8_t {
-    unlit,        ///< neither lamp: the art's third frame
-    green,        ///< the green lamp, which the room lights for On: the art's second frame
-    red,          ///< the red lamp, which the room lights for Off: the art's first frame
-    red_blinking, ///< the red lamp lit and dark in turn (room_lamp_shown); drawn alone, it is red
-};
 
 /// How long a blinking lamp stays lit, and then dark, in milliseconds: as
 /// long as the room's text cursor shows and hides.
@@ -370,8 +394,8 @@ struct RoomListRow {
     std::string text{};  ///< the row's words, in the room's bytes, at its left
     std::string value{}; ///< words at its right, in the room's bytes; empty for none
     bool heading{};      ///< a heading in the label font, which cannot be chosen
-    bool
-        selected{}; ///< the row the pointer or the keys are on, lit as the room lights a list's selection
+    bool selected{
+    }; ///< the row the pointer or the keys are on, lit as the room lights a list's selection
     bool ticked{};     ///< a tick before the words: what the seat plays now
     bool grey{};       ///< a row that cannot be chosen, darkened as a grayed button is
     bool checkbox{};   ///< the value column shows a check box
