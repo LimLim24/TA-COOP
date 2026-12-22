@@ -80,8 +80,10 @@ fi
 
 # The game's threads share the program's memory, so every object is built
 # for threads; C++ exceptions are WebAssembly's own, which the turn's wait
-# (JavaScript promise integration) can suspend through.
-web_flags="-pthread -fwasm-exceptions"
+# (JavaScript promise integration) can suspend through. WebAssembly's vector
+# instructions let the compiler draw and blend several pixels at once; every
+# browser with JSPI has them, and they round as the plain ones do.
+web_flags="-pthread -fwasm-exceptions -msimd128"
 
 # SDL from its GitHub release, checked against the pin and patched as
 # tools/bootstrap_sdl.py does for every other build.
@@ -176,7 +178,7 @@ fi
 # travel with the game packed at the root of its file system, where
 # SDL_GetBasePath() names them. app.js starts it once the player's
 # archives are in place.
-link_flags="-pthread -fwasm-exceptions -sJSPI -sPTHREAD_POOL_SIZE=12 -sALLOW_MEMORY_GROWTH=1"
+link_flags="-pthread -fwasm-exceptions -sJSPI -sPTHREAD_POOL_SIZE=16 -sALLOW_MEMORY_GROWTH=1"
 link_flags="$link_flags -sINITIAL_MEMORY=512MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB"
 link_flags="$link_flags -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sENVIRONMENT=web,worker"
 link_flags="$link_flags -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sFORCE_FILESYSTEM=1"

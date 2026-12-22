@@ -279,6 +279,11 @@ struct RecordSample;
 
 namespace oa::app {
 
+namespace full_effects {
+struct LightPart;
+struct Placement;
+} // namespace full_effects
+
 enum class BrainLabSaved : uint8_t;
 struct BrainLabMadeReload;
 
@@ -11520,6 +11525,14 @@ class Runtime final : public menu::Host,
         bool live = false,
         float effect_row_offset = 0
     );
+    /// Lists the parts of the effects' light and glow the graphics card adds
+    /// to a battlefield, faded toward cells out of sight as
+    /// compose_match_effect_pixels() fades them. Heat distortion has no part.
+    ///
+    /// @param placement where the battlefield lies in what is drawn into
+    /// @return the parts, none where no light reaches the battlefield
+    std::vector<full_effects::LightPart>
+    match_effect_light(const full_effects::Placement& placement);
     /// Gives the switches the effects are drawn with: light and glow, and
     /// heat while Heat distortion is above 0%.
     renderer_effects::Settings match_effect_settings();
@@ -24772,19 +24785,24 @@ class Runtime final : public menu::Host,
     renderer::DrawList hud_drawing_;
     /// Whether hud_drawing_ is the drawing of the frame in match_hud_cpu_.
     bool hud_drawing_noted_ = false;
-    /// The mark of the drawing hud_large_check_ and hud_large_frame_ were made from.
-    std::optional<uint64_t> hud_large_mark_;
+    /// The drawing hud_large_check_ and hud_large_frame_ were made from; empty before the first.
+    renderer::DrawList hud_large_drawing_;
     renderer::Surface hud_large_check_; ///< the noted HUD drawing at its own size
     renderer::Surface hud_large_frame_; ///< the noted HUD drawing, larger
     SDL_Texture* hud_large_texture_ = nullptr;
-    /// The mark of the drawing hud_large_texture_ holds.
-    std::optional<uint64_t> hud_large_texture_mark_;
+    /// Whether hud_large_texture_ holds hud_large_frame_ whole.
+    bool hud_large_texture_whole_ = false;
     renderer::SameTiles hud_large_same_; ///< kept between frames for its memory
     /// Cached 2x de-dithered terrain RGB for the HD minimap, keyed by world pointer.
     const oa::World* hd_minimap_world_ = nullptr;
     uint32_t hd_minimap_w_ = 0;
     uint32_t hd_minimap_h_ = 0;
     std::vector<uint8_t> hd_minimap_base_;
+    /// The terrain under the fog of war, without blips, rings or the view's frame.
+    std::vector<uint8_t> hd_minimap_fogged_;
+    uint64_t hd_minimap_fogged_ns_ = 0; ///< when it was made, on the steady clock; 0 for never
+    /// What the blips, rings and frame hd_minimap_texture_ holds were drawn from.
+    std::array<uint64_t, 7> hd_minimap_shown_{};
     std::vector<uint8_t> hd_minimap_rgb_;
     SDL_Texture* hd_minimap_texture_ = nullptr;
     /// Main-Menu-style dark armor plate texture for the HUD bezel & sidebar extension.

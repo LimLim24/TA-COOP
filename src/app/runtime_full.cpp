@@ -1115,6 +1115,7 @@ void Runtime::free_full_match_textures() noexcept {
     full.frame = {};
     full.overlay_texture.reset();
     full.effects_upload.reset();
+    full.light_falloff.reset();
     full.overlay = {};
     full.opaque_bands = {};
     full.uploaded_bands = {};
@@ -2651,7 +2652,24 @@ bool Runtime::present_full_match_layers(bool dialogs) {
             const full_effects::Pass pass =
                 match_effects_distort() ? full_effects::Pass::world : full_effects::Pass::light;
             std::string failure(forced_effects_failure);
-            if (!effects_fault)
+            if (!effects_fault && full_effects::card_draws_light)
+                failure = full_effects::add_light(
+                    sdl_.renderer,
+                    full.light_falloff,
+                    {battlefield.x, battlefield.y, battlefield.width, battlefield.height},
+                    moved ? full.executor.target_texture(full.moved_target) : nullptr,
+                    moved ? full.moved_target_factor : 1U,
+                    full.final_target,
+                    [&](full_effects::Placement where) {
+                        // As above: the target is drawn at the rounded view.
+                        if (moved) {
+                            where.origin_x += static_cast<float>(accelerated_.frame_shift[0]);
+                            where.origin_y += static_cast<float>(accelerated_.frame_shift[1]);
+                        }
+                        return match_effect_light(where);
+                    }
+                );
+            else if (!effects_fault)
                 failure = full_effects::compose(
                     sdl_.renderer,
                     full.effects_upload,

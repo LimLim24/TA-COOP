@@ -13,37 +13,30 @@ namespace oa::app::full_effects {
 namespace {
 /// Bytes a pixel of the readback, its RGBA copy and the upload holds.
 constexpr uint64_t pixel_bytes = 4;
-} // namespace
 
-Upload::~Upload() {
-    reset();
-}
-
-void Upload::reset() noexcept {
-    SDL_DestroyTexture(texture);
-    texture = nullptr;
-    width = height = 0;
-}
-
-std::string compose(
+/// Finds where the battlefield lies in the target or the window, and sets
+/// the renderer to draw there in its own pixels.
+///
+/// @param renderer the renderer
+/// @param saved the state it had, which goes back when this ends
+/// @param[out] moved_state the moved target's own state, kept until this ends
+/// @param battlefield window layout rectangle, excluding interface strips
+/// @param moved_target zoomed-out world target, or null for the window
+/// @param moved_factor target pixels per layout pixel
+/// @param final_target the texture the window's frame is presented into, or null for the window
+/// @param[out] placement where the battlefield lies
+/// @return empty on success, otherwise the SDL failure
+std::string place_battlefield(
     SDL_Renderer* renderer,
-    Upload& upload,
+    const RenderState& saved,
+    std::optional<RenderState>& moved_state,
     const SDL_Rect& battlefield,
     SDL_Texture* moved_target,
     uint32_t moved_factor,
-    const std::function<void(const Pixels&)>& process,
-    const SDL_FRect* effect_bounds,
-    const std::function<bool(uint64_t bytes)>& fits,
     SDL_Texture* final_target,
-    Pass pass
+    Placement& placement
 ) {
-    RenderState saved(renderer);
-    std::optional<RenderState> moved_state;
-    SDL_Rect area{};
-    float origin_x = 0.0F;
-    float origin_y = 0.0F;
-    float scale_x = 1.0F;
-    float scale_y = 1.0F;
+    auto& [area, origin_x, origin_y, scale_x, scale_y] = placement;
     if (moved_target != nullptr) {
         if (!SDL_SetRenderTarget(renderer, moved_target))
             return ("the effects world target: " + std::string(SDL_GetError()));
@@ -98,6 +91,166 @@ std::string compose(
         origin_y = (static_cast<float>(area.y) - top) / scale_y;
         saved.use_target_pixels(final_target);
     }
+    return {};
+}
+
+/// The side of one falloff in the falloff's picture, in texels.
+constexpr int falloff_side = 128;
+/// The corners of a light's part.
+constexpr int part_corners = 4;
+
+/// Makes the falloff's picture.
+///
+/// @param renderer the renderer it is made on
+/// @param[in,out] falloff the picture; left alone when it is already made
+/// @return true when the picture is there
+bool make_falloff(SDL_Renderer* renderer, LightFalloff& falloff) {
+    if (falloff.texture != nullptr)
+        return true;
+    std::vector<uint8_t> texels(std::size_t{falloff_side} * falloff_side * pixel_bytes);
+    for (int y = 0; y < falloff_side; ++y) {
+        for (int x = 0; x < falloff_side; ++x) {
+            // The first and last texels' centres lie on the light's edge.
+            const auto along = [](int texel) {
+                return static_cast<float>(texel) / (falloff_side - 1) * 2.0F - 1.0F;
+            };
+            const float inside = std::max(0.0F, 1.0F - along(x) * along(x) - along(y) * along(y));
+            const auto level = static_cast<uint8_t>(std::lround(inside * inside * 255.0F));
+            uint8_t* texel =
+                texels.data() + (std::size_t(y) * falloff_side + std::size_t(x)) * pixel_bytes;
+            texel[0] = texel[1] = texel[2] = level;
+            texel[3] = 255;
+        }
+    }
+    falloff.texture = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, falloff_side, falloff_side
+    );
+    if (falloff.texture != nullptr &&
+        SDL_UpdateTexture(
+            falloff.texture, nullptr, texels.data(), falloff_side * static_cast<int>(pixel_bytes)
+        ) &&
+        SDL_SetTextureBlendMode(falloff.texture, SDL_BLENDMODE_ADD) &&
+        SDL_SetTextureScaleMode(falloff.texture, SDL_SCALEMODE_LINEAR))
+        return true;
+    falloff.reset();
+    return false;
+}
+} // namespace
+
+Upload::~Upload() {
+    reset();
+}
+
+void Upload::reset() noexcept {
+    SDL_DestroyTexture(texture);
+    texture = nullptr;
+    width = height = 0;
+}
+
+LightFalloff::~LightFalloff() {
+    reset();
+}
+
+void LightFalloff::reset() noexcept {
+    SDL_DestroyTexture(texture);
+    texture = nullptr;
+}
+
+std::string add_light(
+    SDL_Renderer* renderer,
+    LightFalloff& falloff,
+    const SDL_Rect& battlefield,
+    SDL_Texture* moved_target,
+    uint32_t moved_factor,
+    SDL_Texture* final_target,
+    const std::function<std::vector<LightPart>(const Placement&)>& gather
+) {
+    const RenderState saved(renderer);
+    std::optional<RenderState> moved_state;
+    Placement placement;
+    if (std::string failure = place_battlefield(
+            renderer,
+            saved,
+            moved_state,
+            battlefield,
+            moved_target,
+            moved_factor,
+            final_target,
+            placement
+        );
+        !failure.empty())
+        return failure;
+    const std::vector<LightPart> parts = gather(placement);
+    if (parts.empty())
+        return {};
+    if (!make_falloff(renderer, falloff))
+        return "making the lights' falloff: " + std::string(SDL_GetError());
+    std::vector<SDL_Vertex> vertices;
+    std::vector<int> indices;
+    vertices.reserve(parts.size() * part_corners);
+    for (const LightPart& part : parts) {
+        const auto first = static_cast<int>(vertices.size());
+        for (int corner = 0; corner < part_corners; ++corner) {
+            const float across = (corner & 1) != 0 ? part.right : part.left;
+            const float down = (corner & 2) != 0 ? part.bottom : part.top;
+            // The edge texels' centres lie on the light's edge.
+            const auto along = [](float at) {
+                return ((at + 1.0F) / 2.0F * (falloff_side - 1) + 0.5F) / falloff_side;
+            };
+            const float share = part.share[static_cast<std::size_t>(corner)];
+            // The processor lights the pixel whose index a place names.
+            vertices.push_back(
+                {{static_cast<float>(placement.area.x) + part.centre_x + across * part.radius_x +
+                      0.5F,
+                  static_cast<float>(placement.area.y) + part.centre_y + down * part.radius_y +
+                      0.5F},
+                 {part.red * share, part.green * share, part.blue * share, 1.0F},
+                 {along(across), along(down)}}
+            );
+        }
+        for (const int corner : {0, 1, 2, 2, 1, 3})
+            indices.push_back(first + corner);
+    }
+    if (!SDL_SetRenderClipRect(renderer, &placement.area) || !SDL_RenderGeometry(
+                                                                 renderer,
+                                                                 falloff.texture,
+                                                                 vertices.data(),
+                                                                 static_cast<int>(vertices.size()),
+                                                                 indices.data(),
+                                                                 static_cast<int>(indices.size())
+                                                             ))
+        return "adding the effects' light: " + std::string(SDL_GetError());
+    return {};
+}
+
+std::string compose(
+    SDL_Renderer* renderer,
+    Upload& upload,
+    const SDL_Rect& battlefield,
+    SDL_Texture* moved_target,
+    uint32_t moved_factor,
+    const std::function<void(const Pixels&)>& process,
+    const SDL_FRect* effect_bounds,
+    const std::function<bool(uint64_t bytes)>& fits,
+    SDL_Texture* final_target,
+    Pass pass
+) {
+    RenderState saved(renderer);
+    std::optional<RenderState> moved_state;
+    Placement placement;
+    if (std::string failure = place_battlefield(
+            renderer,
+            saved,
+            moved_state,
+            battlefield,
+            moved_target,
+            moved_factor,
+            final_target,
+            placement
+        );
+        !failure.empty())
+        return failure;
+    auto& [area, origin_x, origin_y, scale_x, scale_y] = placement;
     int row_offset = 0;
     if (effect_bounds != nullptr) {
         // Clamp before conversion: an off-screen source may be far outside the target.

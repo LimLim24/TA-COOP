@@ -675,6 +675,7 @@ add_library(oa-app-renderer-effects src/app/renderer_effects.cpp src/app/rendere
 add_library(oa::app::renderer_effects ALIAS oa-app-renderer-effects)
 target_include_directories(oa-app-renderer-effects PUBLIC src/app)
 target_link_libraries(oa-app-renderer-effects PUBLIC oa-sim-match-runtime oa-platform-job-pool
+  oa-platform-shims
   PRIVATE oa-options)
 if(BUILD_TESTING)
   foreach(oa_effect_part effects effect_sources effect_events)
