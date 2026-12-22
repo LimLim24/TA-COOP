@@ -1803,6 +1803,10 @@ void OaLayer::check_match_redraws() {
     runtime_.show_match_pause_menu();
     require(runtime_.ingame_menu_column_shown(), "the in-game menu's column does not show");
 
+    runtime_.options_parent_ = Screen::match;
+    runtime_.enter_options_panel();
+    require(runtime_.match_preferences_open(), "Options did not open for the OA button check");
+
     // The layer composed whole from every screen drawn anew, as refresh_match
     // composed it each time before it kept what had not changed: the backdrop
     // under a modal screen with one, the button's face fitted to its place,
