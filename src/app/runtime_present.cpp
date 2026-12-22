@@ -2301,119 +2301,26 @@ void smooth_button_face(renderer::LargeArt& art) {
     return art;
 }
 
-// Upgrades TA's dull olive-yellow bitmap button captions (DrawKind::text) to
-// match our bright golden-yellow gradient (#fff8ba -> #d6b856) at scale*x so
-// every button caption across every menu has uniform bright golden lettering.
+/// Turns the menus' dull yellow lettering to bright gold, larger. Lettering
+/// of other colours is left to the frame's own enlarging.
 [[nodiscard]] std::optional<renderer::LargeArt> remaster_menu_text(
     const renderer::DrawOp& op, uint32_t scale
 ) {
-    if (op.kind != renderer::DrawKind::text || op.width == 0 || op.height == 0 || scale < 2 ||
-        op.pixels.size() < static_cast<std::size_t>(op.width) * op.height * 4U)
-        return std::nullopt;
-
     const std::size_t count = static_cast<std::size_t>(op.width) * op.height;
-    std::size_t colored = 0;
-    std::size_t olive_yellow = 0;
-    for (std::size_t i = 0; i < count; ++i) {
-        if (op.pixels[i * 4U + 3U] == 0)
-            continue;
-        const uint8_t r = op.pixels[i * 4U + 0U];
-        const uint8_t g = op.pixels[i * 4U + 1U];
-        const uint8_t b = op.pixels[i * 4U + 2U];
-        const uint8_t mx = std::max({r, g, b});
-        if (mx < 45)
-            continue; // ignore black outline/shadow
-        ++colored;
-        // TA's hattfont12 button text is muted olive-yellow (r & g >= 70, b lower than r/g).
-        if (r >= 70 && g >= 70 && b + 12 <= std::min(r, g))
-            ++olive_yellow;
-    }
-    if (colored == 0 || olive_yellow * 2U < colored)
+    if (count == 0 || scale < 2 || op.pixels.size() < count * 4U)
         return std::nullopt;
-
-    // Remap olive-yellow glyph pixels to our bright golden-yellow gradient, then
-    // upscale cleanly with edge-preserving bilinear + sharp alpha threshold.
-    const uint32_t dw = op.width * scale;
-    const uint32_t dh = op.height * scale;
-    renderer::LargeArt art;
-    art.width = dw;
-    art.height = dh;
-    art.channels = 4;
-    art.pixels.assign(static_cast<std::size_t>(dw) * dh * 4U, 0);
-
-    std::vector<uint8_t> tinted = op.pixels;
-    for (uint32_t y = 0; y < op.height; ++y) {
-        const double gt = op.height > 1U
-                              ? static_cast<double>(y) / static_cast<double>(op.height - 1U)
-                              : 0.0;
-        const uint8_t gr = clamp_channel(255.0 * (1.0 - gt) + 216.0 * gt);
-        const uint8_t gg = clamp_channel(248.0 * (1.0 - gt) + 186.0 * gt);
-        const uint8_t gb = clamp_channel(186.0 * (1.0 - gt) + 88.0 * gt);
-        for (uint32_t x = 0; x < op.width; ++x) {
-            const std::size_t i = static_cast<std::size_t>(y) * op.width + x;
-            if (tinted[i * 4U + 3U] == 0)
-                continue;
-            const uint8_t r = tinted[i * 4U + 0U];
-            const uint8_t g = tinted[i * 4U + 1U];
-            const uint8_t b = tinted[i * 4U + 2U];
-            if (r >= 70 && g >= 70 && b + 12 <= std::min(r, g)) {
-                tinted[i * 4U + 0U] = gr;
-                tinted[i * 4U + 1U] = gg;
-                tinted[i * 4U + 2U] = gb;
-            }
-        }
+    std::size_t coloured = 0;
+    std::size_t yellow = 0;
+    for (std::size_t at = 0; at < count; ++at) {
+        const uint8_t* pixel = op.pixels.data() + at * 4U;
+        if (pixel[3] == 0 || std::max({pixel[0], pixel[1], pixel[2]}) < 45)
+            continue; // not drawn, or the black outline
+        ++coloured;
+        yellow += renderer::lettering_yellow(pixel[0], pixel[1], pixel[2]) ? 1U : 0U;
     }
-
-    const double inv_scale = 1.0 / static_cast<double>(scale);
-    for (uint32_t y = 0; y < dh; ++y) {
-        const double sy = std::clamp(
-            (static_cast<double>(y) + 0.5) * inv_scale - 0.5,
-            0.0,
-            static_cast<double>(op.height - 1U)
-        );
-        const uint32_t y0 = static_cast<uint32_t>(std::floor(sy));
-        const uint32_t y1 = std::min(y0 + 1U, op.height - 1U);
-        const double fy = sy - static_cast<double>(y0);
-        for (uint32_t x = 0; x < dw; ++x) {
-            const double sx = std::clamp(
-                (static_cast<double>(x) + 0.5) * inv_scale - 0.5,
-                0.0,
-                static_cast<double>(op.width - 1U)
-            );
-            const uint32_t x0 = static_cast<uint32_t>(std::floor(sx));
-            const uint32_t x1 = std::min(x0 + 1U, op.width - 1U);
-            const double fx = sx - static_cast<double>(x0);
-            const std::size_t idx[4] = {
-                static_cast<std::size_t>(y0) * op.width + x0,
-                static_cast<std::size_t>(y0) * op.width + x1,
-                static_cast<std::size_t>(y1) * op.width + x0,
-                static_cast<std::size_t>(y1) * op.width + x1,
-            };
-            const double wt[4] = {
-                (1.0 - fx) * (1.0 - fy),
-                fx * (1.0 - fy),
-                (1.0 - fx) * fy,
-                fx * fy,
-            };
-            double wa = 0.0, wr = 0.0, wg = 0.0, wb = 0.0;
-            for (int k = 0; k < 4; ++k) {
-                const double a = static_cast<double>(tinted[idx[k] * 4U + 3U]) / 255.0;
-                const double w = wt[k] * a;
-                wa += w;
-                wr += static_cast<double>(tinted[idx[k] * 4U + 0U]) * w;
-                wg += static_cast<double>(tinted[idx[k] * 4U + 1U]) * w;
-                wb += static_cast<double>(tinted[idx[k] * 4U + 2U]) * w;
-            }
-            if (wa < 0.35)
-                continue;
-            const std::size_t out = (static_cast<std::size_t>(y) * dw + x) * 4U;
-            art.pixels[out + 0U] = clamp_channel(wr / wa);
-            art.pixels[out + 1U] = clamp_channel(wg / wa);
-            art.pixels[out + 2U] = clamp_channel(wb / wa);
-            art.pixels[out + 3U] = clamp_channel(std::clamp((wa - 0.30) / 0.45, 0.0, 1.0) * 255.0);
-        }
-    }
-    return art;
+    if (coloured == 0 || yellow * 2U < coloured)
+        return std::nullopt;
+    return renderer::golden_lettering(op.pixels, op.width, op.height, scale);
 }
 
 } // namespace
@@ -2445,7 +2352,9 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
             art = remaster_hud_bezel(op, large_art_scale_);
         else if (op.kind == renderer::DrawKind::text)
             art = remaster_menu_text(op, large_art_scale_);
-        else
+        else if (screen_ != Screen::match && op.kind == renderer::DrawKind::sprite)
+            art = renderer::steel_button(op, large_art_scale_);
+        if (!art && op.kind != renderer::DrawKind::text)
             art = remaster_unit_portrait(op, large_art_scale_);
     }
     const std::size_t bytes = art ? art->pixels.size() : 0;

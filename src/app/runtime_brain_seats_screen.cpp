@@ -594,9 +594,14 @@ void paint_room_parts(
 ) {
     if (parts.area.width <= 0 || parts.area.height <= 0)
         return;
+    const kit::Rect at = frame_rect_local(seen, bounds, parts.area);
+    // On a menu shown from its larger art the buttons are drawn to match it.
+    if (const room::LargeArt large = room::room_canvas_large(parts, 2); !large.pixels.empty()) {
+        kit::draw_picture(canvas, at, room::RgbaPicture{large.width, large.height, large.pixels});
+        return;
+    }
     std::vector<uint8_t> rgba;
     room::room_canvas_rgba(parts, rgba);
-    const kit::Rect at = frame_rect_local(seen, bounds, parts.area);
     kit::draw_picture(
         canvas,
         at,
@@ -829,8 +834,7 @@ void add_brain_menu_controls(
             break;
         }
         case BrainMenuKind::options:
-            add(
-                rects[index], "brain-menu.options", kit::ControlKind::button, row.words, true, false
+            add(rects[index], "brain-menu.options", kit::ControlKind::button, row.words, true, false
             );
             break;
         case BrainMenuKind::every_seat:
@@ -903,7 +907,9 @@ void BrainSeatsAccess::write_campaign(Runtime& runtime, const picker::Choice& ch
 }
 
 room::RoomArt BrainSeatsAccess::screen_art(const Runtime& runtime) {
-    return room::RoomArt{&runtime.resources_, room::room_palette(runtime.resources_)};
+    return room::RoomArt{
+        &runtime.resources_, room::room_palette(runtime.resources_), runtime.large_frame_wanted()
+    };
 }
 
 const room::Surface& BrainSeatsAccess::frame(const Runtime& runtime) {
@@ -997,9 +1003,9 @@ BrainMenu BrainSeatsAccess::menu(
         brains.push_back(std::move(row));
     }
     std::stable_sort(
-        brains.begin(), brains.end(), [](const BrainMenuRow& left, const BrainMenuRow& right) {
-            return left.words < right.words;
-        }
+        brains.begin(),
+        brains.end(),
+        [](const BrainMenuRow& left, const BrainMenuRow& right) { return left.words < right.words; }
     );
     // A seat whose brain is missing or unfit plays the built-in player.
     made.rows[1].current = !current_found || current.brain.empty();

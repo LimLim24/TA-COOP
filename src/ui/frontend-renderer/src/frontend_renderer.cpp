@@ -387,6 +387,33 @@ void blit_stretched(
     }
     if (frame.width == 0 || frame.height == 0)
         return;
+    if (drawing_noted()) {
+        // Noted whole, as stretched, so that the larger frame can know it.
+        const std::size_t count =
+            static_cast<std::size_t>(dest_w) * static_cast<std::size_t>(dest_h);
+        std::vector<uint8_t> indices(count);
+        std::vector<uint8_t> coverage(count);
+        for (std::size_t at = 0; at < count; ++at) {
+            const std::size_t row = at / static_cast<std::size_t>(dest_w) * frame.height /
+                                    static_cast<std::size_t>(dest_h);
+            const std::size_t column = at % static_cast<std::size_t>(dest_w) * frame.width /
+                                       static_cast<std::size_t>(dest_w);
+            indices[at] = frame.pixels[row * frame.width + column];
+            coverage[at] = frame.coverage[row * frame.width + column];
+        }
+        note_indexed(
+            DrawKind::sprite,
+            dest_x,
+            dest_y,
+            static_cast<uint32_t>(dest_w),
+            static_cast<uint32_t>(dest_h),
+            indices,
+            coverage,
+            palette,
+            light_row
+        );
+    }
+    const DrawNotesHeld noted_whole;
     for (int row = 0; row < dest_h; ++row) {
         const auto src_y =
             static_cast<uint32_t>(row) * frame.height / static_cast<uint32_t>(dest_h);
@@ -496,10 +523,8 @@ void draw_button_text(
             y,
             palette_rgb(active_palette, fnt_font_ink(selected_font, active_palette)),
             active_palette,
-            {0,
-             0,
-             static_cast<int32_t>(surface.width) - 1,
-             static_cast<int32_t>(surface.height) - 1},
+            {0, 0, static_cast<int32_t>(surface.width) - 1, static_cast<int32_t>(surface.height) - 1
+            },
             game_text,
             most_size
         );
@@ -555,7 +580,8 @@ void light_focus_outline(
                         static_cast<std::size_t>(x - area.left);
         area.pixels[at] =
             light_table[static_cast<std::size_t>(level) * palette_color_count + area.pixels[at]];
-        lit[at] = 1;
+        // How strongly it is lit, for the menu's larger frame.
+        lit[at] = static_cast<uint8_t>(std::min(lit[at] + std::max(level, 1) * 255 / 52, 255));
     };
     for (const auto& ring : rings) {
         const auto& r = ring.rect;
@@ -568,6 +594,24 @@ void light_focus_outline(
         for (int32_t y = r.y1; y <= r.y2; ++y)
             light(r.x1, y, ring.level);
     }
+    if (drawing_noted()) {
+        std::vector<uint8_t> glow(area.pixels.size() * 4U);
+        for (std::size_t at = 0; at < area.pixels.size(); ++at) {
+            const auto colour = palette_rgb(palette, area.pixels[at]);
+            std::copy(
+                colour.begin(), colour.end(), glow.begin() + static_cast<std::ptrdiff_t>(at * 4U)
+            );
+            glow[at * 4U + 3U] = lit[at];
+        }
+        note_glow(
+            area.left,
+            area.top,
+            static_cast<uint32_t>(area.width),
+            static_cast<uint32_t>(area.height),
+            glow
+        );
+    }
+    const DrawNotesHeld noted_whole;
     for (int32_t row = 0; row < area.height; ++row)
         for (int32_t column = 0; column < area.width; ++column) {
             const auto at = static_cast<std::size_t>(row) * area.width + column;
@@ -1442,7 +1486,10 @@ compare_button_art(const ScreenResources& resources, std::string_view name, cons
         [name](const ui::gui_layout::Gadget& gadget) {
             return gadget.common.name.size() == name.size() &&
                    std::equal(
-                       name.begin(), name.end(), gadget.common.name.begin(), [](char a, char b) {
+                       name.begin(),
+                       name.end(),
+                       gadget.common.name.begin(),
+                       [](char a, char b) {
                            return std::tolower(static_cast<unsigned char>(a)) ==
                                   std::tolower(static_cast<unsigned char>(b));
                        }
@@ -2040,10 +2087,8 @@ void render_screen_into(
                 relative_frame = *state->gaf_frame;
             } else if (condition == ButtonCondition::pressed) {
                 relative_frame = 1;
-            } else if (
-                condition == ButtonCondition::disabled &&
-                binding.base_frame < sequence->frames.size()
-            ) {
+            } else if (condition == ButtonCondition::disabled &&
+                       binding.base_frame < sequence->frames.size()) {
                 // A grayed-out button shows the frame two past its normal one,
                 // or the sequence's last when it has fewer.
                 relative_frame = std::min(
