@@ -362,7 +362,14 @@ static_assert(
     "every graphics card choice has its caption"
 );
 /// Enhanced anti-aliasing's captions, in anti_aliasing_levels' order.
+#if defined(__EMSCRIPTEN__)
+constexpr std::array<std::string_view, 3> kAntiAliasingCaptions{"Off", "MSAA", "FXAA"};
+#else
 constexpr std::array<std::string_view, 5> kAntiAliasingCaptions{"Off", "2x", "4x", "8x", "16x"};
+#endif
+/// The row's caption: Smooth edges where this build offers that.
+constexpr std::string_view kAntiAliasingLabel =
+    offers_smooth_edges ? "Smooth edges" : "Enhanced anti-aliasing";
 static_assert(
     kAntiAliasingCaptions.size() == anti_aliasing_levels.size(),
     "every level of anti-aliasing has its caption"
@@ -1821,6 +1828,12 @@ std::string anti_aliasing_hint(const SettingsModel& model, std::size_t line) {
     if (line != 0)
         return {};
     const EngineSettings& settings = *model.settings;
+    if (settings.anti_aliasing == AntiAliasing::msaa)
+        return "Smooths the edges of units and buildings. Costs the graphics card little.";
+    if (settings.anti_aliasing == AntiAliasing::fxaa)
+        return "Smooths every edge in the battlefield, and softens its art a little.";
+    if constexpr (offers_smooth_edges)
+        return "Edges are drawn as they are.";
     const uint8_t drawn = acceleration_of(model).full_supersample;
     if (drawn != 0) {
         // Fewer samples than the row asks: the texture limit or the memory
@@ -3062,8 +3075,8 @@ constexpr std::array<SettingRow, kSettingCount> kDeclared{{
      .lock = &Locks::max_frame_rate,
      .copy = &copy_field<&E::max_frame_rate>},
     {.setting = S::anti_aliasing,
-     .spec = changing(kit::levels("anti-aliasing", "Enhanced anti-aliasing",
-                                  LevelStrip<AntiAliasing, 5, anti_aliasing_levels, &E::anti_aliasing, kAntiAliasingCaptions, &anti_aliasing_word>::stepper(),
+     .spec = changing(kit::levels("anti-aliasing", kAntiAliasingLabel,
+                                  LevelStrip<AntiAliasing, anti_aliasing_levels.size(), anti_aliasing_levels, &E::anti_aliasing, kAntiAliasingCaptions, &anti_aliasing_word>::stepper(),
                                   level_width),
                       &anti_aliasing_hint, &lines<1>)},
     {.setting = S::screen_size,

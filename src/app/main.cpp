@@ -4,6 +4,7 @@
 // oa-game entry point: display setup, the Game files screen where the game
 // folder is missing and the platform brings game files in, intro playback
 // and runtime launch.
+#include "smooth_edges.hpp"
 #include "oa/app/runtime.hpp"
 #include "folder_chooser_screen.hpp"
 #include "game_files_check.hpp"
@@ -538,7 +539,8 @@ struct HostDisplay {
             width,
             height,
             screen_reader_window_flags(
-                game_window_flags(create_full, native_density), hide_until_attached
+                smooth_edges::ask_for_context(game_window_flags(create_full, native_density)),
+                hide_until_attached
             ),
             place_x,
             place_y

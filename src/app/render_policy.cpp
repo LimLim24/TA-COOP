@@ -875,6 +875,8 @@ uint32_t supersample_factor(oa::ui::engine_settings::AntiAliasing level) noexcep
     using oa::ui::engine_settings::AntiAliasing;
     switch (level) {
     case AntiAliasing::off:
+    case AntiAliasing::msaa:
+    case AntiAliasing::fxaa:
         return 1;
     case AntiAliasing::x2:
         return 2;

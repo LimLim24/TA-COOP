@@ -180,7 +180,7 @@ fi
 # archives are in place.
 link_flags="-pthread -fwasm-exceptions -sJSPI -sPTHREAD_POOL_SIZE=16 -sALLOW_MEMORY_GROWTH=1"
 link_flags="$link_flags -sINITIAL_MEMORY=512MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB"
-link_flags="$link_flags -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sENVIRONMENT=web,worker"
+link_flags="$link_flags -sDEFAULT_PTHREAD_STACK_SIZE=2MB -sENVIRONMENT=web,worker -sMAX_WEBGL_VERSION=2"
 link_flags="$link_flags -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sFORCE_FILESYSTEM=1"
 link_flags="$link_flags -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV"
 link_flags="$link_flags --preload-file $build/game-files@/"

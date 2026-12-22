@@ -19,7 +19,7 @@ add_library(oa-ui-engine-settings src/engine_settings.cpp src/dialog.cpp src/dia
 add_library(oa::ui::engine_settings ALIAS oa-ui-engine-settings)
 target_include_directories(oa-ui-engine-settings PUBLIC include)
 target_compile_features(oa-ui-engine-settings PUBLIC cxx_std_20)
-target_link_libraries(oa-ui-engine-settings PUBLIC oa-platform-preferences oa-platform-file-types
+target_link_libraries(oa-ui-engine-settings PUBLIC oa-platform-shims oa-platform-preferences oa-platform-file-types
   oa-data-languages oa-data-limits oa-data-mod-profile oa-ui-pad-controls oa-present
   oa-present-colour-vision
   oa-ui-frontend-renderer oa-formats-fnt oa-formats-hpi oa-ui-kit PRIVATE oa-sim-session oa-ui-decoded oa-ui-library oa-formats-url oa-options
