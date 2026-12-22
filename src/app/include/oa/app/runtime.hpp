@@ -24793,9 +24793,6 @@ class Runtime final : public menu::Host,
     /// Whether hud_large_texture_ holds hud_large_frame_ whole.
     bool hud_large_texture_whole_ = false;
     renderer::SameTiles hud_large_same_; ///< kept between frames for its memory
-    /// The brushed metal below the side column, painted once for its size.
-    SDL_Texture* hud_side_texture_ = nullptr;
-    std::array<int, 3> hud_side_size_{}; ///< its width, its height and where its inner trim ends
     /// Cached 2x de-dithered terrain RGB for the HD minimap, keyed by world pointer.
     const oa::World* hd_minimap_world_ = nullptr;
     uint32_t hd_minimap_w_ = 0;
@@ -24808,6 +24805,11 @@ class Runtime final : public menu::Host,
     std::array<uint64_t, 7> hd_minimap_shown_{};
     std::vector<uint8_t> hd_minimap_rgb_;
     SDL_Texture* hd_minimap_texture_ = nullptr;
+    /// Main-Menu-style dark armor plate texture for the HUD bezel & sidebar extension.
+    std::optional<renderer::LargeArt> hud_bezel_art_;
+    SDL_Texture* hud_bezel_ext_texture_ = nullptr;
+    int hud_bezel_ext_w_ = 0;
+    int hud_bezel_ext_h_ = 0;
     // A package overlay stands over the main menu, so it takes the
     // MAINMENU.GUI laid out under that overlay.
     bool main_menu_overlay_ = false;

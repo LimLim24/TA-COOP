@@ -67,8 +67,7 @@ zooms.
   does each frame sets the frame rate, whatever the graphics card. The HD
   minimap is painted again only when a tick, the camera or the pointer
   changes it, and its fog five times a second; the larger HUD art only where
-  the HUD's drawing changed; the metal below the side column once for its
-  size. The units' geometry is shared among up to 6 threads. The code is
+  the HUD's drawing changed. The units' geometry is shared among up to 6 threads. The code is
   built with WebAssembly's vector instructions. `--bench`
   ([docs/command-line.md](../../../../docs/command-line.md#--bench)) times a
   battle.

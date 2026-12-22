@@ -1838,6 +1838,7 @@ void Runtime::find_large_art() {
     large_art_scale_ = 0;
     large_frame_mark_.reset();
     hud_large_drawing_ = {};
+    hud_bezel_art_.reset();
     try {
         // The larger pictures' folder says how many times larger they are.
         const auto scale_file =
@@ -1847,6 +1848,10 @@ void Runtime::find_large_art() {
         const uint8_t digit = scale_file->bytes.front();
         if (digit >= '2' && digit <= '0' + renderer::large_frame_most_scale)
             large_art_scale_ = static_cast<uint32_t>(digit - '0');
+        if (const auto bezel_file = assets_.read_if_present(
+                std::string(renderer::large_art_folder) + "000000000000be2e.png"
+            ))
+            hud_bezel_art_ = renderer::read_large_art(bezel_file->bytes);
     } catch (const std::exception&) {
         // A file that cannot be read is a file the game does not hold.
         large_art_scale_ = 0;
@@ -1866,9 +1871,6 @@ void Runtime::release_hud_large_texture() noexcept {
         SDL_DestroyTexture(hud_large_texture_);
     hud_large_texture_ = nullptr;
     hud_large_texture_whole_ = false;
-    if (hud_side_texture_ != nullptr)
-        SDL_DestroyTexture(hud_side_texture_);
-    hud_side_texture_ = nullptr;
     release_hd_minimap_texture();
 }
 
@@ -1884,6 +1886,11 @@ void Runtime::release_hd_minimap_texture() noexcept {
     hd_minimap_fogged_.clear();
     hd_minimap_fogged_ns_ = 0;
     hd_minimap_shown_ = {};
+    if (hud_bezel_ext_texture_ != nullptr)
+        SDL_DestroyTexture(hud_bezel_ext_texture_);
+    hud_bezel_ext_texture_ = nullptr;
+    hud_bezel_ext_w_ = 0;
+    hud_bezel_ext_h_ = 0;
 }
 
 namespace {
@@ -2160,11 +2167,21 @@ remaster_unit_portrait(const renderer::DrawOp& op, uint32_t scale) {
     return art;
 }
 
-// Synthesizes a seamless 2x dark brushed-steel industrial armor bezel for the
-// in-match HUD background (top bar, bottom bar, and left sidebar column),
-// smoothly upscaling PANELTOP's METAL/ENERGY/+/- badges over the machined plate.
-[[nodiscard]] std::optional<renderer::LargeArt>
-remaster_hud_bezel(const renderer::DrawOp& op, uint32_t scale) {
+[[nodiscard]] uint32_t mirror_coord(uint32_t v, uint32_t n) noexcept {
+    if (n == 0)
+        return 0;
+    const uint32_t period = n * 2U;
+    const uint32_t m = v % period;
+    return m >= n ? (period - 1U - m) : m;
+}
+
+// Synthesizes a seamless 2x dark industrial steel armor bezel for the in-match
+// HUD background (top bar, bottom bar, and left sidebar column) using the
+// Main-Menu-style dark armor plate texture when present, smoothly upscaling
+// PANELTOP's METAL/ENERGY/+/- badges over the dark plate.
+[[nodiscard]] std::optional<renderer::LargeArt> remaster_hud_bezel(
+    const renderer::DrawOp& op, uint32_t scale, const renderer::LargeArt* bezel_tex
+) {
     if (op.kind != renderer::DrawKind::picture || op.x != 0 || op.y != 0 || op.width < 640 ||
         op.height < 480 || scale < 2 ||
         op.pixels.size() < static_cast<std::size_t>(op.width) * op.height * 3U)
@@ -2177,11 +2194,26 @@ remaster_hud_bezel(const renderer::DrawOp& op, uint32_t scale) {
     const uint32_t bot_y0 = (480U - 32U) * scale;
     const uint32_t bot_y1 = 480U * scale;
 
+    const bool has_bezel = bezel_tex != nullptr && bezel_tex->width > 0 && bezel_tex->height > 0 &&
+                           bezel_tex->channels >= 3 &&
+                           bezel_tex->pixels.size() >= static_cast<std::size_t>(bezel_tex->width) *
+                                                           bezel_tex->height * bezel_tex->channels;
+
     renderer::LargeArt art;
     art.width = dw;
     art.height = dh;
     art.channels = 3;
     art.pixels.assign(static_cast<std::size_t>(dw) * dh * 3U, 0);
+
+    const auto sample_bezel = [&](uint32_t x, uint32_t y, double& br, double& bg, double& bb) {
+        const uint32_t bx = mirror_coord(x, bezel_tex->width);
+        const uint32_t by = mirror_coord(y, bezel_tex->height);
+        const std::size_t off =
+            (static_cast<std::size_t>(by) * bezel_tex->width + bx) * bezel_tex->channels;
+        br = static_cast<double>(bezel_tex->pixels[off + 0]);
+        bg = static_cast<double>(bezel_tex->pixels[off + 1]);
+        bb = static_cast<double>(bezel_tex->pixels[off + 2]);
+    };
 
     const auto grain_of = [](uint32_t y, uint32_t x) noexcept -> double {
         const uint32_t h = ((y * 2654435761U) ^ ((x >> 3) * 2246822519U));
@@ -2225,23 +2257,27 @@ remaster_hud_bezel(const renderer::DrawOp& op, uint32_t scale) {
 
             const std::size_t out = (static_cast<std::size_t>(y) * dw + x) * 3U;
             if (in_side) {
-                // Dark machined gunmetal sidebar armor column with vertical steel edge trim.
-                const double ht = static_cast<double>(x) / static_cast<double>(side_w);
-                double r = 24.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 8.0 + row_grain * 0.7;
-                double g = 27.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 9.0 + row_grain * 0.7;
-                double b = 32.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 10.0 + row_grain * 0.7;
+                double r = 0.0, g = 0.0, b = 0.0;
+                if (has_bezel) {
+                    sample_bezel(x, y, r, g, b);
+                } else {
+                    const double ht = static_cast<double>(x) / static_cast<double>(side_w);
+                    r = 24.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 8.0 + row_grain * 0.7;
+                    g = 27.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 9.0 + row_grain * 0.7;
+                    b = 32.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 10.0 + row_grain * 0.7;
+                }
                 if (x == 0) {
-                    r = 60.0;
-                    g = 66.0;
-                    b = 74.0;
+                    r = 56.0;
+                    g = 62.0;
+                    b = 70.0;
                 } else if (x == side_w - 2U) {
                     r = 66.0;
                     g = 74.0;
                     b = 84.0;
                 } else if (x == side_w - 1U) {
-                    r = 10.0;
-                    g = 12.0;
-                    b = 15.0;
+                    r = 9.0;
+                    g = 11.0;
+                    b = 14.0;
                 }
                 art.pixels[out + 0] = clamp_channel(r);
                 art.pixels[out + 1] = clamp_channel(g);
@@ -2249,31 +2285,31 @@ remaster_hud_bezel(const renderer::DrawOp& op, uint32_t scale) {
                 continue;
             }
 
-            // Top or bottom horizontal brushed-steel bezel strip.
+            // Top or bottom horizontal dark armor bezel strip.
             const uint32_t local_y = in_top ? y : (y - bot_y0);
             const uint32_t strip_h = in_top ? top_h : (bot_y1 - bot_y0);
-            const double t = static_cast<double>(local_y) / static_cast<double>(strip_h - 1U);
-            double r = (40.0 * (1.0 - t) + 18.0 * t) + row_grain + grain_of(y, x) * 0.35;
-            double g = (45.0 * (1.0 - t) + 21.0 * t) + row_grain + grain_of(y, x) * 0.35;
-            double b = (52.0 * (1.0 - t) + 26.0 * t) + row_grain + grain_of(y, x) * 0.35;
+            double r = 0.0, g = 0.0, b = 0.0;
+            if (has_bezel) {
+                // Sample distinct vertical bands of the 512x512 plate for top & bottom bars
+                // so neither bar clashes visually with the other.
+                const uint32_t sample_y = in_top ? (local_y + 110U) : (local_y + 340U);
+                sample_bezel(x, sample_y, r, g, b);
+            } else {
+                const double t = static_cast<double>(local_y) / static_cast<double>(strip_h - 1U);
+                r = (40.0 * (1.0 - t) + 18.0 * t) + row_grain + grain_of(y, x) * 0.35;
+                g = (45.0 * (1.0 - t) + 21.0 * t) + row_grain + grain_of(y, x) * 0.35;
+                b = (52.0 * (1.0 - t) + 26.0 * t) + row_grain + grain_of(y, x) * 0.35;
+            }
 
             if (in_top) {
                 if (local_y == 0) {
-                    r = 92.0;
-                    g = 100.0;
-                    b = 112.0;
-                } else if (local_y == 1) {
-                    r = 64.0;
-                    g = 71.0;
-                    b = 80.0;
-                } else if (local_y == strip_h - 3U) {
-                    r = 64.0;
-                    g = 71.0;
-                    b = 80.0;
+                    r = 76.0;
+                    g = 84.0;
+                    b = 94.0;
                 } else if (local_y == strip_h - 2U) {
-                    r = 28.0;
-                    g = 32.0;
-                    b = 38.0;
+                    r = 54.0;
+                    g = 60.0;
+                    b = 68.0;
                 } else if (local_y == strip_h - 1U) {
                     r = 9.0;
                     g = 11.0;
@@ -2305,17 +2341,13 @@ remaster_hud_bezel(const renderer::DrawOp& op, uint32_t scale) {
                     g = 11.0;
                     b = 14.0;
                 } else if (local_y == 1) {
-                    r = 86.0;
-                    g = 94.0;
-                    b = 106.0;
-                } else if (local_y == 2) {
-                    r = 56.0;
-                    g = 62.0;
-                    b = 70.0;
+                    r = 72.0;
+                    g = 80.0;
+                    b = 90.0;
                 } else if (local_y == strip_h - 1U) {
-                    r = 10.0;
-                    g = 12.0;
-                    b = 15.0;
+                    r = 9.0;
+                    g = 11.0;
+                    b = 14.0;
                 }
             }
 
@@ -2348,62 +2380,6 @@ remaster_menu_text(const renderer::DrawOp& op, uint32_t scale) {
     return renderer::golden_lettering(op.pixels, op.width, op.height, scale);
 }
 
-/// Paints the brushed metal that carries the side column down to the
-/// screen's bottom: the panels' own dark ramp across it, a fine horizontal
-/// grain, a lit left edge, the inner trim and a dark last row.
-///
-/// @param renderer the renderer the picture is made on
-/// @param width the column's width, in pixels
-/// @param height its rows
-/// @param trim_rows the rows the inner trim runs down, from the top
-/// @param first_row the screen row of its first row, which the grain follows
-/// @return the picture; null when the renderer refuses it
-SDL_Texture*
-make_side_metal(SDL_Renderer* renderer, int width, int height, int trim_rows, int first_row) {
-    std::vector<uint8_t> rgb(
-        static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3U
-    );
-    const auto blend = [&](int x, int y, std::array<int, 3> colour, int alpha) {
-        if (x < 0 || y < 0 || x >= width || y >= height)
-            return;
-        uint8_t* pixel = rgb.data() + (static_cast<std::size_t>(y) * width + x) * 3U;
-        for (std::size_t channel = 0; channel < 3; ++channel)
-            pixel[channel] = static_cast<uint8_t>(
-                (colour[channel] * alpha + pixel[channel] * (255 - alpha) + 127) / 255
-            );
-    };
-    for (int y = 0; y < height; ++y) {
-        const uint32_t grain = static_cast<uint32_t>(first_row + y) * 2654435761U;
-        const int tone = (grain & 1U) != 0 ? 255 : 0;
-        const auto strength = static_cast<int>(4U + ((grain >> 8) & 5U));
-        for (int x = 0; x < width; ++x) {
-            const double across = static_cast<double>(x) / static_cast<double>(width);
-            const double centre = 1.0 - std::abs(across - 0.5) * 2.0;
-            uint8_t* pixel = rgb.data() + (static_cast<std::size_t>(y) * width + x) * 3U;
-            pixel[0] = clamp_channel(21.0 + centre * 10.0);
-            pixel[1] = clamp_channel(25.0 + centre * 11.0);
-            pixel[2] = clamp_channel(30.0 + centre * 13.0);
-            if (x >= 1 && x <= width - 3 && y < height - 1)
-                blend(x, y, {tone, tone, tone}, strength);
-        }
-        blend(0, y, {68, 76, 86}, 165);
-        if (y <= trim_rows && trim_rows > 0) {
-            blend(width - 2, y, {72, 80, 90}, 190);
-            blend(width - 1, y, {10, 12, 15}, 245);
-        }
-    }
-    for (int x = 0; x < width; ++x)
-        blend(x, height - 1, {10, 12, 15}, 240);
-    SDL_Texture* made =
-        SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, width, height);
-    if (made != nullptr && SDL_UpdateTexture(made, nullptr, rgb.data(), width * 3) &&
-        SDL_SetTextureBlendMode(made, SDL_BLENDMODE_NONE) &&
-        SDL_SetTextureScaleMode(made, SDL_SCALEMODE_NEAREST))
-        return made;
-    SDL_DestroyTexture(made);
-    return nullptr;
-}
-
 } // namespace
 
 bool Runtime::large_frame_wanted() const noexcept {
@@ -2430,7 +2406,9 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
         smooth_button_face(*art);
     if (!art && large_art_scale_ >= 2) {
         if (screen_ == Screen::match && op.kind == renderer::DrawKind::picture)
-            art = remaster_hud_bezel(op, large_art_scale_);
+            art = remaster_hud_bezel(
+                op, large_art_scale_, hud_bezel_art_ ? &*hud_bezel_art_ : nullptr
+            );
         else if (op.kind == renderer::DrawKind::text)
             art = remaster_menu_text(op, large_art_scale_);
         else if (screen_ != Screen::match && op.kind == renderer::DrawKind::sprite)
@@ -2563,7 +2541,7 @@ void Runtime::present_hud_large_frame() {
         }
     }
 
-    // Continue the left sidebar's dark brushed-steel armor column seamlessly
+    // Continue the left sidebar's Main-Menu-style dark armor plate seamlessly
     // down to the bottom of the screen with zero horizontal break below the
     // order buttons and a clean corner flow into the bottom bar.
     int side_bottom = 0;
@@ -2572,33 +2550,85 @@ void Runtime::present_hud_large_frame() {
             side_bottom = std::max(side_bottom, strip.y + strip.h);
     }
     if (match_layout_.left > 0 && side_bottom > 0 && side_bottom < match_layout_.height) {
-        // Its inner trim stops at the bottom bar, so that the corner flows.
-        const std::array<int, 3> size{
-            match_layout_.left,
-            match_layout_.height - side_bottom,
-            std::clamp(
-                match_layout_.top + static_cast<int>(match_layout_.battlefield_height()) -
-                    side_bottom,
-                0,
-                match_layout_.height - side_bottom
-            )
-        };
-        if (hud_side_texture_ == nullptr || hud_side_size_ != size) {
-            if (hud_side_texture_ != nullptr)
-                SDL_DestroyTexture(hud_side_texture_);
-            hud_side_texture_ =
-                make_side_metal(sdl_.renderer, size[0], size[1], size[2], side_bottom);
-            hud_side_size_ = size;
+        const int ext_w = match_layout_.left;
+        const int ext_h = match_layout_.height - side_bottom;
+        const float sw = static_cast<float>(ext_w);
+        const float sy = static_cast<float>(side_bottom);
+        const float sh = static_cast<float>(ext_h);
+
+        if (hud_bezel_art_ && hud_bezel_art_->width > 0 && hud_bezel_art_->height > 0 &&
+            hud_bezel_art_->channels >= 3) {
+            if (hud_bezel_ext_texture_ == nullptr || hud_bezel_ext_w_ != ext_w ||
+                hud_bezel_ext_h_ != ext_h) {
+                if (hud_bezel_ext_texture_ != nullptr)
+                    SDL_DestroyTexture(hud_bezel_ext_texture_);
+                hud_bezel_ext_texture_ = SDL_CreateTexture(
+                    sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, ext_w, ext_h
+                );
+                if (hud_bezel_ext_texture_ != nullptr) {
+                    SDL_SetTextureScaleMode(hud_bezel_ext_texture_, SDL_SCALEMODE_LINEAR);
+                    SDL_SetTextureBlendMode(hud_bezel_ext_texture_, SDL_BLENDMODE_NONE);
+                    std::vector<uint8_t> rgb(
+                        static_cast<std::size_t>(ext_w) * static_cast<std::size_t>(ext_h) * 3U
+                    );
+                    // Continue directly from y = 960 (where ARMPAN/CORPAN ended at 2x)
+                    // scaled to match the 256-pixel sidebar width so plates align seamlessly.
+                    const double scale_to_2x = 256.0 / static_cast<double>(std::max(1, ext_w));
+                    for (int py = 0; py < ext_h; ++py) {
+                        const uint32_t sy2 =
+                            960U + static_cast<uint32_t>(
+                                       std::lround(static_cast<double>(py) * scale_to_2x)
+                                   );
+                        const uint32_t by = mirror_coord(sy2, hud_bezel_art_->height);
+                        for (int px = 0; px < ext_w; ++px) {
+                            const uint32_t sx2 = static_cast<uint32_t>(
+                                std::lround(static_cast<double>(px) * scale_to_2x)
+                            );
+                            const uint32_t bx = mirror_coord(sx2, hud_bezel_art_->width);
+                            const std::size_t src_off =
+                                (static_cast<std::size_t>(by) * hud_bezel_art_->width + bx) *
+                                hud_bezel_art_->channels;
+                            const std::size_t dst_off =
+                                (static_cast<std::size_t>(py) * static_cast<std::size_t>(ext_w) +
+                                 static_cast<std::size_t>(px)) *
+                                3U;
+                            rgb[dst_off + 0] = hud_bezel_art_->pixels[src_off + 0];
+                            rgb[dst_off + 1] = hud_bezel_art_->pixels[src_off + 1];
+                            rgb[dst_off + 2] = hud_bezel_art_->pixels[src_off + 2];
+                        }
+                    }
+                    SDL_UpdateTexture(hud_bezel_ext_texture_, nullptr, rgb.data(), ext_w * 3);
+                    hud_bezel_ext_w_ = ext_w;
+                    hud_bezel_ext_h_ = ext_h;
+                }
+            }
+            if (hud_bezel_ext_texture_ != nullptr) {
+                const SDL_FRect dst{0.0F, sy, sw, sh};
+                SDL_RenderTexture(sdl_.renderer, hud_bezel_ext_texture_, nullptr, &dst);
+            }
+        } else {
+            SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(sdl_.renderer, 22, 26, 31, 255);
+            const SDL_FRect dst{0.0F, sy, sw, sh};
+            SDL_RenderFillRect(sdl_.renderer, &dst);
         }
-        if (hud_side_texture_ != nullptr) {
-            const SDL_FRect below{
-                0.0F,
-                static_cast<float>(side_bottom),
-                static_cast<float>(size[0]),
-                static_cast<float>(size[1])
-            };
-            SDL_RenderTexture(sdl_.renderer, hud_side_texture_, nullptr, &below);
+
+        // Continuous vertical steel edge trim flowing cleanly down to the bottom
+        // bar's battlefield edge (stopping at the bottom bar so the L-corner flows).
+        SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_BLEND);
+        const float bot_bar_top =
+            static_cast<float>(match_layout_.top + match_layout_.battlefield_height());
+        const float trim_end = std::max(sy, std::min(sy + sh, bot_bar_top));
+        SDL_SetRenderDrawColor(sdl_.renderer, 68, 76, 86, 150);
+        SDL_RenderLine(sdl_.renderer, 0.0F, sy, 0.0F, sy + sh);
+        if (trim_end > sy) {
+            SDL_SetRenderDrawColor(sdl_.renderer, 72, 80, 90, 180);
+            SDL_RenderLine(sdl_.renderer, sw - 2.0F, sy, sw - 2.0F, trim_end);
+            SDL_SetRenderDrawColor(sdl_.renderer, 9, 11, 14, 245);
+            SDL_RenderLine(sdl_.renderer, sw - 1.0F, sy, sw - 1.0F, trim_end);
         }
+        SDL_SetRenderDrawColor(sdl_.renderer, 9, 11, 14, 240);
+        SDL_RenderLine(sdl_.renderer, 0.0F, sy + sh - 1.0F, sw, sy + sh - 1.0F);
     }
 }
 
