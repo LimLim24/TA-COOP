@@ -3,6 +3,7 @@
 
 #include "oa/app/runtime.hpp"
 #include "bench_timers.hpp"
+#include "full_effects.hpp"
 #include "renderer_effect_sources.hpp"
 #include "renderer_effects.hpp"
 #include "renderer_water.hpp"
@@ -206,6 +207,150 @@ std::vector<renderer_effects::Source> Runtime::project_match_effects(
         );
     }
     return projected;
+}
+
+std::vector<full_effects::LightPart>
+Runtime::match_effect_light(const full_effects::Placement& placement) {
+    std::vector<full_effects::LightPart> parts;
+    const auto projected = project_match_effects(
+        static_cast<uint32_t>(std::max(placement.area.w, 0)),
+        static_cast<uint32_t>(std::max(placement.area.h, 0)),
+        placement.origin_x,
+        placement.origin_y,
+        placement.scale_x,
+        placement.scale_y
+    );
+    if (projected.empty())
+        return parts;
+    const auto& sight = match_->sight();
+    const auto coverage = match_->player_coverage(match_view_player());
+    const auto own = static_cast<uint16_t>(1U << (match_view_player() & 0x1fU));
+    const present::world_renderer::FogOptions fog_rules{
+        match_line_of_sight_on(), match_mapping_on(), allied_mapped_bits()
+    };
+    const auto mapped = static_cast<uint16_t>(own | fog_rules.shared_mapped);
+    const auto visible = [&](int column, int row) {
+        if (column < 0 || row < 0 || column >= sight.width || row >= sight.height)
+            return false;
+        const auto index = static_cast<std::size_t>(row) * sight.width + column;
+        const uint16_t bits =
+            index < sight.player_bits.size() ? sight.player_bits[index] : uint16_t{0};
+        if (fog_rules.mapping && (bits & mapped) == 0)
+            return false;
+        return present::world_renderer::cell_shown_in_sight(
+            index < coverage.size() ? coverage[index] : uint16_t{0}, bits, own, fog_rules
+        );
+    };
+    constexpr float cell = present::world_renderer::fog_cell_pixels;
+    const float zoom = match_zoom();
+    const auto place = match_view_place();
+    // The area's pixels to the map's, and the map's to a light's radii.
+    const float map_step_x = 1.0F / (placement.scale_x * zoom);
+    const float map_step_y = 1.0F / (placement.scale_y * zoom);
+    const float map_left = static_cast<float>(place[0]) + placement.origin_x / zoom;
+    const float map_top = static_cast<float>(place[1]) + placement.origin_y / zoom;
+    const auto add = [&](const renderer_effects::Source& source, float energy, float reach) {
+        const float radius_x = std::min(source.radius_pixels, renderer_effects::max_radius) * reach;
+        const float radius_y =
+            source.radius_y_pixels > 0
+                ? std::min(source.radius_y_pixels, renderer_effects::max_radius) * reach
+                : radius_x;
+        full_effects::LightPart whole;
+        whole.centre_x = source.screen_x;
+        whole.centre_y = source.screen_y;
+        whole.radius_x = radius_x;
+        whole.radius_y = radius_y;
+        constexpr float channel_steps = 255;
+        whole.red = std::clamp(source.red, 0.0F, 1.0F) * energy / channel_steps;
+        whole.green = std::clamp(source.green, 0.0F, 1.0F) * energy / channel_steps;
+        whole.blue = std::clamp(source.blue, 0.0F, 1.0F) * energy / channel_steps;
+        // The light's centre and radii on the map, and the cells it reaches.
+        const float centre_x = map_left + source.screen_x * map_step_x;
+        const float centre_y = map_top + source.screen_y * map_step_y;
+        const float reach_x = radius_x * map_step_x;
+        const float reach_y = radius_y * map_step_y;
+        const auto cell_of = [](float at) { return static_cast<int>(std::floor(at / cell)); };
+        const int first_column = cell_of(centre_x - reach_x);
+        const int last_column = cell_of(centre_x + reach_x);
+        const int first_row = cell_of(centre_y - reach_y);
+        const int last_row = cell_of(centre_y + reach_y);
+        bool all_seen = true;
+        for (int row = first_row - 1; all_seen && row <= last_row + 1; ++row)
+            for (int column = first_column - 1; all_seen && column <= last_column + 1; ++column)
+                all_seen = visible(column, row);
+        if (all_seen) {
+            parts.push_back(whole);
+            return;
+        }
+        // Toward cells out of sight the light fades over the last half cell,
+        // so quarters of cells, each faded between its corners, follow it.
+        for (int row = first_row; row <= last_row; ++row) {
+            for (int column = first_column; column <= last_column; ++column) {
+                if (!visible(column, row))
+                    continue;
+                std::array<bool, 9> unseen{};
+                for (int dz = -1; dz <= 1; ++dz)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        unseen[static_cast<std::size_t>((dz + 1) * 3 + dx + 1)] =
+                            !visible(column + dx, row + dz);
+                const auto share_at = [&](float map_x, float map_y) {
+                    float share = 1;
+                    for (int dz = -1; dz <= 1; ++dz)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            if (!unseen[static_cast<std::size_t>((dz + 1) * 3 + dx + 1)])
+                                continue;
+                            const float across = std::max(
+                                {static_cast<float>(column + dx) * cell - map_x,
+                                 map_x - static_cast<float>(column + dx + 1) * cell,
+                                 0.0F}
+                            );
+                            const float down = std::max(
+                                {static_cast<float>(row + dz) * cell - map_y,
+                                 map_y - static_cast<float>(row + dz + 1) * cell,
+                                 0.0F}
+                            );
+                            share = std::min(share, std::hypot(across, down) / (cell * 0.5F));
+                        }
+                    return share;
+                };
+                for (int quarter = 0; quarter < 4; ++quarter) {
+                    const float half = cell * 0.5F;
+                    const float left =
+                        static_cast<float>(column) * cell + static_cast<float>(quarter & 1) * half;
+                    const float top =
+                        static_cast<float>(row) * cell + static_cast<float>(quarter >> 1) * half;
+                    const float x0 = std::max(left, centre_x - reach_x);
+                    const float x1 = std::min(left + half, centre_x + reach_x);
+                    const float y0 = std::max(top, centre_y - reach_y);
+                    const float y1 = std::min(top + half, centre_y + reach_y);
+                    if (x0 >= x1 || y0 >= y1)
+                        continue;
+                    full_effects::LightPart part = whole;
+                    part.left = (x0 - centre_x) / reach_x;
+                    part.right = (x1 - centre_x) / reach_x;
+                    part.top = (y0 - centre_y) / reach_y;
+                    part.bottom = (y1 - centre_y) / reach_y;
+                    part.share = {
+                        share_at(x0, y0), share_at(x1, y0), share_at(x0, y1), share_at(x1, y1)
+                    };
+                    parts.push_back(part);
+                }
+            }
+        }
+    };
+    const auto settings = match_effect_settings();
+    for (const auto& source :
+         std::span(projected).first(std::min(projected.size(), renderer_effects::max_sources))) {
+        if (!renderer_effects::valid_source(source))
+            continue;
+        if (settings.coloured_lighting && source.light > 0)
+            add(source, std::min(source.light, 2.0F) * renderer_effects::light_energy, 1.0F);
+        if (settings.wreck_glow && source.glow > 0)
+            add(source,
+                std::min(source.glow, 2.0F) * renderer_effects::glow_energy,
+                renderer_effects::glow_radius_fraction);
+    }
+    return parts;
 }
 
 void Runtime::compose_projected_match_effects(

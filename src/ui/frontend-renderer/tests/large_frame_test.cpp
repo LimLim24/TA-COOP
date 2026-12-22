@@ -266,7 +266,7 @@ void draws_larger() {
         return op.kind == renderer::DrawKind::picture ? &large_background : &large_sprite;
     };
     renderer::replay_large(list, 4, art, frame);
-    expect(asked == 2, "lettering and fills ask for no larger picture");
+    expect(asked == 3, "fills ask for no larger picture");
     expect(at(frame, 0, 0) == Colour{100, 100, 100}, "the larger background");
     expect(at(frame, 64, 32) == Colour{200, 0, 0}, "the larger sprite's drawn pixel");
     expect(at(frame, 65, 32) == Colour{150, 50, 50}, "its half-drawn pixel is mixed");
@@ -402,6 +402,79 @@ void compares_tiles() {
     expect(same.runs.empty() && same.sparks.empty(), "another size is the same nowhere");
 }
 
+/// Drawing the changed parts again gives the frames the whole drawing gives.
+void draws_changed_parts() {
+    constexpr uint32_t width = 64;
+    constexpr uint32_t height = 48;
+    const auto lettering = [](int32_t x, int32_t y, uint8_t tone) {
+        renderer::DrawOp op;
+        op.kind = renderer::DrawKind::text;
+        op.x = x;
+        op.y = y;
+        op.width = 9;
+        op.height = 5;
+        for (uint32_t pixel = 0; pixel < op.width * op.height; ++pixel)
+            op.pixels.insert(
+                op.pixels.end(), {tone, 40, 90, static_cast<uint8_t>(pixel % 3 != 0 ? 255 : 0)}
+            );
+        return op;
+    };
+    renderer::DrawList before;
+    before.width = width;
+    before.height = height;
+    renderer::DrawOp panel;
+    panel.kind = renderer::DrawKind::picture;
+    panel.width = width;
+    panel.height = height;
+    panel.pixels = made_picture(width, height);
+    before.ops = {panel, lettering(4, 3, 200), lettering(40, 30, 100), lettering(-3, 44, 150)};
+    expect(renderer::changed_parts(before, before).empty(), "the same drawing has no changed part");
+
+    renderer::DrawList after = before;
+    after.ops[1] = lettering(6, 4, 210);
+    after.ops[3] = lettering(-3, 44, 151);
+    const std::vector<renderer::DrawPart> parts = renderer::changed_parts(before, after);
+    expect(parts.size() == 2, "each changed op has a part, its old and new places joined");
+    if (parts.size() == 2) {
+        expect(
+            parts[0].x == 4 && parts[0].y == 3 && parts[0].width == 11 && parts[0].height == 6,
+            "a moved op's part holds both places"
+        );
+        expect(
+            parts[1].x == 0 && parts[1].width == 6 && parts[1].height == 4,
+            "a part is cut off at the drawing's edges"
+        );
+    }
+
+    uint32_t asked = 0;
+    const renderer::LargeArtSource art = [&](const renderer::DrawOp&) {
+        ++asked;
+        return static_cast<const renderer::LargeArt*>(nullptr);
+    };
+    renderer::Surface small;
+    renderer::Surface large;
+    renderer::replay_small(before, small);
+    renderer::replay_large(before, 3, {}, large);
+    for (const renderer::DrawPart& part : parts) {
+        renderer::replay_small(after, part, small);
+        renderer::replay_large(after, part, 3, art, large);
+    }
+    renderer::Surface whole_small;
+    renderer::Surface whole_large;
+    renderer::replay_small(after, whole_small);
+    renderer::replay_large(after, 3, {}, whole_large);
+    expect(small.rgb == whole_small.rgb, "the parts drawn again give the whole drawing");
+    expect(large.rgb == whole_large.rgb, "the parts drawn again larger give the whole drawing");
+    expect(asked == 4, "larger pictures are asked for only where an op reaches a part");
+
+    after.ops.pop_back();
+    const auto all = renderer::changed_parts(before, after);
+    expect(
+        all.size() == 1 && all[0].width == width && all[0].height == height,
+        "another number of ops changes the whole drawing"
+    );
+}
+
 void spark_colour_is_the_palettes() {
     oa::Image background;
     expect(
@@ -426,6 +499,7 @@ int main() {
     rounds_slanted_steps();
     reads_larger_pictures();
     compares_tiles();
+    draws_changed_parts();
     spark_colour_is_the_palettes();
     return failures == 0 ? 0 : 1;
 }

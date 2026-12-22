@@ -166,6 +166,23 @@ class DrawNotesHeld {
 /// Reckons a number that is the same for two lists that draw the same.
 [[nodiscard]] uint64_t draw_list_mark(const DrawList& list) noexcept;
 
+/// A rectangle of a drawing, in the menu's pixels, inside it.
+struct DrawPart {
+    uint32_t x = 0;
+    uint32_t y = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
+/// Finds the parts in which two drawings can differ: the places of the ops
+/// that are not the same in both.
+///
+/// @param before the drawing a frame was made from
+/// @param after the drawing it is to show
+/// @return no part for the same drawing; the whole of after where the sizes
+///     or the number of ops differ; parts never overlap
+[[nodiscard]] std::vector<DrawPart> changed_parts(const DrawList& before, const DrawList& after);
+
 /// A larger picture, read.
 struct LargeArt {
     uint32_t width = 0;
@@ -191,6 +208,13 @@ using LargeArtSource = std::function<const LargeArt*(const DrawOp& op)>;
 /// @param[out] frame made list.width by list.height, black where nothing is drawn
 void replay_small(const DrawList& list, Surface& frame);
 
+/// Draws a part of a list again over a frame replay_small made.
+///
+/// @param list the noted drawing, of the frame's size
+/// @param part the part drawn
+/// @param[in,out] frame the frame; nothing outside the part changes
+void replay_small(const DrawList& list, const DrawPart& part, Surface& frame);
+
 /// Draws a list larger.
 ///
 /// A picture or a sprite whose larger picture is found, of exactly the
@@ -203,6 +227,21 @@ void replay_small(const DrawList& list, Surface& frame);
 /// @param art finds larger pictures; may be empty
 /// @param[out] frame made list.width * scale by list.height * scale
 void replay_large(const DrawList& list, uint32_t scale, const LargeArtSource& art, Surface& frame);
+
+/// Draws a part of a list again over a frame replay_large made at a scale.
+///
+/// @param list the noted drawing
+/// @param part the part drawn, in the menu's own pixels
+/// @param scale the scale the frame was made at
+/// @param art finds larger pictures, asked only for ops that reach the part
+/// @param[in,out] frame the frame; nothing outside the part changes
+void replay_large(
+    const DrawList& list,
+    const DrawPart& part,
+    uint32_t scale,
+    const LargeArtSource& art,
+    Surface& frame
+);
 
 /// A row of neighbouring tiles that are the same in two frames.
 struct SameRun {

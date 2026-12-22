@@ -54,7 +54,7 @@ zooms.
   turn (the loading screen, the progress of long work) give the page its
   turn at each `SDL_Delay`. Chrome 137 and later have it; Firefox and
   Safari do not yet.
-- **Threads.** The game's threads are WebAssembly threads from a pool of 12
+- **Threads.** The game's threads are WebAssembly threads from a pool of 16
   started with the page. They need shared memory, which the browser gives
   only to a page served with `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp`, as `serve.py` does.
@@ -63,6 +63,19 @@ zooms.
 - **Drawing.** SDL's `opengles2` renderer over WebGL 2, the standard tier's
   renderer walk taking it first. Where there is no WebGL the walk ends at
   SDL's software renderer.
+- **Speed.** The page draws and simulates on one thread, so what that thread
+  does each frame sets the frame rate, whatever the graphics card. The HD
+  minimap is painted again only when a tick, the camera or the pointer
+  changes it, and its fog five times a second; the larger HUD art only where
+  the HUD's drawing changed; the metal below the side column once for its
+  size. The units' geometry is shared among up to 6 threads. The code is
+  built with WebAssembly's vector instructions. `--bench`
+  ([docs/command-line.md](../../../../docs/command-line.md#--bench)) times a
+  battle.
+- **Effects.** The graphics card adds the light of explosions itself. Heat
+  distortion is not drawn in the page, whatever its setting: it needs the
+  battlefield read back from the card, which in a browser holds the page's
+  thread until the browser's graphics process has caught up.
 - **Files.** The archives are read where the browser keeps them. Each
   appears in the game's file system under `/game` as a file whose reads go
   to a worker holding the kept file open: the game reads on the page's own

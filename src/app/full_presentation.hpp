@@ -438,6 +438,8 @@ struct Runtime::FullPresentation {
     bool world_covered{};
     /// Reused upload of the world after optional lighting and heat distortion.
     full_effects::Upload effects_upload;
+    /// The falloff the card draws the effects' light through.
+    full_effects::LightFalloff light_falloff;
     TiledTexture overlay_texture;
     std::vector<uint8_t> overlay; ///< ARGB8888 words, the battlefield's size
     std::vector<uint8_t> opaque_bands;

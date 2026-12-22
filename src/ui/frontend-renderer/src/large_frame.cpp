@@ -55,13 +55,25 @@ struct Inside {
     [[nodiscard]] bool empty() const noexcept { return left >= right || top >= bottom; }
 };
 
-Inside inside(int64_t x, int64_t y, int64_t width, int64_t height, const Surface& frame) {
+/// Returns the part of a rectangle inside another.
+Inside inside(int64_t x, int64_t y, int64_t width, int64_t height, const Inside& clip) {
     return {
-        std::max<int64_t>(x, 0),
-        std::max<int64_t>(y, 0),
-        std::min<int64_t>(x + width, frame.width),
-        std::min<int64_t>(y + height, frame.height),
+        std::max<int64_t>(x, clip.left),
+        std::max<int64_t>(y, clip.top),
+        std::min<int64_t>(x + width, clip.right),
+        std::min<int64_t>(y + height, clip.bottom),
     };
+}
+
+/// Returns a drawing's part at a scale, held inside a frame.
+Inside scaled_part(const DrawPart& part, int64_t times, const Surface& frame) {
+    return inside(
+        part.x * times,
+        part.y * times,
+        part.width * times,
+        part.height * times,
+        {0, 0, frame.width, frame.height}
+    );
 }
 
 /// Makes a frame of a size, every pixel black.
@@ -98,9 +110,10 @@ void fill_rect(
     int64_t y,
     int64_t width,
     int64_t height,
-    std::array<uint8_t, 3> colour
+    std::array<uint8_t, 3> colour,
+    const Inside& clip
 ) {
-    const Inside part = inside(x, y, width, height, frame);
+    const Inside part = inside(x, y, width, height, clip);
     if (part.empty())
         return;
     for (int64_t row = part.top; row < part.bottom; ++row) {
@@ -118,10 +131,17 @@ void fill_rect(
 /// @param width the picture's width
 /// @param height the picture's height
 /// @param rgba its width * height * 4 bytes
+/// @param clip the part of the frame drawn on
 void blend_rgba(
-    Surface& frame, int64_t x, int64_t y, uint32_t width, uint32_t height, const uint8_t* rgba
+    Surface& frame,
+    int64_t x,
+    int64_t y,
+    uint32_t width,
+    uint32_t height,
+    const uint8_t* rgba,
+    const Inside& clip
 ) {
-    const Inside part = inside(x, y, width, height, frame);
+    const Inside part = inside(x, y, width, height, clip);
     if (part.empty())
         return;
     for (int64_t row = part.top; row < part.bottom; ++row) {
@@ -147,9 +167,15 @@ void blend_rgba(
 
 /// Copies pixels of red, green and blue over a frame.
 void copy_rgb(
-    Surface& frame, int64_t x, int64_t y, uint32_t width, uint32_t height, const uint8_t* rgb
+    Surface& frame,
+    int64_t x,
+    int64_t y,
+    uint32_t width,
+    uint32_t height,
+    const uint8_t* rgb,
+    const Inside& clip
 ) {
-    const Inside part = inside(x, y, width, height, frame);
+    const Inside part = inside(x, y, width, height, clip);
     if (part.empty())
         return;
     const auto bytes = static_cast<std::size_t>(part.right - part.left) * 3U;
@@ -454,21 +480,90 @@ std::optional<LargeArt> read_large_art(std::span<const uint8_t> file) {
     return art;
 }
 
+std::vector<DrawPart> changed_parts(const DrawList& before, const DrawList& after) {
+    // Past this many parts one that holds them all costs less than each alone.
+    constexpr std::size_t most_parts = 16;
+    if (before.width != after.width || before.height != after.height ||
+        before.ops.size() != after.ops.size())
+        return {{0, 0, after.width, after.height}};
+    const Inside frame{0, 0, after.width, after.height};
+    std::vector<Inside> parts;
+    // Adds a place, joined with every part it meets, so that none overlap.
+    const auto add = [&parts](Inside place) {
+        for (std::size_t at = 0; at < parts.size();) {
+            const Inside& other = parts[at];
+            if (place.left >= other.right || other.left >= place.right ||
+                place.top >= other.bottom || other.top >= place.bottom) {
+                ++at;
+                continue;
+            }
+            place = {
+                std::min(place.left, other.left),
+                std::min(place.top, other.top),
+                std::max(place.right, other.right),
+                std::max(place.bottom, other.bottom)
+            };
+            parts.erase(parts.begin() + static_cast<std::ptrdiff_t>(at));
+            at = 0;
+        }
+        parts.push_back(place);
+    };
+    for (std::size_t at = 0; at < after.ops.size(); ++at) {
+        const DrawOp& old = before.ops[at];
+        const DrawOp& now = after.ops[at];
+        if (old.kind == now.kind && old.x == now.x && old.y == now.y && old.width == now.width &&
+            old.height == now.height && old.colour == now.colour && old.pixels == now.pixels)
+            continue;
+        for (const DrawOp* op : {&old, &now})
+            if (const Inside place = inside(op->x, op->y, op->width, op->height, frame);
+                !place.empty())
+                add(place);
+    }
+    if (parts.size() > most_parts) {
+        Inside all = parts.front();
+        for (const Inside& part : parts)
+            all = {
+                std::min(all.left, part.left),
+                std::min(all.top, part.top),
+                std::max(all.right, part.right),
+                std::max(all.bottom, part.bottom)
+            };
+        parts.assign(1, all);
+    }
+    std::vector<DrawPart> found;
+    for (const Inside& part : parts)
+        found.push_back(
+            {static_cast<uint32_t>(part.left),
+             static_cast<uint32_t>(part.top),
+             static_cast<uint32_t>(part.right - part.left),
+             static_cast<uint32_t>(part.bottom - part.top)}
+        );
+    return found;
+}
+
 void replay_small(const DrawList& list, Surface& frame) {
     make_frame(frame, list.width, list.height);
+    replay_small(list, {0, 0, list.width, list.height}, frame);
+}
+
+void replay_small(const DrawList& list, const DrawPart& part, Surface& frame) {
+    const Inside clip = scaled_part(part, 1, frame);
+    if (clip.empty())
+        return;
+    fill_rect(frame, clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top, {}, clip);
     for (const DrawOp& op : list.ops) {
         if (!whole(op))
             continue;
         switch (op.kind) {
         case DrawKind::fill:
-            fill_rect(frame, op.x, op.y, op.width, op.height, op.colour);
+            fill_rect(frame, op.x, op.y, op.width, op.height, op.colour, clip);
             break;
         case DrawKind::picture:
-            copy_rgb(frame, op.x, op.y, op.width, op.height, op.pixels.data());
+            copy_rgb(frame, op.x, op.y, op.width, op.height, op.pixels.data(), clip);
             break;
         case DrawKind::sprite:
         case DrawKind::text:
-            blend_rgba(frame, op.x, op.y, op.width, op.height, op.pixels.data());
+            blend_rgba(frame, op.x, op.y, op.width, op.height, op.pixels.data(), clip);
             break;
         }
     }
@@ -477,14 +572,31 @@ void replay_small(const DrawList& list, Surface& frame) {
 void replay_large(const DrawList& list, uint32_t scale, const LargeArtSource& art, Surface& frame) {
     scale = std::clamp<uint32_t>(scale, 2, large_frame_most_scale);
     make_frame(frame, list.width * scale, list.height * scale);
+    replay_large(list, {0, 0, list.width, list.height}, scale, art, frame);
+}
+
+void replay_large(
+    const DrawList& list,
+    const DrawPart& part,
+    uint32_t scale,
+    const LargeArtSource& art,
+    Surface& frame
+) {
+    scale = std::clamp<uint32_t>(scale, 2, large_frame_most_scale);
     const int64_t times = scale;
+    const Inside clip = scaled_part(part, times, frame);
+    if (clip.empty())
+        return;
+    fill_rect(frame, clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top, {}, clip);
     for (const DrawOp& op : list.ops) {
         if (!whole(op))
             continue;
         const int64_t x = op.x * times;
         const int64_t y = op.y * times;
+        if (inside(x, y, op.width * times, op.height * times, clip).empty())
+            continue;
         if (op.kind == DrawKind::fill) {
-            fill_rect(frame, x, y, op.width * times, op.height * times, op.colour);
+            fill_rect(frame, x, y, op.width * times, op.height * times, op.colour, clip);
             continue;
         }
         const LargeArt* larger = art ? art(op) : nullptr;
@@ -495,30 +607,30 @@ void replay_large(const DrawList& list, uint32_t scale, const LargeArtSource& ar
             larger = nullptr;
         if (op.kind == DrawKind::picture) {
             if (larger != nullptr && larger->channels == 3) {
-                copy_rgb(frame, x, y, larger->width, larger->height, larger->pixels.data());
+                copy_rgb(frame, x, y, larger->width, larger->height, larger->pixels.data(), clip);
                 continue;
             }
             if (larger != nullptr && larger->channels == 4) {
-                blend_rgba(frame, x, y, larger->width, larger->height, larger->pixels.data());
+                blend_rgba(frame, x, y, larger->width, larger->height, larger->pixels.data(), clip);
                 continue;
             }
             // Without a larger picture each pixel is repeated.
-            const Inside part = inside(x, y, op.width * times, op.height * times, frame);
-            for (int64_t row = part.top; row < part.bottom; ++row) {
+            const Inside shown = inside(x, y, op.width * times, op.height * times, clip);
+            for (int64_t row = shown.top; row < shown.bottom; ++row) {
                 const uint8_t* from =
                     op.pixels.data() + static_cast<std::size_t>((row - y) / times) * op.width * 3U;
-                uint8_t* out = pixel_at(frame, part.left, row);
-                for (int64_t column = part.left; column < part.right; ++column, out += 3)
+                uint8_t* out = pixel_at(frame, shown.left, row);
+                for (int64_t column = shown.left; column < shown.right; ++column, out += 3)
                     std::memcpy(out, from + static_cast<std::size_t>((column - x) / times) * 3U, 3);
             }
             continue;
         }
         if (larger != nullptr && larger->channels == 4) {
-            blend_rgba(frame, x, y, larger->width, larger->height, larger->pixels.data());
+            blend_rgba(frame, x, y, larger->width, larger->height, larger->pixels.data(), clip);
             continue;
         }
         const std::vector<uint8_t> made = enlarged(op, scale);
-        blend_rgba(frame, x, y, op.width * scale, op.height * scale, made.data());
+        blend_rgba(frame, x, y, op.width * scale, op.height * scale, made.data(), clip);
     }
 }
 
