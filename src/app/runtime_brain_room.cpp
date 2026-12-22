@@ -21,6 +21,7 @@
 #include "library_host.hpp"
 #include "engine_settings_state.hpp"
 
+#include "oa/app/brain_seats.hpp"
 #include "oa/app/content/updates.hpp"
 #include "oa/app/game_directory.hpp"
 #include "oa/app/mod_summary.hpp"
@@ -79,6 +80,9 @@ namespace room = oa::ui::frontend_renderer;
 /// Writes a choice onto the computers this machine runs. The screen is not
 /// a member, and a lambda handed to the picker reaches the choice through this.
 struct BrainRoomAccess {
+    /// Returns the id of the brain made the default, empty for none.
+    static std::string default_brain(Runtime& runtime) { return runtime.default_brain(); }
+
     /// Writes the choice onto one computer, or onto every computer this machine runs.
     ///
     /// @param runtime the runtime
@@ -475,6 +479,15 @@ Published describe_choice(
     };
     Published published;
     if (choice.brain.empty()) {
+        // TA-COOP: a Hard computer that chose no brain is played by the Hard
+        // brain (with_hard_brain), so the room calls it by that name. What
+        // the room sends the others is unchanged.
+        if (choice.level == level_id_of(brain::Difficulty::hard) &&
+            BrainRoomAccess::default_brain(runtime).empty()) {
+            if (const brain::InstalledBrain* played =
+                    brain::find(listing, std::string(hard_computer_brain)))
+                published.shown.name = names_of(played->manifest, choice.level).name;
+        }
         published.shown.level = built_in_word(runtime, choice.level);
         published.difficulty = static_cast<uint8_t>(built_in_difficulty(choice.level));
         return keep(std::move(published));

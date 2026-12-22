@@ -6,7 +6,9 @@
 #include "oa/formats/png.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace oa::ui::frontend_renderer {
 
@@ -98,6 +100,7 @@ bool whole(const DrawOp& op) {
         return op.pixels.size() == count * 3U;
     case DrawKind::sprite:
     case DrawKind::text:
+    case DrawKind::glow:
         return op.pixels.size() == count * 4U;
     }
     return false;
@@ -541,6 +544,272 @@ std::vector<DrawPart> changed_parts(const DrawList& before, const DrawList& afte
     return found;
 }
 
+namespace {
+
+/// Draws a glow: the lit colours it was noted with, or what is under it lit.
+void light_rgba(
+    Surface& frame, const DrawOp& op, int64_t times, bool noted_colours, const Inside& clip
+) {
+    const int64_t x = op.x * times;
+    const int64_t y = op.y * times;
+    const Inside part = inside(x, y, op.width * times, op.height * times, clip);
+    for (int64_t row = part.top; row < part.bottom; ++row) {
+        const uint8_t* from =
+            op.pixels.data() + static_cast<std::size_t>((row - y) / times) * op.width * 4U;
+        uint8_t* out = pixel_at(frame, part.left, row);
+        for (int64_t column = part.left; column < part.right; ++column, out += 3) {
+            const uint8_t* lit = from + static_cast<std::size_t>((column - x) / times) * 4U;
+            if (lit[3] == 0)
+                continue;
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                out[channel] =
+                    noted_colours
+                        ? lit[channel]
+                        : static_cast<uint8_t>(out[channel] + (255 - out[channel]) * lit[3] / 255);
+        }
+    }
+}
+
+/// The rows of a remastered button's face from its top edge, sampled from the
+/// finished art (tools/coop/web/large-art): red, green and blue are within a
+/// few of each other, so one number a row and a fixed tint give them back.
+constexpr uint32_t steel_edge = 4;
+constexpr std::array<uint8_t, steel_edge> raised_top{16, 28, 116, 207};
+constexpr std::array<uint8_t, steel_edge> raised_bottom{55, 60, 28, 16};
+constexpr std::array<uint8_t, steel_edge> pressed_top{16, 28, 35, 51};
+constexpr std::array<uint8_t, steel_edge> pressed_bottom{211, 147, 28, 16};
+constexpr std::array<uint8_t, steel_edge> raised_left{16, 28, 116, 209};
+constexpr std::array<uint8_t, steel_edge> raised_right{53, 65, 28, 16};
+constexpr std::array<uint8_t, steel_edge> pressed_left{16, 28, 35, 48};
+constexpr std::array<uint8_t, steel_edge> pressed_right{206, 137, 28, 16};
+/// The brush marks: how much lighter or darker each row is than the face.
+constexpr std::array<int8_t, 16> brush{0, 5, 3, -2, -5, 1, 6, 4, -3, 2, 5, -4, -6, 3, 0, -2};
+
+/// The tint of the steel: a little less red and a little more blue than grey.
+void put_steel(uint8_t* out, int32_t level) noexcept {
+    out[0] = static_cast<uint8_t>(std::clamp(level - 4, 0, 255));
+    out[1] = static_cast<uint8_t>(std::clamp(level, 0, 255));
+    out[2] = static_cast<uint8_t>(std::clamp(level + 4, 0, 255));
+    out[3] = 255;
+}
+
+/// The least of a letter's own brightness that shows as gold; what is
+/// darker is a gap or an edge and takes the outline's colour.
+constexpr double letter_floor = 0.48;
+/// The share at which a letter is wholly gold.
+constexpr double letter_full = 0.86;
+constexpr double outline_level = 20.0;
+
+} // namespace
+
+void note_glow(
+    int32_t x, int32_t y, uint32_t width, uint32_t height, std::span<const uint8_t> rgba
+) {
+    const uint64_t count = uint64_t{width} * height;
+    if (noted_list == nullptr || count == 0 || count > most_sprite_pixels ||
+        rgba.size() < count * 4U)
+        return;
+    DrawOp op;
+    op.kind = DrawKind::glow;
+    op.x = x;
+    op.y = y;
+    op.width = width;
+    op.height = height;
+    op.pixels.assign(rgba.begin(), rgba.begin() + static_cast<std::ptrdiff_t>(count * 4U));
+    noted_list->ops.push_back(std::move(op));
+}
+
+LargeArt steel_plate(uint32_t width, uint32_t height, SteelLook look) {
+    LargeArt plate;
+    if (width < 12 || height < 12 || width > most_large_side || height > most_large_side)
+        return plate;
+    plate.width = width;
+    plate.height = height;
+    plate.channels = 4;
+    plate.pixels.resize(static_cast<std::size_t>(width) * height * 4U);
+    const bool pressed = look == SteelLook::pressed;
+    const auto& top = pressed ? pressed_top : raised_top;
+    const auto& bottom = pressed ? pressed_bottom : raised_bottom;
+    const auto& left = pressed ? pressed_left : raised_left;
+    const auto& right = pressed ? pressed_right : raised_right;
+    // The face runs from light to dark, the other way when pressed.
+    const int32_t from = look == SteelLook::disabled ? 92 : (pressed ? 122 : 148);
+    const int32_t to = look == SteelLook::disabled ? 67 : (pressed ? 153 : 107);
+    const auto inner = static_cast<int32_t>(height - 2 * steel_edge);
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            int32_t level = 0;
+            // The outer ring wins at the corners.
+            const uint32_t down = height - 1 - y;
+            const uint32_t across = width - 1 - x;
+            const uint32_t ring = std::min({y, down, x, across});
+            if (ring >= steel_edge) {
+                const auto row = static_cast<int32_t>(y - steel_edge);
+                level = from + (to - from) * row / std::max(inner - 1, 1) +
+                        brush[static_cast<std::size_t>(row) % brush.size()];
+            } else if (ring == y) {
+                level = top[y];
+            } else if (ring == x) {
+                level = left[x];
+            } else if (ring == down) {
+                level = bottom[steel_edge - 1 - down];
+            } else {
+                level = right[steel_edge - 1 - across];
+            }
+            put_steel(plate.pixels.data() + (static_cast<std::size_t>(y) * width + x) * 4U, level);
+        }
+    }
+    return plate;
+}
+
+bool lettering_yellow(uint8_t red, uint8_t green, uint8_t blue) noexcept {
+    return red >= 70 && green >= 70 && blue + 12 <= std::min(red, green);
+}
+
+LargeArt
+enlarged_pixels(std::span<const uint8_t> rgba, uint32_t width, uint32_t height, uint32_t scale) {
+    LargeArt art;
+    if (width == 0 || height == 0 || scale < 2 || scale > large_frame_most_scale ||
+        rgba.size() < static_cast<std::size_t>(width) * height * 4U)
+        return art;
+    art.width = width * scale;
+    art.height = height * scale;
+    art.channels = 4;
+    art.pixels.assign(static_cast<std::size_t>(art.width) * art.height * 4U, 0);
+    // Between the pixels' middles, so that slanted strokes come out smooth.
+    const auto middle = [scale](uint32_t at, uint32_t size) {
+        return std::clamp((at + 0.5) / scale - 0.5, 0.0, static_cast<double>(size - 1U));
+    };
+    for (uint32_t y = 0; y < art.height; ++y) {
+        const double sy = middle(y, height);
+        const auto y0 = static_cast<uint32_t>(sy);
+        const uint32_t y1 = std::min(y0 + 1U, height - 1U);
+        const double fy = sy - y0;
+        for (uint32_t x = 0; x < art.width; ++x) {
+            const double sx = middle(x, width);
+            const auto x0 = static_cast<uint32_t>(sx);
+            const uint32_t x1 = std::min(x0 + 1U, width - 1U);
+            const double fx = sx - x0;
+            const std::array<std::pair<std::size_t, double>, 4> near{{
+                {static_cast<std::size_t>(y0) * width + x0, (1.0 - fx) * (1.0 - fy)},
+                {static_cast<std::size_t>(y0) * width + x1, fx * (1.0 - fy)},
+                {static_cast<std::size_t>(y1) * width + x0, (1.0 - fx) * fy},
+                {static_cast<std::size_t>(y1) * width + x1, fx * fy},
+            }};
+            double drawn = 0.0;
+            std::array<double, 3> sum{};
+            for (const auto& [at, weight] : near) {
+                const double part = weight * rgba[at * 4U + 3U] / 255.0;
+                drawn += part;
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                    sum[channel] += part * rgba[at * 4U + channel];
+            }
+            if (drawn < 0.35)
+                continue;
+            uint8_t* out = art.pixels.data() + (static_cast<std::size_t>(y) * art.width + x) * 4U;
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                out[channel] = static_cast<uint8_t>(std::lround(sum[channel] / drawn));
+            out[3] = static_cast<uint8_t>(
+                std::lround(std::clamp((drawn - 0.30) / 0.45, 0.0, 1.0) * 255.0)
+            );
+        }
+    }
+    return art;
+}
+
+LargeArt
+golden_lettering(std::span<const uint8_t> rgba, uint32_t width, uint32_t height, uint32_t scale) {
+    LargeArt art;
+    const std::size_t count = static_cast<std::size_t>(width) * height;
+    if (count == 0 || scale < 2 || scale > large_frame_most_scale || rgba.size() < count * 4U)
+        return art;
+    std::vector<uint8_t> tinted(
+        rgba.begin(), rgba.begin() + static_cast<std::ptrdiff_t>(count * 4U)
+    );
+    int32_t brightest = 1;
+    for (std::size_t at = 0; at < count; ++at) {
+        const uint8_t* pixel = tinted.data() + at * 4U;
+        if (pixel[3] != 0 && lettering_yellow(pixel[0], pixel[1], pixel[2]))
+            brightest = std::max(brightest, static_cast<int32_t>(std::max(pixel[0], pixel[1])));
+    }
+    for (uint32_t y = 0; y < height; ++y) {
+        const double down = height > 1 ? static_cast<double>(y) / (height - 1U) : 0.0;
+        const std::array<double, 3> gold{
+            255.0 - 39.0 * down, 248.0 - 62.0 * down, 186.0 - 98.0 * down
+        };
+        for (uint32_t x = 0; x < width; ++x) {
+            uint8_t* pixel = tinted.data() + (static_cast<std::size_t>(y) * width + x) * 4U;
+            if (pixel[3] == 0 || !lettering_yellow(pixel[0], pixel[1], pixel[2]))
+                continue;
+            const double share = static_cast<double>(std::max(pixel[0], pixel[1])) / brightest;
+            const double lit =
+                std::clamp((share - letter_floor) / (letter_full - letter_floor), 0.0, 1.0);
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                pixel[channel] = static_cast<uint8_t>(
+                    std::lround(outline_level + (gold[channel] - outline_level) * lit)
+                );
+        }
+    }
+    return enlarged_pixels(tinted, width, height, scale);
+}
+
+std::optional<LargeArt> steel_button(const DrawOp& op, uint32_t scale) {
+    // The game's small menu buttons: the side, the ally symbol, the metal and
+    // energy boxes and the player's name.
+    constexpr uint32_t inset = 3;
+    if (op.kind != DrawKind::sprite || op.width < 30 || op.width > 330 || op.height < 18 ||
+        op.height > 40 || scale < 2 || scale > large_frame_most_scale)
+        return std::nullopt;
+    const std::size_t count = static_cast<std::size_t>(op.width) * op.height;
+    if (op.pixels.size() < count * 4U)
+        return std::nullopt;
+    std::vector<uint8_t> marks(count * 4U, 0);
+    std::size_t grey = 0;
+    std::size_t faces = 0;
+    int64_t bright = 0;
+    for (std::size_t at = 0; at < count; ++at) {
+        const uint8_t* pixel = op.pixels.data() + at * 4U;
+        if (pixel[3] == 0)
+            return std::nullopt;
+        const auto x = static_cast<uint32_t>(at % op.width);
+        const auto y = static_cast<uint32_t>(at / op.width);
+        if (x < inset || y < inset || x >= op.width - inset || y >= op.height - inset)
+            continue;
+        const int32_t most = std::max({pixel[0], pixel[1], pixel[2]});
+        const int32_t least = std::min({pixel[0], pixel[1], pixel[2]});
+        if (lettering_yellow(pixel[0], pixel[1], pixel[2]) || most < 60) {
+            std::memcpy(marks.data() + at * 4U, pixel, 4);
+            continue;
+        }
+        ++faces;
+        grey += most - least <= 56 ? 1U : 0U;
+        bright += most;
+    }
+    const std::size_t inner =
+        static_cast<std::size_t>(op.width - 2 * inset) * (op.height - 2 * inset);
+    if (faces * 4U < inner || grey * 10U < faces * 9U)
+        return std::nullopt;
+    const auto mean = bright / static_cast<int64_t>(faces);
+    if (mean < 84)
+        return std::nullopt;
+    const SteelLook look = mean >= 185  ? SteelLook::pressed
+                           : mean < 126 ? SteelLook::disabled
+                                        : SteelLook::raised;
+    LargeArt button = steel_plate(op.width * scale, op.height * scale, look);
+    const LargeArt lettering = golden_lettering(marks, op.width, op.height, scale);
+    if (button.pixels.empty() || lettering.pixels.size() != button.pixels.size())
+        return std::nullopt;
+    for (std::size_t at = 0; at < button.pixels.size(); at += 4U) {
+        const int32_t part = lettering.pixels[at + 3U];
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            const int32_t under = button.pixels[at + channel];
+            button.pixels[at + channel] =
+                static_cast<uint8_t>(under + (lettering.pixels[at + channel] - under) * part / 255);
+        }
+    }
+    return button;
+}
+
 void replay_small(const DrawList& list, Surface& frame) {
     make_frame(frame, list.width, list.height);
     replay_small(list, {0, 0, list.width, list.height}, frame);
@@ -564,6 +833,9 @@ void replay_small(const DrawList& list, const DrawPart& part, Surface& frame) {
         case DrawKind::sprite:
         case DrawKind::text:
             blend_rgba(frame, op.x, op.y, op.width, op.height, op.pixels.data(), clip);
+            break;
+        case DrawKind::glow:
+            light_rgba(frame, op, 1, true, clip);
             break;
         }
     }
@@ -597,6 +869,10 @@ void replay_large(
             continue;
         if (op.kind == DrawKind::fill) {
             fill_rect(frame, x, y, op.width * times, op.height * times, op.colour, clip);
+            continue;
+        }
+        if (op.kind == DrawKind::glow) {
+            light_rgba(frame, op, times, false, clip);
             continue;
         }
         const LargeArt* larger = art ? art(op) : nullptr;

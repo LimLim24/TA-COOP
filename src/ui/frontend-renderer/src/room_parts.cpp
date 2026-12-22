@@ -363,8 +363,7 @@ void darken_rect(RoomCanvas& canvas, const RoomArt& art, SourceRect rect) {
             const std::size_t grey = gray.size() >= palette_color_count ? gray[index] : index;
             // Entries from 0x80 index the row as signed bytes, and so read the row before.
             const std::size_t row = grey >= 0x80 ? grayed_shade_row - 1 : grayed_shade_row;
-            put(
-                canvas,
+            put(canvas,
                 x,
                 y,
                 entry_rgb(art.palette, art.resources->shade_table[row * palette_color_count + grey])
@@ -705,6 +704,159 @@ void room_canvas_rgba(const RoomCanvas& canvas, std::vector<uint8_t>& rgba) {
     }
 }
 
+namespace {
+
+/// Copies a rectangle's pixels out of a canvas, black outside it.
+std::vector<uint8_t> copy_rect(const RoomCanvas& canvas, SourceRect rect) {
+    std::vector<uint8_t> rgb(
+        static_cast<std::size_t>(rect.width) * static_cast<std::size_t>(rect.height) * 3U
+    );
+    for (int32_t row = 0; row < rect.height; ++row)
+        for (int32_t column = 0; column < rect.width; ++column) {
+            if (!holds(canvas, rect.x + column, rect.y + row))
+                continue;
+            const auto colour = get(canvas, rect.x + column, rect.y + row);
+            std::copy(
+                colour.begin(),
+                colour.end(),
+                rgb.begin() + static_cast<std::ptrdiff_t>(
+                                  (static_cast<std::size_t>(row) * rect.width + column) * 3U
+                              )
+            );
+        }
+    return rgb;
+}
+
+} // namespace
+
+LargeArt room_canvas_large(const RoomCanvas& canvas, uint32_t scale) {
+    LargeArt large;
+    if (canvas.plates.empty() || scale < 2 || scale > large_frame_most_scale)
+        return large;
+    // What is drawn over or beside the buttons, once those are taken out.
+    std::vector<uint8_t> rest;
+    room_canvas_rgba(canvas, rest);
+    const auto width = static_cast<uint32_t>(canvas.area.width);
+    const auto height = static_cast<uint32_t>(canvas.area.height);
+    if (rest.size() < static_cast<std::size_t>(width) * height * 4U)
+        return large;
+    large.width = width * scale;
+    large.height = height * scale;
+    large.channels = 4;
+    large.pixels.assign(static_cast<std::size_t>(large.width) * large.height * 4U, 0);
+    const auto blend = [&](const LargeArt& part, int64_t left, int64_t top, int32_t share) {
+        for (uint32_t y = 0; y < part.height; ++y)
+            for (uint32_t x = 0; x < part.width; ++x) {
+                const int64_t to_x = left + x;
+                const int64_t to_y = top + y;
+                if (to_x < 0 || to_y < 0 || to_x >= large.width || to_y >= large.height)
+                    continue;
+                const uint8_t* from =
+                    part.pixels.data() + (static_cast<std::size_t>(y) * part.width + x) * 4U;
+                uint8_t* to = large.pixels.data() + (static_cast<std::size_t>(to_y) * large.width +
+                                                     static_cast<std::size_t>(to_x)) *
+                                                        4U;
+                const int32_t alpha = from[3] * share / 255;
+                if (alpha == 0)
+                    continue;
+                if (to[3] == 0) {
+                    std::copy_n(from, 3, to);
+                    to[3] = static_cast<uint8_t>(alpha);
+                    continue;
+                }
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                    to[channel] = static_cast<uint8_t>(
+                        to[channel] + (from[channel] - to[channel]) * alpha / 255
+                    );
+                to[3] = std::max(to[3], static_cast<uint8_t>(alpha));
+            }
+    };
+    for (const RoomPlate& plate : canvas.plates) {
+        const SourceRect& rect = plate.rect;
+        const auto wide = static_cast<uint32_t>(rect.width);
+        const auto high = static_cast<uint32_t>(rect.height);
+        const int64_t left = static_cast<int64_t>(rect.x - canvas.area.x) * scale;
+        const int64_t top = static_cast<int64_t>(rect.y - canvas.area.y) * scale;
+        LargeArt button = steel_plate(
+            wide * scale,
+            high * scale,
+            plate.disabled  ? SteelLook::disabled
+            : plate.pressed ? SteelLook::pressed
+                            : SteelLook::raised
+        );
+        if (button.pixels.empty())
+            continue;
+        if (plate.lamp) {
+            // Two lamps in a dark slot at the right end: red for off on the
+            // left, green for on on the right, as the stage buttons have.
+            const auto fill = [&](int64_t x0, int64_t y0, int64_t x1, int64_t y1, Rgb colour) {
+                for (int64_t y = std::max<int64_t>(y0, 0); y < std::min<int64_t>(y1, button.height);
+                     ++y)
+                    for (int64_t x = std::max<int64_t>(x0, 0);
+                         x < std::min<int64_t>(x1, button.width);
+                         ++x)
+                        std::copy(
+                            colour.begin(),
+                            colour.end(),
+                            button.pixels.begin() +
+                                static_cast<std::ptrdiff_t>((y * button.width + x) * 4)
+                        );
+            };
+            const int64_t slot_right = static_cast<int64_t>(button.width) - 3 * scale;
+            const int64_t slot_left = slot_right - 19 * scale;
+            const int64_t slot_top = 4 * scale;
+            const int64_t slot_bottom = static_cast<int64_t>(button.height) - 4 * scale;
+            fill(slot_left, slot_top, slot_right, slot_bottom, {12, 14, 12});
+            const auto cell = [&](int64_t x, Rgb face, Rgb shine, bool lit) {
+                const int64_t end = x + 8 * scale;
+                fill(x, slot_top + scale, end, slot_bottom - scale, face);
+                if (lit)
+                    fill(
+                        x + scale / 2,
+                        slot_top + scale + scale / 2,
+                        end - scale / 2,
+                        slot_top + 4 * scale,
+                        shine
+                    );
+            };
+            const bool red = *plate.lamp == RoomLamp::red || *plate.lamp == RoomLamp::red_blinking;
+            const bool green = *plate.lamp == RoomLamp::green;
+            cell(slot_left + scale, red ? Rgb{214, 44, 18} : Rgb{34, 40, 34}, {255, 138, 96}, red);
+            cell(
+                slot_left + 10 * scale,
+                green ? Rgb{44, 206, 74} : Rgb{34, 40, 34},
+                {170, 255, 184},
+                green
+            );
+        }
+        blend(button, left, top, 255);
+        blend(
+            golden_lettering(plate.caption, wide, high, scale),
+            left,
+            top,
+            plate.disabled ? 110 : 255
+        );
+        // The button itself is drawn; only what changed since is left.
+        const std::vector<uint8_t> now = copy_rect(canvas, rect);
+        for (int32_t row = 0; row < rect.height; ++row)
+            for (int32_t column = 0; column < rect.width; ++column) {
+                const int32_t x = rect.x - canvas.area.x + column;
+                const int32_t y = rect.y - canvas.area.y + row;
+                if (x < 0 || y < 0 || x >= canvas.area.width || y >= canvas.area.height)
+                    continue;
+                const std::size_t at = (static_cast<std::size_t>(row) * wide + column) * 3U;
+                if (std::equal(
+                        now.begin() + static_cast<std::ptrdiff_t>(at),
+                        now.begin() + static_cast<std::ptrdiff_t>(at + 3U),
+                        plate.drawn.begin() + static_cast<std::ptrdiff_t>(at)
+                    ))
+                    rest[(static_cast<std::size_t>(y) * width + x) * 4U + 3U] = 0;
+            }
+    }
+    blend(enlarged_pixels(rest, width, height, scale), 0, 0, 255);
+    return large;
+}
+
 std::string room_text(std::string_view words) {
     return present::encode_game_text(words, present::game_text_settings().utf8);
 }
@@ -869,6 +1021,42 @@ room_button_group(const formats::gaf::Sequence& sequence, int32_t width, int32_t
     return best;
 }
 
+namespace {
+
+/// Notes a button just drawn, given its pixels before its caption was.
+void note_plate(
+    RoomCanvas& canvas,
+    const RoomButtonLook& look,
+    std::optional<RoomLamp> lamp,
+    const std::vector<uint8_t>& bare,
+    const std::vector<uint8_t>& captioned
+) {
+    RoomPlate plate;
+    plate.rect = look.rect;
+    plate.pressed = look.condition == ButtonCondition::pressed;
+    plate.disabled = look.condition == ButtonCondition::disabled;
+    plate.lamp = lamp;
+    plate.caption.assign(bare.size() / 3U * 4U, 0);
+    for (std::size_t at = 0; at < bare.size() / 3U; ++at) {
+        if (std::equal(
+                bare.begin() + static_cast<std::ptrdiff_t>(at * 3U),
+                bare.begin() + static_cast<std::ptrdiff_t>(at * 3U + 3U),
+                captioned.begin() + static_cast<std::ptrdiff_t>(at * 3U)
+            ))
+            continue;
+        std::copy_n(
+            captioned.begin() + static_cast<std::ptrdiff_t>(at * 3U),
+            3,
+            plate.caption.begin() + static_cast<std::ptrdiff_t>(at * 4U)
+        );
+        plate.caption[at * 4U + 3U] = 255;
+    }
+    plate.drawn = copy_rect(canvas, look.rect);
+    canvas.plates.push_back(std::move(plate));
+}
+
+} // namespace
+
 void draw_room_button(RoomCanvas& canvas, const RoomArt& art, const RoomButtonLook& look) {
     const SourceRect rect = look.rect;
     if (rect.width <= 0 || rect.height <= 0)
@@ -921,9 +1109,14 @@ void draw_room_button(RoomCanvas& canvas, const RoomArt& art, const RoomButtonLo
         rect.width - look.inset_left - look.inset_right,
         rect.height
     };
+    const std::vector<uint8_t> bare = art.steel ? copy_rect(canvas, rect) : std::vector<uint8_t>{};
     draw_caption(canvas, art, look.caption, box, pressed, look.narrower_font);
+    const std::vector<uint8_t> captioned =
+        art.steel ? copy_rect(canvas, rect) : std::vector<uint8_t>{};
     if (disabled)
         darken_rect(canvas, art, rect);
+    if (art.steel)
+        note_plate(canvas, look, std::nullopt, bare, captioned);
 }
 
 RoomLampParts room_lamp_parts(const RoomArt& art, SourceRect rect) {
@@ -1035,9 +1228,14 @@ void draw_room_switch(
         rect.width - look.inset_left - look.inset_right - right_end,
         rect.height
     };
+    const std::vector<uint8_t> bare = art.steel ? copy_rect(canvas, rect) : std::vector<uint8_t>{};
     draw_caption(canvas, art, look.caption, box, pressed, look.narrower_font);
+    const std::vector<uint8_t> captioned =
+        art.steel ? copy_rect(canvas, rect) : std::vector<uint8_t>{};
     if (disabled)
         darken_rect(canvas, art, rect);
+    if (art.steel)
+        note_plate(canvas, look, lamp, bare, captioned);
 }
 
 int32_t room_switch_width(const RoomArt& art, std::string_view caption, int32_t inset_left) {

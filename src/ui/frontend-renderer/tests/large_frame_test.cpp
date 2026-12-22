@@ -9,6 +9,7 @@
 
 #include "oa/formats/png.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -266,7 +267,7 @@ void draws_larger() {
         return op.kind == renderer::DrawKind::picture ? &large_background : &large_sprite;
     };
     renderer::replay_large(list, 4, art, frame);
-    expect(asked == 3, "fills ask for no larger picture");
+    expect(asked == 3, "a fill asks for no larger picture");
     expect(at(frame, 0, 0) == Colour{100, 100, 100}, "the larger background");
     expect(at(frame, 64, 32) == Colour{200, 0, 0}, "the larger sprite's drawn pixel");
     expect(at(frame, 65, 32) == Colour{150, 50, 50}, "its half-drawn pixel is mixed");
@@ -428,6 +429,16 @@ void draws_changed_parts() {
     panel.height = height;
     panel.pixels = made_picture(width, height);
     before.ops = {panel, lettering(4, 3, 200), lettering(40, 30, 100), lettering(-3, 44, 150)};
+    // A glow over a changed part lights what is drawn again under it once.
+    renderer::DrawOp glow;
+    glow.kind = renderer::DrawKind::glow;
+    glow.x = 2;
+    glow.y = 2;
+    glow.width = 20;
+    glow.height = 20;
+    for (uint32_t pixel = 0; pixel < glow.width * glow.height; ++pixel)
+        glow.pixels.insert(glow.pixels.end(), {90, 80, 70, 100});
+    before.ops.push_back(glow);
     expect(renderer::changed_parts(before, before).empty(), "the same drawing has no changed part");
 
     renderer::DrawList after = before;
@@ -489,6 +500,67 @@ void spark_colour_is_the_palettes() {
     expect(renderer::menu_spark_colour(background) == Colour{1, 2, 3}, "the palette's spark entry");
 }
 
+void lettering_keeps_its_gaps() {
+    // An 'e' as the menu font draws it: bright strokes round darker yellow.
+    constexpr uint32_t side = 8;
+    std::vector<uint8_t> letter(side * side * 4U, 0);
+    for (uint32_t y = 1; y < 7; ++y)
+        for (uint32_t x = 1; x < 7; ++x) {
+            const bool gap = x >= 3 && x <= 4 && y >= 3 && y <= 4;
+            uint8_t* pixel = letter.data() + (y * side + x) * 4U;
+            pixel[0] = pixel[1] = gap ? 83 : 195;
+            pixel[2] = gap ? 51 : 155;
+            pixel[3] = 255;
+        }
+    const renderer::LargeArt art = renderer::golden_lettering(letter, side, side, 2);
+    expect(art.width == 16 && art.height == 16 && art.channels == 4, "twice the size");
+    const auto at = [&](uint32_t x, uint32_t y) { return art.pixels.data() + (y * 16 + x) * 4U; };
+    expect(at(3, 3)[0] > 220 && at(3, 3)[2] < at(3, 3)[0], "a stroke is bright gold");
+    expect(at(7, 7)[0] < 90, "the gap inside the letter stays dark");
+    expect(at(0, 0)[3] == 0, "nothing is drawn beside the letter");
+}
+
+void grey_buttons_become_steel() {
+    renderer::DrawOp button;
+    button.kind = renderer::DrawKind::sprite;
+    button.width = 44;
+    button.height = 20;
+    for (uint32_t at = 0; at < button.width * button.height; ++at) {
+        const auto grain = static_cast<uint8_t>(130 + at * 7 % 30);
+        button.pixels.insert(button.pixels.end(), {grain, grain, grain, 255});
+    }
+    const auto made = renderer::steel_button(button, 2);
+    expect(made && made->width == 88 && made->height == 40, "a grey button is made larger");
+    if (made) {
+        // The grain is gone: a row of the face is one colour.
+        const uint8_t* row = made->pixels.data() + (20U * 88U) * 4U;
+        expect(std::equal(row + 10 * 4, row + 11 * 4, row + 60 * 4), "the face is smooth");
+    }
+    // A colour swatch is no button.
+    for (std::size_t at = 0; at < button.pixels.size(); at += 4)
+        button.pixels[at] = 10;
+    expect(!renderer::steel_button(button, 2), "a coloured sprite is left alone");
+}
+
+void glows_light_what_is_under_them() {
+    renderer::DrawList list;
+    {
+        const renderer::DrawNotes notes(list);
+        renderer::note_size(2, 1);
+        renderer::note_fill(0, 0, 2, 1, {100, 100, 100});
+        const std::vector<uint8_t> glow{180, 170, 160, 128, 0, 0, 0, 0};
+        renderer::note_glow(0, 0, 2, 1, glow);
+    }
+    renderer::Surface frame;
+    renderer::replay_small(list, frame);
+    expect(
+        frame.rgb == std::vector<uint8_t>({180, 170, 160, 100, 100, 100}),
+        "the menu's size has the noted colours"
+    );
+    renderer::replay_large(list, 2, {}, frame);
+    expect(frame.rgb[0] == 177 && frame.rgb[6] == 100, "larger, what is under it is lit");
+}
+
 } // namespace
 
 int main() {
@@ -501,5 +573,8 @@ int main() {
     compares_tiles();
     draws_changed_parts();
     spark_colour_is_the_palettes();
+    lettering_keeps_its_gaps();
+    grey_buttons_become_steel();
+    glows_light_what_is_under_them();
     return failures == 0 ? 0 : 1;
 }
