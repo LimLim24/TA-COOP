@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // Reads one installed brain and turns a seat's choice into the spec the
-// simulation seats. The origin record is the installer's, and is skipped.
+// simulation seats. The origin record and the .backup folder at the folder's
+// top are the installer's, and are skipped.
 
 #include "oa/app/brain_seats.hpp"
 
 #include "oa/base/sha256.hpp"
 #include "oa/core/game_state.h"
 #include "oa/data/languages/interface_text.hpp"
+#include "oa/data/match_rules/difficulty_names.hpp"
 #include "oa/data/script_host/script_host.hpp"
 #include "oa/formats/oamod.hpp"
 #include "oa/formats/zip.hpp"
@@ -39,6 +41,41 @@ namespace oamod = oa::formats::oamod;
 namespace oamut = oa::formats::oamut;
 
 constexpr std::string_view origin_file_name = ".oa-origin.yaml";
+
+/// The folder in which the installer keeps the version an update replaced,
+/// for Roll back (oa::backup_folder_name). The game never reads it.
+constexpr std::string_view backup_folder_name = ".backup";
+
+/// Tells whether two names are the same, ASCII letters compared without case.
+///
+/// @param left one name
+/// @param right the other
+/// @return true when every byte matches, A-Z read as a-z
+bool same_without_case(std::string_view left, std::string_view right) noexcept {
+    if (left.size() != right.size())
+        return false;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        char first = left[index];
+        char second = right[index];
+        if (first >= 'A' && first <= 'Z')
+            first = static_cast<char>(first - 'A' + 'a');
+        if (second >= 'A' && second <= 'Z')
+            second = static_cast<char>(second - 'A' + 'a');
+        if (first != second)
+            return false;
+    }
+    return true;
+}
+
+/// Tells whether a name at the top of an installed brain's folder is the
+/// installer's own: its origin record or its `.backup`, matched without case
+/// as the installer matches them.
+///
+/// @param name the entry's name
+/// @return true for one of those two
+bool installer_entry(std::string_view name) noexcept {
+    return same_without_case(name, origin_file_name) || same_without_case(name, backup_folder_name);
+}
 
 bool folder_name(std::string_view id) {
     if (id.empty() || id == "." || id == "..")
@@ -72,6 +109,17 @@ bool read_exact(const fs::path& path, std::vector<uint8_t>& bytes, std::string& 
     return true;
 }
 
+/// Lists the files of an installed brain's folder, sorted byte by byte.
+///
+/// The installer's entries at the top (installer_entry) are passed over
+/// whatever they are, and nothing inside them is walked, opened or counted.
+///
+/// @param folder the brain's folder
+/// @param[out] paths each file's path inside it, '/' between parts
+/// @param[out] error a sentence when false is returned
+/// @return false for a link, a file that is not regular, a path outside the
+///     folder, more than installed_package_bytes, or a folder that cannot
+///     be read
 bool listed_paths(const fs::path& folder, std::vector<std::string>& paths, std::string& error) {
     paths.clear();
     std::error_code exists;
@@ -85,6 +133,11 @@ bool listed_paths(const fs::path& folder, std::vector<std::string>& paths, std::
         fs::recursive_directory_iterator cursor{folder};
         for (; cursor != end; ++cursor) {
             const fs::directory_entry& entry = *cursor;
+            if (cursor.depth() == 0 &&
+                installer_entry(oa::platform::path_to_utf8(entry.path().filename()))) {
+                cursor.disable_recursion_pending();
+                continue;
+            }
             std::error_code status_error;
             const fs::file_status status = entry.symlink_status(status_error);
             if (status_error) {
@@ -135,16 +188,20 @@ bool listed_paths(const fs::path& folder, std::vector<std::string>& paths, std::
     return true;
 }
 
-int32_t income_of(oabrain::Difficulty difficulty) {
+/// Returns where a manifest's difficulty word sits in 3.1c's name tables.
+///
+/// @param difficulty the level's difficulty
+/// @return 0 for easy, 1 for medium, 2 for hard
+int32_t name_position(oabrain::Difficulty difficulty) noexcept {
     switch (difficulty) {
     case oabrain::Difficulty::easy:
-        return OA_DIFFICULTY_EASY;
+        return 0;
     case oabrain::Difficulty::medium:
-        return OA_DIFFICULTY_MEDIUM;
+        return 1;
     case oabrain::Difficulty::hard:
-        return OA_DIFFICULTY_HARD;
+        return 2;
     }
-    return OA_DIFFICULTY_MEDIUM;
+    return 1;
 }
 
 oa::sim::brains::OptionKind kind_of(oamut::OptionType type) {
@@ -461,8 +518,6 @@ read_installed_brain(const fs::path& brains_folder, std::string_view id, std::st
     installed.manifest = std::move(manifest);
     installed.files.reserve(paths.size());
     for (const std::string& path : paths) {
-        if (path == origin_file_name)
-            continue;
         if (oabrain::file_role(path, installed.manifest) == oabrain::FileRole::outside) {
             error = path + " is not a file a brain may hold";
             return std::nullopt;
@@ -475,9 +530,31 @@ read_installed_brain(const fs::path& brains_folder, std::string_view id, std::st
     return installed;
 }
 
+int32_t level_difficulty(
+    oabrain::Difficulty difficulty, const oa::data::match_rules::AiDifficultyNames& names
+) noexcept {
+    const int32_t played =
+        oa::data::match_rules::difficulty_with_name(names, name_position(difficulty));
+    if (played == OA_DIFFICULTY_EASY || played == OA_DIFFICULTY_HARD)
+        return played;
+    return OA_DIFFICULTY_MEDIUM;
+}
+
+oa::data::brain_library::Difficulty level_seat_difficulty(
+    oabrain::Difficulty difficulty, const oa::data::match_rules::AiDifficultyNames& names
+) noexcept {
+    const int32_t played = level_difficulty(difficulty, names);
+    if (played == OA_DIFFICULTY_EASY)
+        return oa::data::brain_library::Difficulty::easy;
+    if (played == OA_DIFFICULTY_HARD)
+        return oa::data::brain_library::Difficulty::hard;
+    return oa::data::brain_library::Difficulty::medium;
+}
+
 bool resolve_seat(
     const InstalledBrain& installed,
     const BrainSeatChoice& choice,
+    const oa::data::match_rules::AiDifficultyNames& names,
     ResolvedSeat& out,
     std::string& error
 ) {
@@ -509,7 +586,7 @@ bool resolve_seat(
 
     ResolvedSeat resolved;
     resolved.level = level->id;
-    resolved.difficulty = income_of(level->difficulty);
+    resolved.difficulty = level_difficulty(level->difficulty, names);
     resolved.version = oamut::version_text(installed.manifest.version);
     resolved.full_awareness = installed.manifest.full_awareness;
     resolved.options.reserve(installed.manifest.options.size());
