@@ -7,6 +7,7 @@
 #include "oa/app/frame_coordinates.hpp"
 #include "oa/app/window_surface.hpp"
 #include "oa/app/runtime.hpp"
+#include "match_finish.hpp"
 #include "oa/platform/screen_reader.hpp"
 #include "photo_state.hpp"
 #include "oa/app/game_directory.hpp"
@@ -2404,6 +2405,13 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
     }
     if (art && large_art_scale_ == 2)
         smooth_button_face(*art);
+    if (art && large_art_scale_ == 2 && op.kind == renderer::DrawKind::sprite &&
+        art->channels == 4 && art->width >= 96 && art->width <= 256 &&
+        (art->height == 36 || art->height == 42 || art->height == 60 || art->height == 62)) {
+        for (uint32_t y = 0; y < art->height; ++y)
+            for (uint32_t x = 0; x < art->width; ++x)
+                match_finish::steel(art->pixels.data() + (y * art->width + x) * 4U, x, y);
+    }
     if (!art && large_art_scale_ >= 2) {
         if (screen_ == Screen::match && op.kind == renderer::DrawKind::picture)
             art = remaster_hud_bezel(
@@ -2508,6 +2516,61 @@ void Runtime::present_hud_large_frame() {
         return;
     }
     hud_large_texture_whole_ = true;
+    // The figures and player mark arrive after the panel drawing was noted.
+    // Composite just those live pixels over the large metal plate so a digit
+    // never exposes a square of the old panel behind it.
+    bool top_ready = false;
+    const auto top_bar = match_hud_strips()[1];
+    if (top_bar.source_w > 0 && top_bar.source_h > 0 && top_bar.w > 0 &&
+        top_bar.source_h <= static_cast<int>(hud_large_check_.height) &&
+        top_bar.source_x + top_bar.source_w <= static_cast<int>(hud_large_check_.width)) {
+        const auto columns = static_cast<uint32_t>(top_bar.source_w);
+        const auto rows = static_cast<uint32_t>(top_bar.source_h);
+        const auto start = static_cast<uint32_t>(top_bar.source_x);
+        std::vector<uint8_t> mask(static_cast<std::size_t>(columns) * rows * 4U);
+        for (uint32_t y = 0; y < rows; ++y)
+            for (uint32_t x = 0; x < columns; ++x) {
+                const auto i =
+                    (static_cast<std::size_t>(y) * hud_large_check_.width + start + x) * 3U;
+                const auto* shown = match_hud_cpu_.rgb.data() + i;
+                if (std::memcmp(shown, hud_large_check_.rgb.data() + i, 3) == 0)
+                    continue;
+                auto* out = mask.data() + (static_cast<std::size_t>(y) * columns + x) * 4U;
+                std::copy_n(shown, 3, out);
+                out[3] = 255;
+            }
+        thread_local match_finish::Enlargement readout;
+        const auto& ink = readout.get(std::move(mask), columns, rows, large_art_scale_, false);
+        if (!ink.pixels.empty()) {
+            renderer::Surface bar;
+            bar.width = ink.width;
+            bar.height = ink.height;
+            const auto pitch = bar.width * 3U;
+            bar.rgb.resize(static_cast<std::size_t>(pitch) * bar.height);
+            const auto first = start * large_art_scale_;
+            for (uint32_t y = 0; y < bar.height; ++y)
+                std::copy_n(
+                    hud_large_frame_.rgb.data() +
+                        (static_cast<std::size_t>(y) * hud_large_frame_.width + first) * 3U,
+                    pitch,
+                    bar.rgb.data() + static_cast<std::size_t>(y) * pitch
+                );
+            const SDL_Rect part{
+                static_cast<int>(first),
+                0,
+                static_cast<int>(bar.width),
+                static_cast<int>(bar.height)
+            };
+            match_finish::lettering(bar, ink, 0, 0, part.w, part.h);
+            top_ready = SDL_UpdateTexture(
+                hud_large_texture_, &part, bar.rgb.data(), static_cast<int>(pitch)
+            );
+            if (!top_ready) {
+                release_hud_large_texture();
+                return;
+            }
+        }
+    }
     const auto scale = static_cast<float>(large_art_scale_);
     for (const auto& strip : match_hud_strips()) {
         if (strip.w <= 0 || strip.h <= 0 || strip.source_w <= 0 || strip.source_h <= 0)
@@ -2518,6 +2581,22 @@ void Runtime::present_hud_large_frame() {
         const uint32_t sy1 = sy0 + static_cast<uint32_t>(strip.source_h);
         const float across = static_cast<float>(strip.w) / static_cast<float>(strip.source_w);
         const float down = static_cast<float>(strip.h) / static_cast<float>(strip.source_h);
+        if (top_ready && strip.source_x == top_bar.source_x && strip.source_y == 0) {
+            const SDL_FRect from{
+                static_cast<float>(sx0) * scale,
+                0.0F,
+                static_cast<float>(strip.source_w) * scale,
+                static_cast<float>(strip.source_h) * scale
+            };
+            const SDL_FRect to{
+                static_cast<float>(strip.x),
+                static_cast<float>(strip.y),
+                static_cast<float>(strip.w),
+                static_cast<float>(strip.h)
+            };
+            SDL_RenderTexture(sdl_.renderer, hud_large_texture_, &from, &to);
+            continue;
+        }
         for (const renderer::SameRun& run : hud_large_same_.runs) {
             const uint32_t ix0 = std::max(run.x, sx0);
             const uint32_t iy0 = std::max(run.y, sy0);

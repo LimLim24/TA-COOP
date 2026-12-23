@@ -3,6 +3,7 @@
 
 // Match chrome, side HUD, resource readout, fog and minimap.
 #include "oa/app/runtime.hpp"
+#include "match_finish.hpp"
 
 #include "oa/present/colour_vision/colour_vision.hpp"
 #include "oa/present/gaf_sprites.hpp"
@@ -583,7 +584,17 @@ void Runtime::draw_match_text(
     const auto pal = static_cast<std::size_t>(palette_index) * 4U;
     if (pal + 2 >= palette.size())
         return;
-    paint_text(*font, x, y, text, {palette[pal], palette[pal + 1], palette[pal + 2]}, scale);
+    std::array<uint8_t, 3> ink{palette[pal], palette[pal + 1], palette[pal + 2]};
+    if (large_art_scale_ >= 2 && hud_source_space_ && y >= 0 && y < kBattlefieldTop &&
+        font == match_label_font() && !oa::present::colour_vision::shape_cues_active()) {
+        // Ivory numerals with a little reflected light in the red and green rates.
+        if (std::min({ink[0], ink[1], ink[2]}) >= 230)
+            ink = {233, 229, 204};
+        else if (std::max({ink[0], ink[1], ink[2]}) >= 160)
+            for (auto& channel : ink)
+                channel = static_cast<uint8_t>(34 + channel * 4 / 5);
+    }
+    paint_text(*font, x, y, text, ink, scale);
 }
 
 void Runtime::paint_text(
@@ -1143,6 +1154,43 @@ void Runtime::draw_player_mark(const oa::Player& player, const HudRect& at) {
     const auto logo = player_logo_frame(player);
     if (!logo || logo->width == 0 || logo->height == 0)
         return;
+    // A recessed socket around the player's own badge. Keep custom logos and
+    // the independent colour-vision markers in their original positions.
+    if (large_art_scale_ >= 2 && hud_source_space_ && at.width >= 8 && at.height >= 8) {
+        auto& target = paint_target();
+        const int size = std::min(at.width, at.height) - 4;
+        const int left = at.x + (at.width - size) / 2;
+        const int top = at.y + (at.height - size) / 2;
+        for (int y = -2; y < size + 2; ++y)
+            for (int x = -2; x < size + 2; ++x) {
+                const int px = left + x, py = top + y;
+                if (px < 0 || py < 0 || px >= static_cast<int>(target.width) ||
+                    py >= static_cast<int>(target.height))
+                    continue;
+                auto* out =
+                    target.rgb.data() +
+                    (static_cast<std::size_t>(py) * target.width + static_cast<unsigned>(px)) * 3U;
+                const int edge = std::min({x, y, size - 1 - x, size - 1 - y});
+                const int rim = edge == -2 ? (x == -2 || y == -2 ? 11 : 87) : 24;
+                out[0] = static_cast<uint8_t>(rim);
+                out[1] = static_cast<uint8_t>(rim + 4);
+                out[2] = static_cast<uint8_t>(rim + 8);
+                if (edge < 0)
+                    continue;
+                const auto source =
+                    static_cast<std::size_t>((2 * y + 1) * logo->height / (2 * size)) *
+                        logo->width +
+                    (2 * x + 1) * logo->width / (2 * size);
+                if (source >= logo->coverage.size() || !logo->coverage[source])
+                    continue;
+                const auto ink = palette_rgb(logo->pixels[source]);
+                const int light = 90 - 20 * y / size;
+                for (int c = 0; c < 3; ++c)
+                    out[c] =
+                        static_cast<uint8_t>(ink[static_cast<std::size_t>(c)] * light / 100 + 12);
+            }
+        return;
+    }
     const auto width = std::max(1, at.width);
     const auto height = std::max(1, at.height);
     for (int row = 0; row < height; ++row) {
