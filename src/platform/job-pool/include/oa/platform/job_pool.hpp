@@ -21,7 +21,13 @@
 namespace oa::platform::job_pool {
 
 /// Most threads the default policy gives a pool, the calling thread included.
+/// A web browser's page draws and simulates on one thread, slower than the
+/// same thread runs outside it, so there the passes are shared among more.
+#if defined(__EMSCRIPTEN__)
+inline constexpr uint32_t default_thread_limit = 6;
+#else
 inline constexpr uint32_t default_thread_limit = 4;
+#endif
 
 /// Most threads a pool runs a job on, the calling thread included.
 inline constexpr uint32_t max_threads = 32;

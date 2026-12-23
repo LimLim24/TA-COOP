@@ -1490,7 +1490,7 @@ void Runtime::apply_engine_settings(const settings::EngineSettings& chosen) {
     if (!options_.max_frames_per_second_given)
         options_.max_frames_per_second = chosen.max_frame_rate;
     unit_supersampling_ = oa::present::model::unit_supersampling_from_factor(
-                              static_cast<uint32_t>(chosen.anti_aliasing)
+                              settings::drawn_factor(chosen.anti_aliasing)
     )
                               .value_or(oa::present::model::UnitSupersampling::off);
     // In Full the row's level asks the graphics card's world target for its

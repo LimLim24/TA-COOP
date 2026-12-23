@@ -551,7 +551,7 @@ photo::Machine Runtime::photo_capture_machine() {
     else if (machine.kind == photo::CaptureKind::turned) {
         const int32_t cap =
             texture_edge > 0 ? std::min(photo::kTurnedEdge, texture_edge) : photo::kTurnedEdge;
-        uint32_t requested = static_cast<uint32_t>(engine_settings().anti_aliasing);
+        uint32_t requested = oa::ui::engine_settings::drawn_factor(engine_settings().anti_aliasing);
         if (requested == 0)
             requested = 1;
         const TurnedFrameSampling frame = turned_frame_sampling();
@@ -1064,7 +1064,7 @@ bool Runtime::capture_sized_photo(std::vector<uint8_t>& rgb, uint32_t& width, ui
     std::vector<uint8_t> drawn;
     renderer_live_gpu::Sampling play_sampling{};
     if (machine.kind == photo::CaptureKind::turned) {
-        uint32_t requested = static_cast<uint32_t>(engine_settings().anti_aliasing);
+        uint32_t requested = oa::ui::engine_settings::drawn_factor(engine_settings().anti_aliasing);
         if (requested == 0)
             requested = 1;
         play_sampling = renderer_live_gpu::fitted_sampling(

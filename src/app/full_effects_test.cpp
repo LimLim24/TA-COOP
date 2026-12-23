@@ -7,7 +7,9 @@
 #include "renderer_effects.hpp"
 #include "oa/test/check.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -404,6 +406,89 @@ void guarded_case(oa::app::full_effects::Pass pass) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(canvas);
 }
+
+/// The card's own light, added without a readback, falls where the
+/// processor's falls and is as strong.
+void card_light_case(int density, bool moved) {
+    using namespace oa::app::full_effects;
+    SDL_Surface* canvas = SDL_CreateSurface(80 * density, 60 * density, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = canvas ? SDL_CreateSoftwareRenderer(canvas) : nullptr;
+    OA_CHECK(renderer != nullptr);
+    if (!renderer) {
+        SDL_DestroySurface(canvas);
+        return;
+    }
+    if (density > 1)
+        OA_CHECK(
+            SDL_SetRenderLogicalPresentation(renderer, 80, 60, SDL_LOGICAL_PRESENTATION_LETTERBOX)
+        );
+    SDL_Texture* target =
+        moved
+            ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 84, 64)
+            : nullptr;
+    OA_CHECK(SDL_SetRenderTarget(renderer, target));
+    OA_CHECK(SDL_SetRenderDrawColor(renderer, 20, 30, 40, 255));
+    OA_CHECK(SDL_RenderClear(renderer));
+    OA_CHECK(SDL_SetRenderTarget(renderer, nullptr));
+    constexpr float centre = 15;
+    constexpr float radius = 10;
+    const float scale = moved ? 2.0F : static_cast<float>(density);
+    SDL_Rect area{};
+    {
+        LightFalloff falloff;
+        const std::string error = add_light(
+            renderer, falloff, {10, 8, 40, 30}, target, 2, nullptr, [&](const Placement& where) {
+                area = where.area;
+                OA_CHECK(where.scale_x == scale && where.scale_y == scale);
+                LightPart part;
+                part.centre_x = (centre - where.origin_x) * scale;
+                part.centre_y = (centre - where.origin_y) * scale;
+                part.radius_x = part.radius_y = radius * scale;
+                part.red = 110.0F / 255.0F;
+                return std::vector<LightPart>{part};
+            }
+        );
+        OA_CHECK(error.empty());
+        OA_CHECK(SDL_GetRenderTarget(renderer) == nullptr);
+        OA_CHECK(SDL_SetRenderTarget(renderer, target));
+        SDL_Surface* read = SDL_RenderReadPixels(renderer, nullptr);
+        SDL_Surface* rgba = read ? SDL_ConvertSurface(read, SDL_PIXELFORMAT_RGBA32) : nullptr;
+        OA_CHECK(rgba != nullptr);
+        const float origin = moved ? -1.0F : 0.0F;
+        for (int y = 0; rgba != nullptr && y < rgba->h; ++y) {
+            for (int x = 0; x < rgba->w; ++x) {
+                const auto* pixel = static_cast<const uint8_t*>(rgba->pixels) +
+                                    static_cast<std::ptrdiff_t>(y) * rgba->pitch + x * 4;
+                // SDL's software renderer takes a pixel's light up to half a
+                // pixel from where a card takes it.
+                const auto wanted = [&](float shift) {
+                    const auto along = [&](int pixel_at, int first) {
+                        return (static_cast<float>(pixel_at - first) + shift -
+                                (centre - origin) * scale) /
+                               (radius * scale);
+                    };
+                    const float across = along(x, area.x);
+                    const float down = along(y, area.y);
+                    const float inside = std::max(0.0F, 1.0F - across * across - down * down);
+                    return 20.0F + 110.0F * inside * inside;
+                };
+                const auto [least, most] = std::minmax({wanted(0.0F), wanted(0.5F)});
+                // Rounding on the way through the picture takes a few steps.
+                constexpr float allowed = 4;
+                OA_CHECK(static_cast<float>(pixel[0]) >= least - allowed);
+                OA_CHECK(static_cast<float>(pixel[0]) <= most + allowed);
+                OA_CHECK(pixel[1] == 30 && pixel[2] == 40);
+            }
+        }
+        SDL_DestroySurface(rgba);
+        SDL_DestroySurface(read);
+        OA_CHECK(SDL_SetRenderTarget(renderer, nullptr));
+    }
+    SDL_DestroyTexture(target);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(canvas);
+}
+
 } // namespace
 
 int main() {
@@ -436,6 +521,9 @@ int main() {
             OA_CHECK(lit[5 * pitch + 5 * 4] == 15 && lit[5 * pitch + 5 * 4 + 1] == 205);
         }
     }
+    card_light_case(1, false);
+    card_light_case(2, false);
+    card_light_case(1, true);
     guarded_case(Pass::world);
     guarded_case(Pass::light);
     return oa::test::check_exit_status();

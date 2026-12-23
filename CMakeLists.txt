@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 cmake_minimum_required(VERSION 3.24)
-project(open_annihilation VERSION 0.9.7 LANGUAGES C CXX)
+project(open_annihilation VERSION 0.9.9 LANGUAGES C CXX)
 # The version's label. A build of a tree whose label is not empty is a
 # development build. The label is empty for a release, and for a build the
 # maintainer reviews as one; the commit after a release sets it back to "dev"
@@ -438,6 +438,13 @@ add_library(oa::app::brain_match ALIAS oa-app-brain-match)
 target_link_libraries(oa-app-brain-match PUBLIC oa-app-headers
   PRIVATE oa-formats-oabrain oa-options)
 target_link_libraries(oa-app-game-options PRIVATE oa-app-brain-match)
+# World shots, the pictures of the whole map a brain match writes: the ticks
+# that take one, the scale a map is pictured at, the reduction of map pixels
+# into the picture, and the files' names and index lines (world_shots.hpp).
+add_library(oa-app-world-shots src/app/world_shots.cpp)
+add_library(oa::app::world_shots ALIAS oa-app-world-shots)
+target_link_libraries(oa-app-world-shots PUBLIC oa-app-headers PRIVATE oa-options)
+target_link_libraries(oa-app-game-options PRIVATE oa-app-world-shots)
 # A Brain Lab match: its setup and setup file, when it ends, and the lines a
 # headless one prints (brain_lab.hpp); the setup's window and its map's
 # preview (brain_lab_setup.hpp); a windowed one's streams
@@ -456,7 +463,8 @@ target_link_libraries(oa-app-brain-lab PUBLIC oa-app-headers oa-ui-kit
 add_library(oa-app-brain-seats src/app/brain_seats.cpp)
 add_library(oa::app::brain_seats ALIAS oa-app-brain-seats)
 target_link_libraries(oa-app-brain-seats PUBLIC oa-app-headers oa-sim-brains oa-formats-oabrain
-  oa-data-brain-library PRIVATE oa-base-sha256 oa-formats-zip oa-platform-shims oa-options)
+  oa-data-brain-library oa-data-match-rules PRIVATE oa-base-sha256 oa-formats-zip
+  oa-platform-shims oa-options)
 # The players' build pages, one reader for the brains' menus and the HUD
 # (build_menu_pages.hpp).
 add_library(oa-app-build-menus src/app/build_menu_pages.cpp)
@@ -675,6 +683,7 @@ add_library(oa-app-renderer-effects src/app/renderer_effects.cpp src/app/rendere
 add_library(oa::app::renderer_effects ALIAS oa-app-renderer-effects)
 target_include_directories(oa-app-renderer-effects PUBLIC src/app)
 target_link_libraries(oa-app-renderer-effects PUBLIC oa-sim-match-runtime oa-platform-job-pool
+  oa-platform-shims
   PRIVATE oa-options)
 if(BUILD_TESTING)
   foreach(oa_effect_part effects effect_sources effect_events)
@@ -1238,6 +1247,13 @@ if(BUILD_TESTING)
     oa-options)
   add_test(NAME app-brain-match COMMAND oa-app-brain-match-test)
   set_tests_properties(app-brain-match PROPERTIES TIMEOUT 30)
+  # The ticks that take a world shot, the scale of a small, a large and an
+  # over-large map, the reduction of map pixels, the names and index lines.
+  add_executable(oa-app-world-shots-test src/app/world_shots_test.cpp)
+  target_link_libraries(oa-app-world-shots-test PRIVATE oa-app-world-shots oa-test-support
+    oa-options)
+  add_test(NAME app-world-shots COMMAND oa-app-world-shots-test)
+  set_tests_properties(app-world-shots PROPERTIES TIMEOUT 30)
   # A Brain Lab setup's seats and file, the setup's window and its map's
   # start positions, the tick its match ends on, the report's lines, a
   # windowed match's streams, its panels' layout and the unit inspector's rows.
@@ -1698,6 +1714,7 @@ set(oa_game_sources src/app/main.cpp src/app/full_screen.cpp src/app/runtime_win
   src/app/runtime_brain_lab_reload.cpp
   src/app/runtime_brain_lab_screen.cpp
   src/app/runtime_brain_match.cpp
+  src/app/runtime_world_shots.cpp
   src/app/runtime_brain_logs.cpp
   src/app/runtime_minimap_movie.cpp
   src/app/runtime_brain_facts.cpp
@@ -1929,6 +1946,7 @@ set(oa_game_libraries oa-formats-hpi oa-formats-json oa-app-game-options oa-app-
   oa-data-mutators
   oa-app-mutators-memory
   oa-app-brain-match
+  oa-app-world-shots
   oa-app-brain-lab
   oa-present-minimap-movie
   oa-app-brain-seats
@@ -1982,6 +2000,10 @@ else()
 endif()
 if(OA_BUILD_PLATFORM)
   add_executable(oa-game ${oa_game_sources})
+  # Smooth edges over the page's own graphics context (smooth_edges.hpp).
+  if(EMSCRIPTEN)
+    target_sources(oa-game PRIVATE src/app/smooth_edges_browser.cpp)
+  endif()
   target_link_libraries(oa-game PRIVATE oa-app-renderer-live oa-app-renderer-legacy
     oa-app-card-transform oa-app-renderer-effects oa-app-water-classic
     oa-app-bench)
@@ -5896,6 +5918,27 @@ endforeach()
           --native $<TARGET_FILE:oa-game> --game-dir "${OA_GAME_DIR}"
           --scratch-root "${CMAKE_CURRENT_BINARY_DIR}/native-checks")
         set_tests_properties(native-brain-match PROPERTIES TIMEOUT ${OA_NATIVE_CHECK_TIMEOUT})
+        # --world-shots writes a picture of the whole map on the spacing and
+        # at the last tick, at the scale asked, with its index, and leaves
+        # the match's report as it is without the option, and the report and
+        # match export of a match that fights.
+        add_test(NAME native-world-shots COMMAND ${Python3_EXECUTABLE}
+          "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_native_world_shots.py"
+          --native $<TARGET_FILE:oa-game> --game-dir "${OA_GAME_DIR}"
+          --scratch-root "${CMAKE_CURRENT_BINARY_DIR}/native-checks")
+        set_tests_properties(native-world-shots PROPERTIES TIMEOUT ${OA_NATIVE_CHECK_TIMEOUT})
+        # --brain-sides seats a brain match's players on the sides it names:
+        # left out and 0,1 play alike, swapped and shared sides play, a side
+        # the game lacks is refused, and a mod's third side plays
+        # (tools/check_native_brain_sides.py).
+        add_test(NAME native-brain-sides COMMAND ${Python3_EXECUTABLE}
+          "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_native_brain_sides.py"
+          --native $<TARGET_FILE:oa-game> --game-dir "${OA_GAME_DIR}"
+          --sides-fixture "${CMAKE_BINARY_DIR}/limits-fixture/ridge-sides"
+          --scratch-root "${CMAKE_CURRENT_BINARY_DIR}/native-checks")
+        set_tests_properties(native-brain-sides PROPERTIES
+          FIXTURES_REQUIRED limits-fixture
+          TIMEOUT ${OA_NATIVE_CHECK_TIMEOUT})
         # --brain-lab plays 2 and 10 computer seats headless, reports the same
         # lines twice, ends at a time limit, refuses a missing map, a missing
         # brain and bad setups, and starts in a window; --check-brain-lab

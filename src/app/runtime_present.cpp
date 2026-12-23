@@ -1837,7 +1837,8 @@ void Runtime::find_large_art() {
     large_art_bytes_ = 0;
     large_art_scale_ = 0;
     large_frame_mark_.reset();
-    hud_large_mark_.reset();
+    hud_large_drawing_ = {};
+    hud_bezel_art_.reset();
     try {
         // The larger pictures' folder says how many times larger they are.
         const auto scale_file =
@@ -1847,6 +1848,10 @@ void Runtime::find_large_art() {
         const uint8_t digit = scale_file->bytes.front();
         if (digit >= '2' && digit <= '0' + renderer::large_frame_most_scale)
             large_art_scale_ = static_cast<uint32_t>(digit - '0');
+        if (const auto bezel_file = assets_.read_if_present(
+                std::string(renderer::large_art_folder) + "000000000000be2e.png"
+            ))
+            hud_bezel_art_ = renderer::read_large_art(bezel_file->bytes);
     } catch (const std::exception&) {
         // A file that cannot be read is a file the game does not hold.
         large_art_scale_ = 0;
@@ -1865,7 +1870,7 @@ void Runtime::release_hud_large_texture() noexcept {
     if (hud_large_texture_ != nullptr)
         SDL_DestroyTexture(hud_large_texture_);
     hud_large_texture_ = nullptr;
-    hud_large_texture_mark_.reset();
+    hud_large_texture_whole_ = false;
     release_hd_minimap_texture();
 }
 
@@ -1878,6 +1883,14 @@ void Runtime::release_hd_minimap_texture() noexcept {
     hd_minimap_h_ = 0;
     hd_minimap_base_.clear();
     hd_minimap_rgb_.clear();
+    hd_minimap_fogged_.clear();
+    hd_minimap_fogged_ns_ = 0;
+    hd_minimap_shown_ = {};
+    if (hud_bezel_ext_texture_ != nullptr)
+        SDL_DestroyTexture(hud_bezel_ext_texture_);
+    hud_bezel_ext_texture_ = nullptr;
+    hud_bezel_ext_w_ = 0;
+    hud_bezel_ext_h_ = 0;
 }
 
 namespace {
@@ -1888,10 +1901,9 @@ namespace {
 void smooth_button_face(renderer::LargeArt& art) {
     const uint32_t width = art.width;
     const uint32_t height = art.height;
-    const bool menu =
-        (height == 40 && (width == 160 || width == 192 || width == 224 || width == 240 ||
-                          width == 642)) ||
-        (height == 62 && width == 192);
+    const bool menu = (height == 40 && (width == 160 || width == 192 || width == 224 ||
+                                        width == 240 || width == 642)) ||
+                      (height == 62 && width == 192);
     const bool hud = (height == 60 && (width == 108 || width == 110)) ||
                      (height == 42 && (width == 226 || width == 228)) ||
                      (height == 36 && width == 116);
@@ -1917,9 +1929,7 @@ void smooth_button_face(renderer::LargeArt& art) {
     uint32_t row = height == 62 ? 24U : height * 3U / 8U;
     constexpr int menu_contrast = 60;
     constexpr int hud_contrast = 22;
-    const auto contrast = [&](uint32_t y) {
-        return *pixel(sample, y + 1) - *pixel(sample, y);
-    };
+    const auto contrast = [&](uint32_t y) { return *pixel(sample, y + 1) - *pixel(sample, y); };
     if (menu && contrast(row) < menu_contrast)
         ++row;
     if (contrast(row) < (menu ? menu_contrast : hud_contrast))
@@ -1975,9 +1985,8 @@ void smooth_button_face(renderer::LargeArt& art) {
 // De-dithers and upscales an opaque 64x64 unit build portrait at runtime so
 // every unit picture (including mods) gets crisp shading and a dark steel bevel
 // without shipping hundreds of pre-baked portrait PNGs.
-[[nodiscard]] std::optional<renderer::LargeArt> remaster_unit_portrait(
-    const renderer::DrawOp& op, uint32_t scale
-) {
+[[nodiscard]] std::optional<renderer::LargeArt>
+remaster_unit_portrait(const renderer::DrawOp& op, uint32_t scale) {
     constexpr uint32_t kPortraitSize = 64;
     if (op.kind != renderer::DrawKind::sprite || op.width != kPortraitSize ||
         op.height != kPortraitSize || scale < 2 ||
@@ -2020,9 +2029,8 @@ void smooth_button_face(renderer::LargeArt& art) {
                     const int yy = std::clamp(y + dy, 0, static_cast<int>(kPortraitSize) - 1);
                     for (int dx = -1; dx <= 1; ++dx) {
                         const int xx = std::clamp(x + dx, 0, static_cast<int>(kPortraitSize) - 1);
-                        const std::size_t idx =
-                            static_cast<std::size_t>(yy) * kPortraitSize +
-                            static_cast<std::size_t>(xx);
+                        const std::size_t idx = static_cast<std::size_t>(yy) * kPortraitSize +
+                                                static_cast<std::size_t>(xx);
                         const double dr = r[idx] - cr;
                         const double dg = g[idx] - cg;
                         const double db = b[idx] - cb;
@@ -2159,11 +2167,20 @@ void smooth_button_face(renderer::LargeArt& art) {
     return art;
 }
 
-// Synthesizes a seamless 2x dark brushed-steel industrial armor bezel for the
-// in-match HUD background (top bar, bottom bar, and left sidebar column),
-// smoothly upscaling PANELTOP's METAL/ENERGY/+/- badges over the machined plate.
+[[nodiscard]] uint32_t mirror_coord(uint32_t v, uint32_t n) noexcept {
+    if (n == 0)
+        return 0;
+    const uint32_t period = n * 2U;
+    const uint32_t m = v % period;
+    return m >= n ? (period - 1U - m) : m;
+}
+
+// Synthesizes a seamless 2x dark industrial steel armor bezel for the in-match
+// HUD background (top bar, bottom bar, and left sidebar column) using the
+// Main-Menu-style dark armor plate texture when present, smoothly upscaling
+// PANELTOP's METAL/ENERGY/+/- badges over the dark plate.
 [[nodiscard]] std::optional<renderer::LargeArt> remaster_hud_bezel(
-    const renderer::DrawOp& op, uint32_t scale
+    const renderer::DrawOp& op, uint32_t scale, const renderer::LargeArt* bezel_tex
 ) {
     if (op.kind != renderer::DrawKind::picture || op.x != 0 || op.y != 0 || op.width < 640 ||
         op.height < 480 || scale < 2 ||
@@ -2177,11 +2194,26 @@ void smooth_button_face(renderer::LargeArt& art) {
     const uint32_t bot_y0 = (480U - 32U) * scale;
     const uint32_t bot_y1 = 480U * scale;
 
+    const bool has_bezel = bezel_tex != nullptr && bezel_tex->width > 0 && bezel_tex->height > 0 &&
+                           bezel_tex->channels >= 3 &&
+                           bezel_tex->pixels.size() >= static_cast<std::size_t>(bezel_tex->width) *
+                                                           bezel_tex->height * bezel_tex->channels;
+
     renderer::LargeArt art;
     art.width = dw;
     art.height = dh;
     art.channels = 3;
     art.pixels.assign(static_cast<std::size_t>(dw) * dh * 3U, 0);
+
+    const auto sample_bezel = [&](uint32_t x, uint32_t y, double& br, double& bg, double& bb) {
+        const uint32_t bx = mirror_coord(x, bezel_tex->width);
+        const uint32_t by = mirror_coord(y, bezel_tex->height);
+        const std::size_t off =
+            (static_cast<std::size_t>(by) * bezel_tex->width + bx) * bezel_tex->channels;
+        br = static_cast<double>(bezel_tex->pixels[off + 0]);
+        bg = static_cast<double>(bezel_tex->pixels[off + 1]);
+        bb = static_cast<double>(bezel_tex->pixels[off + 2]);
+    };
 
     const auto grain_of = [](uint32_t y, uint32_t x) noexcept -> double {
         const uint32_t h = ((y * 2654435761U) ^ ((x >> 3) * 2246822519U));
@@ -2225,17 +2257,27 @@ void smooth_button_face(renderer::LargeArt& art) {
 
             const std::size_t out = (static_cast<std::size_t>(y) * dw + x) * 3U;
             if (in_side) {
-                // Dark machined gunmetal sidebar armor column with vertical steel edge trim.
-                const double ht = static_cast<double>(x) / static_cast<double>(side_w);
-                double r = 24.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 8.0 + row_grain * 0.7;
-                double g = 27.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 9.0 + row_grain * 0.7;
-                double b = 32.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 10.0 + row_grain * 0.7;
+                double r = 0.0, g = 0.0, b = 0.0;
+                if (has_bezel) {
+                    sample_bezel(x, y, r, g, b);
+                } else {
+                    const double ht = static_cast<double>(x) / static_cast<double>(side_w);
+                    r = 24.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 8.0 + row_grain * 0.7;
+                    g = 27.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 9.0 + row_grain * 0.7;
+                    b = 32.0 + (1.0 - std::abs(ht - 0.5) * 1.4) * 10.0 + row_grain * 0.7;
+                }
                 if (x == 0) {
-                    r = 60.0; g = 66.0; b = 74.0;
+                    r = 56.0;
+                    g = 62.0;
+                    b = 70.0;
                 } else if (x == side_w - 2U) {
-                    r = 66.0; g = 74.0; b = 84.0;
+                    r = 66.0;
+                    g = 74.0;
+                    b = 84.0;
                 } else if (x == side_w - 1U) {
-                    r = 10.0; g = 12.0; b = 15.0;
+                    r = 9.0;
+                    g = 11.0;
+                    b = 14.0;
                 }
                 art.pixels[out + 0] = clamp_channel(r);
                 art.pixels[out + 1] = clamp_channel(g);
@@ -2243,25 +2285,35 @@ void smooth_button_face(renderer::LargeArt& art) {
                 continue;
             }
 
-            // Top or bottom horizontal brushed-steel bezel strip.
+            // Top or bottom horizontal dark armor bezel strip.
             const uint32_t local_y = in_top ? y : (y - bot_y0);
             const uint32_t strip_h = in_top ? top_h : (bot_y1 - bot_y0);
-            const double t = static_cast<double>(local_y) / static_cast<double>(strip_h - 1U);
-            double r = (40.0 * (1.0 - t) + 18.0 * t) + row_grain + grain_of(y, x) * 0.35;
-            double g = (45.0 * (1.0 - t) + 21.0 * t) + row_grain + grain_of(y, x) * 0.35;
-            double b = (52.0 * (1.0 - t) + 26.0 * t) + row_grain + grain_of(y, x) * 0.35;
+            double r = 0.0, g = 0.0, b = 0.0;
+            if (has_bezel) {
+                // Sample distinct vertical bands of the 512x512 plate for top & bottom bars
+                // so neither bar clashes visually with the other.
+                const uint32_t sample_y = in_top ? (local_y + 110U) : (local_y + 340U);
+                sample_bezel(x, sample_y, r, g, b);
+            } else {
+                const double t = static_cast<double>(local_y) / static_cast<double>(strip_h - 1U);
+                r = (40.0 * (1.0 - t) + 18.0 * t) + row_grain + grain_of(y, x) * 0.35;
+                g = (45.0 * (1.0 - t) + 21.0 * t) + row_grain + grain_of(y, x) * 0.35;
+                b = (52.0 * (1.0 - t) + 26.0 * t) + row_grain + grain_of(y, x) * 0.35;
+            }
 
             if (in_top) {
                 if (local_y == 0) {
-                    r = 92.0; g = 100.0; b = 112.0;
-                } else if (local_y == 1) {
-                    r = 64.0; g = 71.0; b = 80.0;
-                } else if (local_y == strip_h - 3U) {
-                    r = 64.0; g = 71.0; b = 80.0;
+                    r = 76.0;
+                    g = 84.0;
+                    b = 94.0;
                 } else if (local_y == strip_h - 2U) {
-                    r = 28.0; g = 32.0; b = 38.0;
+                    r = 54.0;
+                    g = 60.0;
+                    b = 68.0;
                 } else if (local_y == strip_h - 1U) {
-                    r = 9.0; g = 11.0; b = 14.0;
+                    r = 9.0;
+                    g = 11.0;
+                    b = 14.0;
                 }
                 // Composite smooth upscaled METAL / ENERGY / + / - labels and dark troughs.
                 const double sx = (static_cast<double>(x) + 0.5) * inv_scale - 0.5;
@@ -2279,17 +2331,23 @@ void smooth_button_face(renderer::LargeArt& art) {
                     g = g * (1.0 - blend) + sg * blend;
                     b = b * (1.0 - blend) + sb * blend;
                 } else if (is_trough) {
-                    r = 10.0; g = 12.0; b = 15.0;
+                    r = 10.0;
+                    g = 12.0;
+                    b = 15.0;
                 }
             } else {
                 if (local_y == 0) {
-                    r = 9.0; g = 11.0; b = 14.0;
+                    r = 9.0;
+                    g = 11.0;
+                    b = 14.0;
                 } else if (local_y == 1) {
-                    r = 86.0; g = 94.0; b = 106.0;
-                } else if (local_y == 2) {
-                    r = 56.0; g = 62.0; b = 70.0;
+                    r = 72.0;
+                    g = 80.0;
+                    b = 90.0;
                 } else if (local_y == strip_h - 1U) {
-                    r = 10.0; g = 12.0; b = 15.0;
+                    r = 9.0;
+                    g = 11.0;
+                    b = 14.0;
                 }
             }
 
@@ -2303,9 +2361,8 @@ void smooth_button_face(renderer::LargeArt& art) {
 
 /// Turns the menus' dull yellow lettering to bright gold, larger. Lettering
 /// of other colours is left to the frame's own enlarging.
-[[nodiscard]] std::optional<renderer::LargeArt> remaster_menu_text(
-    const renderer::DrawOp& op, uint32_t scale
-) {
+[[nodiscard]] std::optional<renderer::LargeArt>
+remaster_menu_text(const renderer::DrawOp& op, uint32_t scale) {
     const std::size_t count = static_cast<std::size_t>(op.width) * op.height;
     if (count == 0 || scale < 2 || op.pixels.size() < count * 4U)
         return std::nullopt;
@@ -2349,7 +2406,9 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
         smooth_button_face(*art);
     if (!art && large_art_scale_ >= 2) {
         if (screen_ == Screen::match && op.kind == renderer::DrawKind::picture)
-            art = remaster_hud_bezel(op, large_art_scale_);
+            art = remaster_hud_bezel(
+                op, large_art_scale_, hud_bezel_art_ ? &*hud_bezel_art_ : nullptr
+            );
         else if (op.kind == renderer::DrawKind::text)
             art = remaster_menu_text(op, large_art_scale_);
         else if (screen_ != Screen::match && op.kind == renderer::DrawKind::sprite)
@@ -2373,23 +2432,38 @@ void Runtime::present_hud_large_frame() {
         oa::ui::display_layout::placed_mode(match_layout_))
         return;
     if (hud_drawing_.width == 0 || hud_drawing_.height == 0 ||
-        hud_drawing_.width != match_hud_cpu_.width ||
-        hud_drawing_.height != match_hud_cpu_.height)
+        hud_drawing_.width != match_hud_cpu_.width || hud_drawing_.height != match_hud_cpu_.height)
         return;
-    const uint64_t mark = renderer::draw_list_mark(hud_drawing_);
-    if (!hud_large_mark_ || *hud_large_mark_ != mark) {
-        renderer::replay_small(hud_drawing_, hud_large_check_);
-        renderer::replay_large(
-            hud_drawing_,
-            large_art_scale_,
-            [this](const renderer::DrawOp& op) { return large_art_of(op); },
-            hud_large_frame_
-        );
-        hud_large_mark_ = mark;
+    // Only the parts of the HUD drawn otherwise than before are drawn larger
+    // again: a resource's number changes many times a second, and the panels
+    // round it seldom.
+    const auto larger_art = [this](const renderer::DrawOp& op) { return large_art_of(op); };
+    const std::vector<renderer::DrawPart> changed =
+        renderer::changed_parts(hud_large_drawing_, hud_drawing_);
+    if (!changed.empty()) {
+        if (hud_large_frame_.width != hud_drawing_.width * large_art_scale_ ||
+            hud_large_frame_.height != hud_drawing_.height * large_art_scale_ ||
+            hud_large_drawing_.width != hud_drawing_.width ||
+            hud_large_drawing_.height != hud_drawing_.height) {
+            renderer::replay_small(hud_drawing_, hud_large_check_);
+            renderer::replay_large(hud_drawing_, large_art_scale_, larger_art, hud_large_frame_);
+            hud_large_texture_whole_ = false;
+        } else {
+            for (const renderer::DrawPart& part : changed) {
+                renderer::replay_small(hud_drawing_, part, hud_large_check_);
+                renderer::replay_large(
+                    hud_drawing_, part, large_art_scale_, larger_art, hud_large_frame_
+                );
+            }
+        }
+        hud_large_drawing_ = hud_drawing_;
     }
     renderer::same_tiles(hud_large_check_, match_hud_cpu_, std::nullopt, hud_large_same_);
-    if (hud_large_same_.runs.empty())
+    if (hud_large_same_.runs.empty()) {
+        // The parts changed now are not sent, so the next frame sends all.
+        hud_large_texture_whole_ = hud_large_texture_whole_ && changed.empty();
         return;
+    }
     const int width = static_cast<int>(hud_large_frame_.width);
     const int height = static_cast<int>(hud_large_frame_.height);
     float texture_w = 0.0F;
@@ -2409,13 +2483,31 @@ void Runtime::present_hud_large_frame() {
             return;
         }
     }
-    if (!hud_large_texture_mark_ || *hud_large_texture_mark_ != mark) {
-        if (!SDL_UpdateTexture(hud_large_texture_, nullptr, hud_large_frame_.rgb.data(), width * 3)) {
-            release_hud_large_texture();
-            return;
-        }
-        hud_large_texture_mark_ = mark;
+    const auto send = [&](const SDL_Rect& part) {
+        const std::size_t first =
+            (static_cast<std::size_t>(part.y) * hud_large_frame_.width + part.x) * 3U;
+        return SDL_UpdateTexture(
+            hud_large_texture_, &part, hud_large_frame_.rgb.data() + first, width * 3
+        );
+    };
+    bool sent = true;
+    if (!hud_large_texture_whole_) {
+        sent = send({0, 0, width, height});
+    } else {
+        const auto times = static_cast<int>(large_art_scale_);
+        for (const renderer::DrawPart& part : changed)
+            sent = sent && send(
+                               {static_cast<int>(part.x) * times,
+                                static_cast<int>(part.y) * times,
+                                static_cast<int>(part.width) * times,
+                                static_cast<int>(part.height) * times}
+                           );
     }
+    if (!sent) {
+        release_hud_large_texture();
+        return;
+    }
+    hud_large_texture_whole_ = true;
     const auto scale = static_cast<float>(large_art_scale_);
     for (const auto& strip : match_hud_strips()) {
         if (strip.w <= 0 || strip.h <= 0 || strip.source_w <= 0 || strip.source_h <= 0)
@@ -2439,20 +2531,17 @@ void Runtime::present_hud_large_frame() {
                 static_cast<float>(ix1 - ix0) * scale,
                 static_cast<float>(iy1 - iy0) * scale
             };
-            const float left =
-                static_cast<float>(strip.x) + static_cast<float>(ix0 - sx0) * across;
-            const float top =
-                static_cast<float>(strip.y) + static_cast<float>(iy0 - sy0) * down;
+            const float left = static_cast<float>(strip.x) + static_cast<float>(ix0 - sx0) * across;
+            const float top = static_cast<float>(strip.y) + static_cast<float>(iy0 - sy0) * down;
             const float right =
                 static_cast<float>(strip.x) + static_cast<float>(ix1 - sx0) * across;
-            const float bottom =
-                static_cast<float>(strip.y) + static_cast<float>(iy1 - sy0) * down;
+            const float bottom = static_cast<float>(strip.y) + static_cast<float>(iy1 - sy0) * down;
             const SDL_FRect to{left, top, right - left, bottom - top};
             SDL_RenderTexture(sdl_.renderer, hud_large_texture_, &from, &to);
         }
     }
 
-    // Continue the left sidebar's dark brushed-steel armor column seamlessly
+    // Continue the left sidebar's Main-Menu-style dark armor plate seamlessly
     // down to the bottom of the screen with zero horizontal break below the
     // order buttons and a clean corner flow into the bottom bar.
     int side_bottom = 0;
@@ -2461,64 +2550,91 @@ void Runtime::present_hud_large_frame() {
             side_bottom = std::max(side_bottom, strip.y + strip.h);
     }
     if (match_layout_.left > 0 && side_bottom > 0 && side_bottom < match_layout_.height) {
-        const float sw = static_cast<float>(match_layout_.left);
+        const int ext_w = match_layout_.left;
+        const int ext_h = match_layout_.height - side_bottom;
+        const float sw = static_cast<float>(ext_w);
         const float sy = static_cast<float>(side_bottom);
-        const float sh = static_cast<float>(match_layout_.height - side_bottom);
-        SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
+        const float sh = static_cast<float>(ext_h);
 
-        // Exact same dark gunmetal horizontal ramp as armpan/corpan so there is
-        // zero visible seam below ATTACK/D-GUN.
-        const int bands = std::max(1, match_layout_.left);
-        for (int bx = 0; bx < bands; ++bx) {
-            const double ht = static_cast<double>(bx) / static_cast<double>(bands);
-            const double center = 1.0 - std::abs(ht - 0.5) * 2.0;
-            const double r = 21.0 + center * 10.0;
-            const double g = 25.0 + center * 11.0;
-            const double b = 30.0 + center * 13.0;
-            SDL_SetRenderDrawColor(
-                sdl_.renderer, clamp_channel(r), clamp_channel(g), clamp_channel(b), 255
-            );
-            const SDL_FRect col{static_cast<float>(bx), sy, 1.0F, sh};
-            SDL_RenderFillRect(sdl_.renderer, &col);
-        }
-
-        // Subtle matching horizontal brushed-steel grain.
-        SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_BLEND);
-        for (int py = side_bottom; py < match_layout_.height - 1; ++py) {
-            const uint32_t h = static_cast<uint32_t>(py) * 2654435761U;
-            const bool light = (h & 1U) != 0;
-            const auto alpha = static_cast<uint8_t>(4U + ((h >> 8) & 5U));
-            SDL_SetRenderDrawColor(
-                sdl_.renderer, light ? 255 : 0, light ? 255 : 0, light ? 255 : 0, alpha
-            );
-            SDL_RenderLine(
-                sdl_.renderer, 1.0F, static_cast<float>(py), sw - 3.0F, static_cast<float>(py)
-            );
+        if (hud_bezel_art_ && hud_bezel_art_->width > 0 && hud_bezel_art_->height > 0 &&
+            hud_bezel_art_->channels >= 3) {
+            if (hud_bezel_ext_texture_ == nullptr || hud_bezel_ext_w_ != ext_w ||
+                hud_bezel_ext_h_ != ext_h) {
+                if (hud_bezel_ext_texture_ != nullptr)
+                    SDL_DestroyTexture(hud_bezel_ext_texture_);
+                hud_bezel_ext_texture_ = SDL_CreateTexture(
+                    sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, ext_w, ext_h
+                );
+                if (hud_bezel_ext_texture_ != nullptr) {
+                    SDL_SetTextureScaleMode(hud_bezel_ext_texture_, SDL_SCALEMODE_LINEAR);
+                    SDL_SetTextureBlendMode(hud_bezel_ext_texture_, SDL_BLENDMODE_NONE);
+                    std::vector<uint8_t> rgb(
+                        static_cast<std::size_t>(ext_w) * static_cast<std::size_t>(ext_h) * 3U
+                    );
+                    // Continue directly from y = 960 (where ARMPAN/CORPAN ended at 2x)
+                    // scaled to match the 256-pixel sidebar width so plates align seamlessly.
+                    const double scale_to_2x = 256.0 / static_cast<double>(std::max(1, ext_w));
+                    for (int py = 0; py < ext_h; ++py) {
+                        const uint32_t sy2 =
+                            960U + static_cast<uint32_t>(
+                                       std::lround(static_cast<double>(py) * scale_to_2x)
+                                   );
+                        const uint32_t by = mirror_coord(sy2, hud_bezel_art_->height);
+                        for (int px = 0; px < ext_w; ++px) {
+                            const uint32_t sx2 = static_cast<uint32_t>(
+                                std::lround(static_cast<double>(px) * scale_to_2x)
+                            );
+                            const uint32_t bx = mirror_coord(sx2, hud_bezel_art_->width);
+                            const std::size_t src_off =
+                                (static_cast<std::size_t>(by) * hud_bezel_art_->width + bx) *
+                                hud_bezel_art_->channels;
+                            const std::size_t dst_off =
+                                (static_cast<std::size_t>(py) * static_cast<std::size_t>(ext_w) +
+                                 static_cast<std::size_t>(px)) *
+                                3U;
+                            rgb[dst_off + 0] = hud_bezel_art_->pixels[src_off + 0];
+                            rgb[dst_off + 1] = hud_bezel_art_->pixels[src_off + 1];
+                            rgb[dst_off + 2] = hud_bezel_art_->pixels[src_off + 2];
+                        }
+                    }
+                    SDL_UpdateTexture(hud_bezel_ext_texture_, nullptr, rgb.data(), ext_w * 3);
+                    hud_bezel_ext_w_ = ext_w;
+                    hud_bezel_ext_h_ = ext_h;
+                }
+            }
+            if (hud_bezel_ext_texture_ != nullptr) {
+                const SDL_FRect dst{0.0F, sy, sw, sh};
+                SDL_RenderTexture(sdl_.renderer, hud_bezel_ext_texture_, nullptr, &dst);
+            }
+        } else {
+            SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(sdl_.renderer, 22, 26, 31, 255);
+            const SDL_FRect dst{0.0F, sy, sw, sh};
+            SDL_RenderFillRect(sdl_.renderer, &dst);
         }
 
         // Continuous vertical steel edge trim flowing cleanly down to the bottom
         // bar's battlefield edge (stopping at the bottom bar so the L-corner flows).
+        SDL_SetRenderDrawBlendMode(sdl_.renderer, SDL_BLENDMODE_BLEND);
         const float bot_bar_top =
             static_cast<float>(match_layout_.top + match_layout_.battlefield_height());
         const float trim_end = std::max(sy, std::min(sy + sh, bot_bar_top));
-        SDL_SetRenderDrawColor(sdl_.renderer, 68, 76, 86, 165);
+        SDL_SetRenderDrawColor(sdl_.renderer, 68, 76, 86, 150);
         SDL_RenderLine(sdl_.renderer, 0.0F, sy, 0.0F, sy + sh);
         if (trim_end > sy) {
-            SDL_SetRenderDrawColor(sdl_.renderer, 72, 80, 90, 190);
+            SDL_SetRenderDrawColor(sdl_.renderer, 72, 80, 90, 180);
             SDL_RenderLine(sdl_.renderer, sw - 2.0F, sy, sw - 2.0F, trim_end);
-            SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 245);
+            SDL_SetRenderDrawColor(sdl_.renderer, 9, 11, 14, 245);
             SDL_RenderLine(sdl_.renderer, sw - 1.0F, sy, sw - 1.0F, trim_end);
         }
-        // Subtle bottom-edge finish matching the bottom bar's bottom edge.
-        SDL_SetRenderDrawColor(sdl_.renderer, 10, 12, 15, 240);
+        SDL_SetRenderDrawColor(sdl_.renderer, 9, 11, 14, 240);
         SDL_RenderLine(sdl_.renderer, 0.0F, sy + sh - 1.0F, sw, sy + sh - 1.0F);
     }
 }
 
 void Runtime::present_hd_minimap() {
-    if (!match_ || !selected_tnt_ || !gamma_identity_ || sdl_.renderer == nullptr ||
-        photo_mode() || match_interface_hidden() ||
-        oa::ui::display_layout::placed_mode(match_layout_))
+    if (!match_ || !selected_tnt_ || !gamma_identity_ || sdl_.renderer == nullptr || photo_mode() ||
+        match_interface_hidden() || oa::ui::display_layout::placed_mode(match_layout_))
         return;
     const auto& world = match_->state();
     if (radar_state_.built_for != &world)
@@ -2556,12 +2672,12 @@ void Runtime::present_hd_minimap() {
             for (uint32_t x = 0; x < hd_w; ++x) {
                 uint8_t idx = 0;
                 if (has_tnt_minimap) {
-                    idx = map.minimap->palette_indices
-                              [static_cast<std::size_t>(y) * map.minimap->width + x];
+                    idx =
+                        map.minimap
+                            ->palette_indices[static_cast<std::size_t>(y) * map.minimap->width + x];
                 } else if (has_tiles) {
-                    const int32_t map_x = static_cast<int32_t>(
-                        static_cast<int64_t>(game.map_pixel_width) * x / hd_w
-                    );
+                    const int32_t map_x =
+                        static_cast<int32_t>(static_cast<int64_t>(game.map_pixel_width) * x / hd_w);
                     const int32_t map_y = static_cast<int32_t>(
                         static_cast<int64_t>(game.map_pixel_height) * y / hd_h
                     );
@@ -2576,12 +2692,10 @@ void Runtime::present_hd_minimap() {
                               [(static_cast<std::size_t>(tile) * 32U + (map_y % 32)) * 32U +
                                (map_x % 32)];
                 } else if (radar_state_.surfaces.picture != nullptr) {
-                    const auto sx = std::min<uint32_t>(
-                        x / 2U, static_cast<uint32_t>(std::max(0, pic_w - 1))
-                    );
-                    const auto sy = std::min<uint32_t>(
-                        y / 2U, static_cast<uint32_t>(std::max(0, pic_h - 1))
-                    );
+                    const auto sx =
+                        std::min<uint32_t>(x / 2U, static_cast<uint32_t>(std::max(0, pic_w - 1)));
+                    const auto sy =
+                        std::min<uint32_t>(y / 2U, static_cast<uint32_t>(std::max(0, pic_h - 1)));
                     idx = radar_state_.surfaces.picture
                               ->pixels[sy * radar_state_.surfaces.picture->pitch + sx];
                 }
@@ -2597,7 +2711,8 @@ void Runtime::present_hd_minimap() {
         constexpr double kInv2Sigma2 = 1.0 / (2.0 * 24.0 * 24.0);
         for (int y = 0; y < static_cast<int>(hd_h); ++y) {
             for (int x = 0; x < static_cast<int>(hd_w); ++x) {
-                const std::size_t c = static_cast<std::size_t>(y) * hd_w + static_cast<std::size_t>(x);
+                const std::size_t c =
+                    static_cast<std::size_t>(y) * hd_w + static_cast<std::size_t>(x);
                 const double cr = r[c];
                 const double cg = g[c];
                 const double cb = b[c];
@@ -2616,7 +2731,8 @@ void Runtime::present_hd_minimap() {
                         const double db = b[i] - cb;
                         const double spatial =
                             (dx == 0 && dy == 0) ? 2.2 : ((dx == 0 || dy == 0) ? 1.0 : 0.65);
-                        const double w = spatial * std::exp(-(dr * dr + dg * dg + db * db) * kInv2Sigma2);
+                        const double w =
+                            spatial * std::exp(-(dr * dr + dg * dg + db * db) * kInv2Sigma2);
                         sr += r[i] * w;
                         sg += g[i] * w;
                         sb += b[i] * w;
@@ -2633,7 +2749,31 @@ void Runtime::present_hd_minimap() {
         }
     }
 
-    hd_minimap_rgb_.resize(hd_pixels * 3U);
+    // What the blips, the rings and the view's frame are drawn from: they
+    // move with the match's ticks, the camera and the pointer alone.
+    const auto pair = [](int first, int second) {
+        return uint64_t{static_cast<uint32_t>(first)} << 32U | static_cast<uint32_t>(second);
+    };
+    const uint64_t now = frame_pacing::steady_now_ns();
+    // Units uncover ground a little at a time, so the fog under the blips is
+    // worked out a few times a second.
+    constexpr uint64_t fog_interval_ns = 200'000'000;
+    const bool fog_due = hd_minimap_fogged_.size() != hd_pixels * 3U ||
+                         hd_minimap_fogged_ns_ == 0 ||
+                         now - hd_minimap_fogged_ns_ >= fog_interval_ns;
+    if (fog_due)
+        hd_minimap_fogged_ns_ = now;
+    const std::array<uint64_t, 7> shown{
+        match_->simulation().tick,
+        pair(game.radar_view_rect.x1, game.radar_view_rect.y1),
+        pair(game.radar_view_rect.x2, game.radar_view_rect.y2),
+        pair(game.radar_offset_x, game.radar_offset_y),
+        pair(static_cast<int>(game.cursor_unit_id), static_cast<int>(game.radar_blink_flags)),
+        hd_minimap_fogged_ns_,
+        radar_state_.hot_unit_count
+    };
+    const bool redraw = hd_minimap_texture_ == nullptr || shown != hd_minimap_shown_;
+    hd_minimap_fogged_.resize(hd_pixels * 3U);
 
     // 1. Composite terrain with smooth bilinear Fog of War & sleek tactical shroud.
     const int grid_w = std::max(1, game.map_width / 2);
@@ -2643,7 +2783,7 @@ void Runtime::present_hd_minimap() {
         radar_state_.sight_bits.size() >= grid_cells && radar_state_.coverage.size() >= grid_cells;
     const auto viewer_bit = static_cast<uint16_t>(1U << (game.viewpoint_player & 0x1FU));
 
-    for (uint32_t y = 0; y < hd_h; ++y) {
+    for (uint32_t y = 0; fog_due && y < hd_h; ++y) {
         const double gy = (static_cast<double>(y) + 0.5) * static_cast<double>(grid_h) /
                               static_cast<double>(hd_h) -
                           0.5;
@@ -2700,11 +2840,14 @@ void Runtime::present_hd_minimap() {
             const double out_g = (15.0 * (1.0 - explored) + vis_g * explored) * scan;
             const double out_b = (19.0 * (1.0 - explored) + vis_b * explored) * scan;
 
-            hd_minimap_rgb_[idx * 3U + 0] = clamp_channel(out_r);
-            hd_minimap_rgb_[idx * 3U + 1] = clamp_channel(out_g);
-            hd_minimap_rgb_[idx * 3U + 2] = clamp_channel(out_b);
+            hd_minimap_fogged_[idx * 3U + 0] = clamp_channel(out_r);
+            hd_minimap_fogged_[idx * 3U + 1] = clamp_channel(out_g);
+            hd_minimap_fogged_[idx * 3U + 2] = clamp_channel(out_b);
         }
     }
+
+    if (redraw)
+        hd_minimap_rgb_ = hd_minimap_fogged_;
 
     const auto blend_px = [&](int px, int py, double r, double g, double b, double alpha) {
         if (px < 0 || py < 0 || px >= static_cast<int>(hd_w) || py >= static_cast<int>(hd_h) ||
@@ -2732,9 +2875,11 @@ void Runtime::present_hd_minimap() {
         if (radius < 1.5)
             return;
         const int min_x = std::max(0, static_cast<int>(std::floor(cx - radius - 3.0)));
-        const int max_x = std::min(static_cast<int>(hd_w) - 1, static_cast<int>(std::ceil(cx + radius + 3.0)));
+        const int max_x =
+            std::min(static_cast<int>(hd_w) - 1, static_cast<int>(std::ceil(cx + radius + 3.0)));
         const int min_y = std::max(0, static_cast<int>(std::floor(cy - radius - 3.0)));
-        const int max_y = std::min(static_cast<int>(hd_h) - 1, static_cast<int>(std::ceil(cy + radius + 3.0)));
+        const int max_y =
+            std::min(static_cast<int>(hd_h) - 1, static_cast<int>(std::ceil(cy + radius + 3.0)));
         for (int py = min_y; py <= max_y; ++py) {
             const double dy = (static_cast<double>(py) + 0.5) - cy;
             for (int px = min_x; px <= max_x; ++px) {
@@ -2745,7 +2890,8 @@ void Runtime::present_hd_minimap() {
                     continue;
                 if (dashed) {
                     const double ang = std::atan2(dy, dx) + 3.14159265358979323846;
-                    const int seg = static_cast<int>(std::floor(ang * 12.0 / 3.14159265358979323846));
+                    const int seg =
+                        static_cast<int>(std::floor(ang * 12.0 / 3.14159265358979323846));
                     if (((seg + (blink_phase ? 1 : 0)) & 1) != 0)
                         continue;
                 }
@@ -2794,13 +2940,17 @@ void Runtime::present_hd_minimap() {
         };
 
     const auto unit_hd_x = [&](const oa::FixedVec3& pos) {
-        const double wx = static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.x) >> 16));
+        const double wx =
+            static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.x) >> 16));
         return wx * static_cast<double>(hd_w) / static_cast<double>(game.map_pixel_width);
     };
     const auto unit_hd_y = [&](const oa::FixedVec3& pos) {
-        const double wz = static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.z) >> 16));
-        const double wy = static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.y) >> 16));
-        return (wz - wy * 0.5) * static_cast<double>(hd_h) / static_cast<double>(game.map_pixel_height);
+        const double wz =
+            static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.z) >> 16));
+        const double wy =
+            static_cast<double>(static_cast<int16_t>(static_cast<uint32_t>(pos.y) >> 16));
+        return (wz - wy * 0.5) * static_cast<double>(hd_h) /
+               static_cast<double>(game.map_pixel_height);
     };
     const auto dist_hd = [&](int32_t distance) {
         return static_cast<double>(distance) * static_cast<double>(hd_w) /
@@ -2813,7 +2963,7 @@ void Runtime::present_hd_minimap() {
         std::min(radar_state_.hot_unit_count, static_cast<uint32_t>(radar_state_.hot_units.size()));
 
     // 2. Smooth anti-aliased sensor / jammer / interceptor range rings for selected units.
-    for (uint32_t i = 0; i < listed; ++i) {
+    for (uint32_t i = 0; redraw && i < listed; ++i) {
         const oa::Unit* unit = oa::world_unit_at(&world, radar_state_.hot_units[i].unit_id);
         if (unit == nullptr || unit->type_index == 0 || (unit->flags & OA_UNIT_FLAG_SELECTED) == 0)
             continue;
@@ -2825,13 +2975,21 @@ void Runtime::present_hd_minimap() {
         if ((unit->state_flags & OA_UNIT_STATE_ACTIVE) != 0 ||
             (def->abilities & OA_UNIT_DEF_ABILITY_ON_OFFABLE) == 0) {
             if (def->radar_distance > 0)
-                draw_aa_ring(cx, cy, dist_hd(def->radar_distance), 58.0, 245.0, 112.0, false, false);
+                draw_aa_ring(
+                    cx, cy, dist_hd(def->radar_distance), 58.0, 245.0, 112.0, false, false
+                );
             if (def->sonar_distance > 0)
-                draw_aa_ring(cx, cy, dist_hd(def->sonar_distance), 64.0, 224.0, 245.0, false, false);
+                draw_aa_ring(
+                    cx, cy, dist_hd(def->sonar_distance), 64.0, 224.0, 245.0, false, false
+                );
             if (def->radar_distance_jam > 0)
-                draw_aa_ring(cx, cy, dist_hd(def->radar_distance_jam), 255.0, 174.0, 48.0, false, false);
+                draw_aa_ring(
+                    cx, cy, dist_hd(def->radar_distance_jam), 255.0, 174.0, 48.0, false, false
+                );
             if (def->sonar_distance_jam > 0)
-                draw_aa_ring(cx, cy, dist_hd(def->sonar_distance_jam), 255.0, 152.0, 64.0, false, false);
+                draw_aa_ring(
+                    cx, cy, dist_hd(def->sonar_distance_jam), 255.0, 152.0, 64.0, false, false
+                );
         }
         if ((def->flags & OA_UNIT_DEF_FLAG_ANTI_WEAPONS) != 0) {
             for (const oa::UnitWeapon& slot : unit->weapons) {
@@ -2846,7 +3004,7 @@ void Runtime::present_hd_minimap() {
     }
 
     // 3. Crisp unit blips with dark outline and hover/damage emphasis.
-    for (uint32_t i = 0; i < listed; ++i) {
+    for (uint32_t i = 0; redraw && i < listed; ++i) {
         const oa::Unit* unit = oa::world_unit_at(&world, radar_state_.hot_units[i].unit_id);
         if (unit == nullptr || unit->type_index == 0 || unit->owner_index >= OA_PLAYER_COUNT)
             continue;
@@ -2879,11 +3037,15 @@ void Runtime::present_hd_minimap() {
     // 4. Crisp golden-yellow camera viewport rectangle with corner brackets.
     const int off_x = game.radar_offset_x;
     const int off_y = game.radar_offset_y;
-    const int vx0 = std::clamp((game.radar_view_rect.x1 - off_x) * 2, 0, static_cast<int>(hd_w) - 1);
-    const int vy0 = std::clamp((game.radar_view_rect.y1 - off_y) * 2, 0, static_cast<int>(hd_h) - 1);
-    const int vx1 = std::clamp((game.radar_view_rect.x2 - off_x) * 2 + 1, 0, static_cast<int>(hd_w) - 1);
-    const int vy1 = std::clamp((game.radar_view_rect.y2 - off_y) * 2 + 1, 0, static_cast<int>(hd_h) - 1);
-    if (vx1 > vx0 && vy1 > vy0) {
+    const int vx0 =
+        std::clamp((game.radar_view_rect.x1 - off_x) * 2, 0, static_cast<int>(hd_w) - 1);
+    const int vy0 =
+        std::clamp((game.radar_view_rect.y1 - off_y) * 2, 0, static_cast<int>(hd_h) - 1);
+    const int vx1 =
+        std::clamp((game.radar_view_rect.x2 - off_x) * 2 + 1, 0, static_cast<int>(hd_w) - 1);
+    const int vy1 =
+        std::clamp((game.radar_view_rect.y2 - off_y) * 2 + 1, 0, static_cast<int>(hd_h) - 1);
+    if (redraw && vx1 > vx0 && vy1 > vy0) {
         // Subtle outer dark shadow for contrast over bright snow/desert maps
         for (int x = vx0 - 1; x <= vx1 + 1; ++x) {
             blend_px(x, vy0 - 1, 8.0, 10.0, 12.0, 0.72);
@@ -2942,13 +3104,20 @@ void Runtime::present_hd_minimap() {
             return;
         }
     }
-    if (!SDL_UpdateTexture(
+    if (redraw &&
+        !SDL_UpdateTexture(
             hd_minimap_texture_, nullptr, hd_minimap_rgb_.data(), static_cast<int>(hd_w * 3U)
-        ))
+        )) {
+        hd_minimap_shown_ = {};
         return;
+    }
+    hd_minimap_shown_ = shown;
 
     const auto well_rect = oa::ui::display_layout::source_rect_to_canvas(
-        match_layout_, 0, 0, oa::present::world_renderer::radar_picture_size,
+        match_layout_,
+        0,
+        0,
+        oa::present::world_renderer::radar_picture_size,
         oa::present::world_renderer::radar_picture_size
     );
     const auto map_rect =

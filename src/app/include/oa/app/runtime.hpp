@@ -279,6 +279,11 @@ struct RecordSample;
 
 namespace oa::app {
 
+namespace full_effects {
+struct LightPart;
+struct Placement;
+} // namespace full_effects
+
 enum class BrainLabSaved : uint8_t;
 struct BrainLabMadeReload;
 
@@ -2615,14 +2620,55 @@ class Runtime final : public menu::Host,
 
     /// Plays a two-seat headless skirmish between the brains `--brain-match` names.
     ///
-    /// The match stops when one seat or neither has units left, or after
-    /// `ticks` ticks, and prints the brain match report. It returns 0 when
-    /// the match played to that end, and 1 when the map cannot be played or
-    /// a seat's brain could not be seated.
+    /// Seat 1 plays side 0 and seat 2 side 1, or the sides `--brain-sides`
+    /// names. The match stops when one seat or neither has units left, or
+    /// after `ticks` ticks, and prints the brain match report, whose seat
+    /// lines name the side each seat played. It returns 0 when the match
+    /// played to that end, and 1 when a seat names a side the game does not
+    /// have, the map cannot be played or a seat's brain could not be seated.
     ///
     /// @param ticks ticks to run at most
     /// @return 0 when the match played, 1 when it did not
     int run_headless_brain_match(std::size_t ticks);
+
+    /// Makes the folder `--world-shots` names and starts its index afresh.
+    ///
+    /// The folder and those above it are made when they are missing, and
+    /// the index, `world-shots.jsonl`, is emptied. Pictures an earlier run
+    /// left there stay. Throws std::runtime_error when the folder cannot be
+    /// made or the index cannot be written.
+    void begin_world_shots();
+
+    /// Writes a picture of the whole map as it stands, and its index line.
+    ///
+    /// The processor draws the battlefield alone, strip by strip
+    /// (draw_poster_strips), with every player's units and the whole map
+    /// shown whatever the match's sight rules, and each strip is reduced
+    /// into the picture at the scale world_shot_fitted_scale gives. The
+    /// picture goes to the folder `--world-shots` names as a PNG named by
+    /// the tick, written under another name and renamed when it is whole,
+    /// and then its line is added to the index. Nothing the match computes
+    /// is read back from the drawing: the sight grids, the Game block and
+    /// the camera are as they were when it returns. A picture that cannot
+    /// be drawn or written is reported on the standard error stream and
+    /// leaves no index line.
+    ///
+    /// @param tick the tick the picture shows, which names its file
+    /// @return true when the picture and its index line were written
+    bool write_world_shot(uint32_t tick);
+
+    /// Tells whether a computer seat of a brain match or a Brain Lab match
+    /// may play a side: whether the game's loaded sides reach its number.
+    ///
+    /// The sides are the run's, a mod's included, as loaded before the match
+    /// starts. A run that has loaded no sides refuses nothing here; the
+    /// match start then reports what it lacks. Each caller words its own
+    /// refusal: Brain Lab in the interface's language, a brain match in the
+    /// fixed words of its report.
+    ///
+    /// @param side the side's number in the game's side list, 0 for the first
+    /// @return true when the game has the side or has loaded no sides
+    [[nodiscard]] bool computer_seat_side_loaded(int32_t side) const;
 
     /// Plays the headless Brain Lab match the `--brain-lab` setup file names.
     ///
@@ -3471,6 +3517,31 @@ class Runtime final : public menu::Host,
     /// @param limit the cap the edge sentence names
     /// @return the sentence
     [[nodiscard]] std::string photo_poster_reason(oa::present::photo::SizeLock lock, int32_t limit);
+
+    /// Draws a rectangle of the map on the processor, strip by strip, at one
+    /// map pixel a picture pixel, and hands each strip to `take` as it is
+    /// drawn. Each strip is drawn as the processor draws a photo
+    /// (draw_processor_photo), from a camera on the area's 16-pixel row
+    /// phase. The window's picture, camera and Game block are put back
+    /// however it returns.
+    ///
+    /// @param area the rectangle, in map pixels
+    /// @param strip_width the widest strip, in map pixels; 0 draws the area
+    ///        in one strip across
+    /// @param strip_height the tallest strip, in map pixels; 0 draws the
+    ///        area in one strip down
+    /// @param take takes a strip and its draw, three bytes a pixel, the
+    ///        strip's width by its height and its skip rows; false stops
+    ///        the drawing
+    /// @return false when the area has no pixels, a strip could not be
+    ///         drawn, or `take` refused one
+    [[nodiscard]] bool draw_poster_strips(
+        const oa::present::photo::PosterArea& area,
+        int32_t strip_width,
+        int32_t strip_height,
+        const std::function<
+            bool(const oa::present::photo::PosterStrip&, const std::vector<uint8_t>&)>& take
+    );
 
     /// Draws a poster in the render mode in use: strips on the processor,
     /// tiles on Full classic. The turned view and a shared match draw none.
@@ -11520,6 +11591,14 @@ class Runtime final : public menu::Host,
         bool live = false,
         float effect_row_offset = 0
     );
+    /// Lists the parts of the effects' light and glow the graphics card adds
+    /// to a battlefield, faded toward cells out of sight as
+    /// compose_match_effect_pixels() fades them. Heat distortion has no part.
+    ///
+    /// @param placement where the battlefield lies in what is drawn into
+    /// @return the parts, none where no light reaches the battlefield
+    std::vector<full_effects::LightPart>
+    match_effect_light(const full_effects::Placement& placement);
     /// Gives the switches the effects are drawn with: light and glow, and
     /// heat while Heat distortion is above 0%.
     renderer_effects::Settings match_effect_settings();
@@ -14270,9 +14349,12 @@ class Runtime final : public menu::Host,
 
     /// Checks that the faded-in glamour picture covers the frame in its own palette.
     ///
-    /// Throws std::runtime_error on a failure.
+    /// The end screen's stepped clock is then moved on five seconds, and the
+    /// frame must show "Click to continue." in COMIX over the picture,
+    /// centred with its pen row 20 rows above the bottom edge, and nothing
+    /// else changed. Throws std::runtime_error on a failure.
     ///
-    /// @param report_directory directory the frame is written to
+    /// @param report_directory directory both frames are written to
     void check_glamour_frame(const fs::path& report_directory);
 
     /// Checks ENDMSN after a won campaign mission.
@@ -22631,6 +22713,23 @@ class Runtime final : public menu::Host,
     /// @return true with line of sight on
     [[nodiscard]] bool match_line_of_sight_on() const;
 
+    /// Tests whether the frame being drawn shows a unit: one the view player
+    /// sees (Match::unit_shown), and every unit while a world shot is drawn
+    /// (whole_world_drawn_). The match must be running.
+    ///
+    /// @param unit the unit's slot
+    /// @return true when the frame draws the unit
+    [[nodiscard]] bool frame_shows_unit(uint16_t unit) const;
+
+    /// Tests whether the frame being drawn shows what lies at a point, such
+    /// as a shot or a particle: a point the view player sees
+    /// (Match::point_shown), and every point while a world shot is drawn
+    /// (whole_world_drawn_). The match must be running.
+    ///
+    /// @param position the point, 16.16 fixed point
+    /// @return true when the frame draws what lies there
+    [[nodiscard]] bool frame_shows_point(const std::array<uint32_t, 3>& position) const;
+
     /// Plays a main-menu sound by its ALLSOUND name unless muted; a failure is reported on stderr.
     ///
     /// @param sound sound to play
@@ -24772,21 +24871,31 @@ class Runtime final : public menu::Host,
     renderer::DrawList hud_drawing_;
     /// Whether hud_drawing_ is the drawing of the frame in match_hud_cpu_.
     bool hud_drawing_noted_ = false;
-    /// The mark of the drawing hud_large_check_ and hud_large_frame_ were made from.
-    std::optional<uint64_t> hud_large_mark_;
+    /// The drawing hud_large_check_ and hud_large_frame_ were made from; empty before the first.
+    renderer::DrawList hud_large_drawing_;
     renderer::Surface hud_large_check_; ///< the noted HUD drawing at its own size
     renderer::Surface hud_large_frame_; ///< the noted HUD drawing, larger
     SDL_Texture* hud_large_texture_ = nullptr;
-    /// The mark of the drawing hud_large_texture_ holds.
-    std::optional<uint64_t> hud_large_texture_mark_;
+    /// Whether hud_large_texture_ holds hud_large_frame_ whole.
+    bool hud_large_texture_whole_ = false;
     renderer::SameTiles hud_large_same_; ///< kept between frames for its memory
     /// Cached 2x de-dithered terrain RGB for the HD minimap, keyed by world pointer.
     const oa::World* hd_minimap_world_ = nullptr;
     uint32_t hd_minimap_w_ = 0;
     uint32_t hd_minimap_h_ = 0;
     std::vector<uint8_t> hd_minimap_base_;
+    /// The terrain under the fog of war, without blips, rings or the view's frame.
+    std::vector<uint8_t> hd_minimap_fogged_;
+    uint64_t hd_minimap_fogged_ns_ = 0; ///< when it was made, on the steady clock; 0 for never
+    /// What the blips, rings and frame hd_minimap_texture_ holds were drawn from.
+    std::array<uint64_t, 7> hd_minimap_shown_{};
     std::vector<uint8_t> hd_minimap_rgb_;
     SDL_Texture* hd_minimap_texture_ = nullptr;
+    /// Main-Menu-style dark armor plate texture for the HUD bezel & sidebar extension.
+    std::optional<renderer::LargeArt> hud_bezel_art_;
+    SDL_Texture* hud_bezel_ext_texture_ = nullptr;
+    int hud_bezel_ext_w_ = 0;
+    int hud_bezel_ext_h_ = 0;
     // A package overlay stands over the main menu, so it takes the
     // MAINMENU.GUI laid out under that overlay.
     bool main_menu_overlay_ = false;
@@ -25788,6 +25897,11 @@ class Runtime final : public menu::Host,
     /// with line of sight and mapping, or the whole map in their own view.
     enum class WatchedSight : uint8_t { game, player, whole_map };
     WatchedSight watched_sight_ = WatchedSight::game;
+    /// Set while a world shot is drawn (write_world_shot): the frame reads
+    /// mapping and line of sight as off and draws every player's units,
+    /// shots and particles, whatever the view player sees. The match's sight
+    /// grids and rules are not touched.
+    bool whole_world_drawn_{};
     /// ui.whiteboard's marks and the pointer's stroke on it.
     oa::ui::hud::Whiteboard whiteboard_{};
     oa::ui::hud::WhiteboardInput whiteboard_input_{};

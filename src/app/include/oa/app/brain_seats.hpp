@@ -7,6 +7,7 @@
 
 #include "oa/data/brain_library/library.hpp"
 #include "oa/data/brain_library/seats.hpp"
+#include "oa/data/match_rules.hpp"
 #include "oa/formats/oabrain/manifest.hpp"
 #include "oa/sim/brains/seat.hpp"
 
@@ -55,10 +56,14 @@ struct BrainSeatChoice {
     /// (oa::sim::brains::SeatSpec::classic_calls). Only Brain Lab sets it,
     /// for its Workbench copy of Classic.
     bool classic_calls{};
+    /// Real time one turn of the seat may run, in milliseconds, from 1
+    /// through 10000. 0 keeps the bank's default, 250 milliseconds. Only a
+    /// headless brain match sets it, from --brain-match-millis.
+    uint32_t turn_millis{};
 };
 
 /// One brain read from disk. `files` holds every package file except the
-/// installer's origin record, in byte order of the path.
+/// installer's origin record and its `.backup`, in byte order of the path.
 struct InstalledBrain {
     /// The package folder.
     std::filesystem::path folder;
@@ -105,7 +110,8 @@ struct ResolvedNetwork {
 struct ResolvedSeat {
     /// The level's id.
     std::string level;
-    /// OA_DIFFICULTY_EASY, MEDIUM or HARD.
+    /// OA_DIFFICULTY_EASY, MEDIUM or HARD: the level's difficulty read by the
+    /// mod's names.
     int32_t difficulty{};
     /// The manifest's version, as text. `seat_spec` views this string.
     std::string version;
@@ -203,7 +209,11 @@ void log_classic_substitution(uint8_t player, bool swapped, std::string_view arc
 /// Regular files only. A link, a path outside the folder, a file the
 /// package may not hold, a manifest whose id is not `id`, or a folder
 /// whose files total more than `installed_package_bytes` refuses the
-/// package. `.oa-origin.yaml` counts toward that total and is not stored.
+/// package. Two entries at the folder's top are the installer's and are
+/// passed over, whatever they hold: its origin record `.oa-origin.yaml`, and
+/// the `.backup` folder that keeps the version an update replaced, both
+/// matched without ASCII case. Nothing in them is read, stored, checked or
+/// counted toward that total.
 ///
 /// @param brains_folder the folder that holds one folder per brain
 /// @param id the brain's id, a single folder name
@@ -213,19 +223,53 @@ void log_classic_substitution(uint8_t player, bool swapped, std::string_view arc
     const std::filesystem::path& brains_folder, std::string_view id, std::string& error
 );
 
+/// Returns the difficulty a brain level plays at.
+///
+/// The level's `easy`, `medium` or `hard` is read by the names the mod gives
+/// its difficulties (ai.difficulty-names), as the menus show them: `hard` is
+/// the difficulty the mod calls Hard, and the seat earns the mod's income for
+/// it. Under 3.1c's names easy is OA_DIFFICULTY_EASY, medium
+/// OA_DIFFICULTY_MEDIUM and hard OA_DIFFICULTY_HARD.
+///
+/// @param difficulty the level's difficulty, as its manifest writes it
+/// @param names the mod's ai.difficulty-names record; a default record is
+///        3.1c's names
+/// @return OA_DIFFICULTY_EASY, MEDIUM or HARD
+[[nodiscard]] int32_t level_difficulty(
+    oa::formats::oabrain::Difficulty difficulty,
+    const oa::data::match_rules::AiDifficultyNames& names
+) noexcept;
+
+/// Returns the difficulty a brain level plays at as a seat record holds it:
+/// `level_difficulty` with easy for OA_DIFFICULTY_EASY, medium for
+/// OA_DIFFICULTY_MEDIUM and hard for OA_DIFFICULTY_HARD.
+///
+/// @param difficulty the level's difficulty, as its manifest writes it
+/// @param names the mod's ai.difficulty-names record; a default record is
+///        3.1c's names
+/// @return the seat record's difficulty
+[[nodiscard]] oa::data::brain_library::Difficulty level_seat_difficulty(
+    oa::formats::oabrain::Difficulty difficulty,
+    const oa::data::match_rules::AiDifficultyNames& names
+) noexcept;
+
 /// Applies `choice` to `installed`.
 ///
 /// An unknown level or option, or a value of the wrong type for its
-/// option, is an error naming it.
+/// option, is an error naming it. The level's difficulty is read by the
+/// mod's names (`level_difficulty`).
 ///
 /// @param installed the brain
 /// @param choice the level and the options
+/// @param names the mod's ai.difficulty-names record; a default record is
+///        3.1c's names
 /// @param[out] out the resolved seat; unchanged when this returns false
 /// @param[out] error the sentence, when this returns false
 /// @return true when `out` was written
 [[nodiscard]] bool resolve_seat(
     const InstalledBrain& installed,
     const BrainSeatChoice& choice,
+    const oa::data::match_rules::AiDifficultyNames& names,
     ResolvedSeat& out,
     std::string& error
 );

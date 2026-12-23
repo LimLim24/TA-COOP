@@ -197,7 +197,39 @@ not a class. A position the seat may not read makes `reachable` and
 `route` return nil and still costs 16. It is not an error, and the class
 is not checked.
 
+## Terrain and sight
+
+`src/lua_terrain.cpp` adds the terrain calls to `game.map`:
+`sight_rule`, `sight_heights`, `sight`, `sees`, `reaches` and `reach`.
+The standard states each one ([7.2.1 Terrain, sight and
+reach](../../../docs/brains/oabrain-standard.md#721-terrain-sight-and-reach)).
+They read and change nothing. `sight` and `sees` build the stamp a unit of
+the type would carry at the point (`visibility_state::type_sight_stamp`),
+place it under the seat's rules and tables
+(`Match::seat_sight_tables`, `place_sight_stamp`) and walk the cells the
+rule covers (`visit_covered_cells`), the same walk a stamp counts and maps
+by, without counting or mapping it. `sight` dedupes the walk in a byte
+per cell of its box, held in Lua memory, and returns the cells in
+ascending order. `reaches` is `fire_can_reach` with the weapon a new unit
+of the type carries (`Match::type_weapon_record`), the test
+`unit:reaches` makes; `reach` is `ballistics::farthest_fire_reach`, the
+farthest distance that test passes between two heights. A type is a
+record or an index, never a name.
+
 ## Tests
+
+`sim-brains-terrain` (`tests/terrain_test.cpp`) seats the made-up brain
+`terrain-reader` on the computer-build fixture with true sight's tables
+and a ridge. Under the circular and the true rule, `map:sight` from the
+seat's one vehicle is the seat's coverage cell for cell, and true sight
+sees nothing past the ridge; `sees`, a point with no height, a hidden
+handle, `sight_heights`, the charge and every refusal are checked. The
+silo's weapon is made a slow shell: `map:reaches` from its type at its
+place agrees with the silo's own `reaches` on 33 points, and `map:reach`
+is farther downhill, nearer uphill, nil up a rise no shell climbs, and
+exact at its edge. A brain that asks every call every turn plays the
+same digest, sight and mapped cells as one that asks nothing, under both
+rules.
 
 `sim-brains-seat` (`tests/seat_test.cpp`) seats the made-up brain
 `steady-commander` on the computer-build fixture: `me`, `game`, the
@@ -717,10 +749,13 @@ A seat is Classic only when its files are the files of this build's
 name, the manifest and the install path prove nothing. The test compares
 fingerprints. One line per file, in byte order of the path, is the SHA-256
 of that file in lower-case hex, a space, the path and a newline. The
-installer's record `.oa-origin.yaml` is left out. The fingerprint is the
-SHA-256 of that text, written the same way. The build computes it from
-`brains/classic/` and writes a generated header. A missing folder, or one
-with no other file, has an empty fingerprint, and then no package is Classic.
+installer's record `.oa-origin.yaml` is left out. An installed folder's
+`.backup`, the version an update replaced, never reaches a seat's files
+(`read_installed_brain` passes over it), so it is not counted either. The
+fingerprint is the SHA-256 of that text, written the same way. The build
+computes it from `brains/classic/` and writes a generated header. A missing
+folder, or one with no other file, has an empty fingerprint, and then no
+package is Classic.
 An installed brain whose id is `classic`, and whose files are not that
 fingerprint, is seated from the `classic.oabrain` that travels with the game
 when that package matches, in a setup and in a brain match. A folder named
@@ -783,8 +818,12 @@ calls `queue_factory_build`, with a count from 1 to 1000 and a default of 1.
 calls `issue_stop`. `on` calls `toggle_activation` for the active bit only
 when that bit differs, and returns true when nothing needed changing. The
 host is still told when the bit already matches.
-`cloak` calls `issue_cloak`. `self_destruct` calls `toggle_self_destruct`
-for that one unit. Where a method takes a queue flag, a missing flag is
+`cloak` calls `issue_cloak`. `stockpile` calls `issue_build_weapon` for a
+weapon slot (1 to 3 in Lua, 0 to 2 in the order) with a count from 1 to 1000
+and a default of 1: the BuildWeapon order a silo's build-missile button gives,
+which the engine runs in the unit's background queue. A silo whose build list
+is empty, as the base game's are, stockpiles only this way. `self_destruct`
+calls `toggle_self_destruct` for that one unit. Where a method takes a queue flag, a missing flag is
 false.
 
 `stance` gives `issue_state_order` for each of `move` (`hold`, `manoeuvre`,
