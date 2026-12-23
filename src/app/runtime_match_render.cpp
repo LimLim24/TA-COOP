@@ -4,6 +4,7 @@
 // Composition of the match battlefield frame, and the groups of text it
 // lays over the backings painted with them (BackedText).
 #include "oa/app/runtime.hpp"
+#include "oa_layer.hpp"
 #include "build_preview_bands.hpp"
 #include "runtime_classic_overlay_check.hpp"
 #include "bench_timers.hpp"
@@ -2194,6 +2195,37 @@ void Runtime::hold_painted_text(std::function<void()> paint) {
     });
 }
 
+bool Runtime::add_settings_button(std::vector<renderer::ButtonPresentation>& buttons) {
+    if (!match_preferences_open() || !match_hud_ || engine_settings_fonts() == nullptr)
+        return false;
+    auto& gadgets = match_hud_->layout.gadgets;
+    const auto tab = std::find_if(gadgets.begin(), gadgets.end(), [](const auto& gadget) {
+        return gadget.common.name == "VISUALS" &&
+               std::holds_alternative<oa::ui::gui_layout::ButtonFields>(gadget.fields);
+    });
+    if (tab == gadgets.end())
+        return false;
+    // A copy of the tab above it, in the slot under that.
+    auto added = *tab;
+    added.common.name = "OASETTINGS";
+    added.common.x = OaLayer::match_button_source_x;
+    added.common.y = OaLayer::match_button_source_y;
+    auto& fields = std::get<oa::ui::gui_layout::ButtonFields>(added.fields);
+    fields.text = std::string(oa::data::languages::interface_text("OA Settings"));
+    fields.status = 0;
+    fields.quick_key = 0;
+    gadgets.push_back(std::move(added));
+    buttons.push_back(
+        {"OASETTINGS",
+         oa_layer().match_button_held() ? renderer::ButtonCondition::pressed
+                                        : renderer::ButtonCondition::normal,
+         std::nullopt,
+         std::nullopt,
+         std::nullopt}
+    );
+    return true;
+}
+
 void Runtime::compose_match_hud() {
     quick_keys_applied_.clear();
     hud_drawing_noted_ = false;
@@ -2263,6 +2295,10 @@ void Runtime::compose_match_hud() {
             buttons.back().focused =
                 match_panels_keyboard_ && static_cast<int32_t>(index) == match_hud_focus_;
         }
+        // OA Settings is no record of PREFS.GUI: it is drawn as one more of
+        // its buttons, in the slot between VISUALS and OK, and pressed
+        // through the OA layer (OaLayer::match_button_rect).
+        const bool settings_button = add_settings_button(buttons);
         // A team panel's logos, row icons and recipient list.
         std::vector<renderer::ListPresentation> lists;
         present_team_panel(buttons, lists);
@@ -2276,6 +2312,8 @@ void Runtime::compose_match_hud() {
         } else {
             renderer::render_screen_into(hud, *match_hud_, buttons, lists, &faults);
         }
+        if (settings_button)
+            match_hud_->layout.gadgets.pop_back();
         report_match_hud_faults(faults);
         const auto& panel_palette = match_hud_->background.palette ? *match_hud_->background.palette
                                                                    : match_hud_->gui_palette;
@@ -2291,6 +2329,8 @@ void Runtime::compose_match_hud() {
                 0,
                 0
             );
+            if (hud_drawing_noted_)
+                note_large_sliders(hud, *scrolls, hud_drawing_);
         }
         // A placed dialog's panels below go under it as it is composed.
         if (match_hud_placement_ == 0)

@@ -10331,6 +10331,14 @@ class Runtime final : public menu::Host,
     ///     dialog's fonts
     [[nodiscard]] bool library_can_open();
 
+    /// Tells whether the main menu or its Options screen shows: the two
+    /// that Open Annihilation's Library and Settings open over.
+    ///
+    /// @return true on either
+    [[nodiscard]] bool front_menu_shown() const noexcept {
+        return screen_ == Screen::main_menu || screen_ == Screen::options;
+    }
+
     /// Tells whether the Library kept over a soft restart, or the switch's
     /// work dialog while it waits, may show now: where the player could open
     /// the Library (library_can_open), with no screen of the OA layer but
@@ -13536,6 +13544,12 @@ class Runtime final : public menu::Host,
     /// next frame draws it (match_hud_strips) before that frame draws the
     /// whole match.
     void compose_match_hud();
+    /// Adds the OA Settings button to the open Options page's records, for
+    /// one drawing of the HUD; the caller takes the record off again.
+    ///
+    /// @param[in,out] buttons how the page's buttons are drawn
+    /// @return true when the record was added
+    bool add_settings_button(std::vector<renderer::ButtonPresentation>& buttons);
 
     /// Returns the 3DO renderer state of the current match, built on first use.
     ///
@@ -16351,6 +16365,33 @@ class Runtime final : public menu::Host,
     /// Destroys the larger frame's texture, while the renderer that made it
     /// is still alive.
     void release_large_frame_texture() noexcept;
+    /// Fills the window on both sides of a menu narrower than it with
+    /// armour plates, where the game's files hold their picture.
+    ///
+    /// @param picture where the menu is drawn, in the window's pixels
+    /// @param light how bright they are, 255 for as drawn; less under a dialog
+    void present_menu_sides(const SDL_FRect& picture, uint8_t light = 255);
+    /// Adds the sliders drawn over a noted frame to its drawing, with their
+    /// larger pictures.
+    ///
+    /// @param frame the frame they were drawn in
+    /// @param scrolls the frame's bars
+    /// @param[in,out] list the frame's noted drawing
+    void note_large_sliders(
+        const renderer::Surface& frame,
+        const renderer::LayoutScrolls& scrolls,
+        renderer::DrawList& list
+    );
+    /// Draws the loading screen larger into loading_large_frame_.
+    ///
+    /// @param lettering the rows' words as drawn
+    void draw_large_loading_screen(const std::vector<renderer::DrawOp>& lettering);
+    /// Shows loading_large_frame_ over the loading screen as drawn, and the
+    /// plates beside it.
+    void present_large_loading_screen();
+    /// Draws the open Options page of the in-game menu from the larger HUD,
+    /// over the battlefield and where the bottom bar crosses it.
+    void present_large_preferences();
 
     /// Draws the match HUD's larger frame over the 1x HUD strips, replacing
     /// tiles whose pixels still match the noted HUD drawing (command buttons
@@ -24807,6 +24848,11 @@ class Runtime final : public menu::Host,
     SDL_Texture* hd_minimap_texture_ = nullptr;
     /// Main-Menu-style dark armor plate texture for the HUD bezel & sidebar extension.
     std::optional<renderer::LargeArt> hud_bezel_art_;
+    SDL_Texture* menu_sides_texture_ = nullptr; ///< the plates beside a narrow menu
+    int menu_sides_width_ = 0;                  ///< one side's width, in window pixels
+    int menu_sides_height_ = 0;                 ///< their height, in window pixels
+    renderer::Surface loading_large_frame_;     ///< the loading screen, larger; empty for none
+    SDL_Texture* loading_large_texture_ = nullptr;
     SDL_Texture* hud_bezel_ext_texture_ = nullptr;
     int hud_bezel_ext_w_ = 0;
     int hud_bezel_ext_h_ = 0;
@@ -26656,6 +26702,8 @@ class Runtime final : public menu::Host,
     CapturedFrame captured_frame_{};
     IndexedOutput indexed_output_{};
     oa::present::SurfaceBuffer loading_background_{}; // Loadgame2bg.pcx
+    /// The same picture in red, green and blue; empty without larger pictures.
+    std::vector<uint8_t> loading_background_rgb_;
     oa::present::GafSprites gui_font_{};              // hattfont12.gaf, the GUI context's font
     oa::present::GafSprites gui_label_font_{};        // hattfont11.gaf, its second font
     bool gui_fonts_loaded_ = false;                   // ensure_gui_font has run

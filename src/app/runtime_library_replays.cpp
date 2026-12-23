@@ -6635,7 +6635,7 @@ bool Runtime::LibraryHost::replay_action(Runtime& runtime, const library::Screen
                     delete_replays(runtime, folder, paths);
                 return true;
             };
-        answers.tick = [&runtime] { return runtime.screen_ != Screen::main_menu; };
+        answers.tick = [&runtime] { return !runtime.front_menu_shown(); };
         OaLayer& layer = runtime.oa_layer();
         layer.push(
             std::make_unique<QuestionScreen>(
@@ -7321,7 +7321,7 @@ void Runtime::consider_replay_retention(bool forced) {
             replay_retention_settled_ = true;
             return true;
         };
-        answers.tick = [this] { return screen_ != Screen::main_menu; };
+        answers.tick = [this] { return !front_menu_shown(); };
         answers.closed = [this](const QuestionScreen&) { replay_retention_asking_ = false; };
         replay_retention_asking_ = true;
         OaLayer& layer = oa_layer();

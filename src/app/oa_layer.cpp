@@ -1067,7 +1067,7 @@ struct Runtime::SettingsScreen final : LayerScreen {
         if (runtime_.engine_settings_dialog() == nullptr)
             return {};
         if (!in_match_) {
-            if (view.match || runtime_.screen_ != Screen::main_menu)
+            if (view.match || !runtime_.front_menu_shown())
                 return {};
             // At the view's class (lay_out), centred at its scale.
             const kit::Metrics& sized = kit::metrics_of(front_class(view));
@@ -1302,7 +1302,7 @@ struct Runtime::SettingsScreen final : LayerScreen {
                     runtime_.take_engine_settings_action(settings::DialogAction::accepted);
                 return LayerAnswer::close;
             }
-        } else if (runtime_.screen_ != Screen::main_menu && runtime_.screen_ != Screen::options) {
+        } else if (!runtime_.front_menu_shown()) {
             // Cancel always closes an open dialog.
             std::ignore = runtime_.take_engine_settings_action(settings::DialogAction::cancelled);
             return LayerAnswer::close;
@@ -1426,8 +1426,19 @@ WorkScreen::WorkScreen(
     dialog_.line = std::move(line);
 }
 
+namespace {
+
+/// Tells whether a screen made to stand over one of the game's screens
+/// shows over another: the main menu's shows over its Options screen too,
+/// from which the Library and Settings open.
+bool shown_over(Screen game_screen, Screen over) noexcept {
+    return game_screen == over || (over == Screen::main_menu && game_screen == Screen::options);
+}
+
+} // namespace
+
 LayerPlacement WorkScreen::placement(const LayerView& view) const {
-    if (view.match || layer_.screen_fonts() == nullptr || view.game_screen != over_)
+    if (view.match || layer_.screen_fonts() == nullptr || !shown_over(view.game_screen, over_))
         return {};
     kit::WorkDialog sized = dialog_;
     sized.size_class = front_class(view);
@@ -1482,7 +1493,7 @@ int32_t NoticeScreen::shown_height() const {
 LayerPlacement NoticeScreen::placement(const LayerView& view) const {
     if (view.match || layer_.screen_fonts() == nullptr)
         return {};
-    if (!any_menu_ && view.game_screen != over_)
+    if (!any_menu_ && !shown_over(view.game_screen, over_))
         return {};
     // As tall as its text makes it at the view's class.
     kit::Notice sized = notice_;
@@ -1596,7 +1607,7 @@ int32_t QuestionScreen::shown_height() const {
 LayerPlacement QuestionScreen::placement(const LayerView& view) const {
     if (layer_.screen_fonts() == nullptr)
         return {};
-    if (view.match ? !over_match_ : (!any_menu_ && view.game_screen != over_))
+    if (view.match ? !over_match_ : (!any_menu_ && !shown_over(view.game_screen, over_)))
         return {};
     // As wide as its words and as tall as its text, at the view's class.
     kit::Question sized = question_;
@@ -4833,6 +4844,17 @@ void OaLayer::present_front_end(const SDL_FRect& area) {
             );
             SDL_RenderFillRects(sdl_renderer, bars.data(), static_cast<int>(bars.size()));
         }
+        // The plates beside the menu darken with it.
+        double light = 255.0;
+        for (uint32_t pass = 0; pass < darkenings; ++pass)
+            light *= static_cast<double>(256U - kit::menu_backdrop_opacity) / 256.0;
+        runtime_.present_menu_sides(
+            {static_cast<float>(picture.x),
+             static_cast<float>(picture.y),
+             static_cast<float>(picture.width),
+             static_cast<float>(picture.height)},
+            static_cast<uint8_t>(light)
+        );
     }
     // Under the screens, so an open card covers the badge it describes.
     present_presence_badges(seen, output_width, output_height);
@@ -5244,16 +5266,10 @@ bool OaLayer::refresh_match() {
         }
         pieces.push_back(std::move(piece));
     }
-    // The OA Settings button under Resume, in the in-game menu's own art, at
-    // its source size: small enough to draw each time and compare.
+    // The OA Settings button is one of the Options page's own, drawn with
+    // them in the HUD (Runtime::add_settings_button).
     LayerDrawing button_face;
-    if (look.button_shown)
-        button_face = match_button_face(
-            runtime_.match_hud_ ? &*runtime_.match_hud_ : nullptr,
-            static_cast<settings::ButtonLook>(look.button_look),
-            look.darkened
-        );
-    const layout::Rect button_shown_at = look.button_shown ? button_at : layout::Rect{};
+    const layout::Rect button_shown_at{};
 
     // What changed since rgba_ was composed: the button, and each screen that
     // came, went, moved or draws something else. The screens both hold must
