@@ -2964,7 +2964,7 @@ void Runtime::present_hd_minimap() {
     if (fog_due)
         hd_minimap_fogged_ns_ = now;
     const std::array<uint64_t, 7> shown{
-        match_->simulation().tick,
+        match_->simulation().tick / 3U,
         pair(game.radar_view_rect.x1, game.radar_view_rect.y1),
         pair(game.radar_view_rect.x2, game.radar_view_rect.y2),
         pair(game.radar_offset_x, game.radar_offset_y),
@@ -3074,17 +3074,20 @@ void Runtime::present_hd_minimap() {
                                   bool blink_phase) {
         if (radius < 1.5)
             return;
-        const int min_x = std::max(0, static_cast<int>(std::floor(cx - radius - 3.0)));
-        const int max_x =
-            std::min(static_cast<int>(hd_w) - 1, static_cast<int>(std::ceil(cx + radius + 3.0)));
-        const int min_y = std::max(0, static_cast<int>(std::floor(cy - radius - 3.0)));
+        const double outer_r = radius + 2.4;
+        const double outer_r2 = outer_r * outer_r;
+        const double inner_r = std::max(0.0, radius - 2.4);
+        const double inner_r2 = inner_r * inner_r;
+        const int max_px = static_cast<int>(hd_w) - 1;
+        const int min_y = std::max(0, static_cast<int>(std::floor(cy - outer_r - 1.0)));
         const int max_y =
-            std::min(static_cast<int>(hd_h) - 1, static_cast<int>(std::ceil(cy + radius + 3.0)));
-        for (int py = min_y; py <= max_y; ++py) {
-            const double dy = (static_cast<double>(py) + 0.5) - cy;
-            for (int px = min_x; px <= max_x; ++px) {
+            std::min(static_cast<int>(hd_h) - 1, static_cast<int>(std::ceil(cy + outer_r + 1.0)));
+        const auto plot_span = [&](int py, double dy, double dy2, int x_start, int x_end) {
+            const int lo = std::max(0, x_start);
+            const int hi = std::min(max_px, x_end);
+            for (int px = lo; px <= hi; ++px) {
                 const double dx = (static_cast<double>(px) + 0.5) - cx;
-                const double d = std::hypot(dx, dy);
+                const double d = std::sqrt(dx * dx + dy2);
                 const double edge = std::abs(d - radius);
                 if (edge > 2.4)
                     continue;
@@ -3099,45 +3102,121 @@ void Runtime::present_hd_minimap() {
                 const double glow = std::clamp(1.0 - edge / 2.4, 0.0, 1.0) * 0.28;
                 blend_px(px, py, r, g, b, std::max(core * 0.92, glow));
             }
+        };
+        for (int py = min_y; py <= max_y; ++py) {
+            const double dy = (static_cast<double>(py) + 0.5) - cy;
+            const double dy2 = dy * dy;
+            if (dy2 > outer_r2)
+                continue;
+            const double outer_dx = std::sqrt(outer_r2 - dy2);
+            const int span_left = static_cast<int>(std::floor(cx - outer_dx - 1.0));
+            const int span_right = static_cast<int>(std::ceil(cx + outer_dx + 1.0));
+            if (dy2 >= inner_r2) {
+                plot_span(py, dy, dy2, span_left, span_right);
+            } else {
+                const double inner_dx = std::sqrt(inner_r2 - dy2);
+                const int left_end = static_cast<int>(std::ceil(cx - inner_dx));
+                const int right_start = static_cast<int>(std::floor(cx + inner_dx));
+                if (left_end >= right_start) {
+                    plot_span(py, dy, dy2, span_left, span_right);
+                } else {
+                    plot_span(py, dy, dy2, span_left, left_end);
+                    plot_span(py, dy, dy2, right_start, span_right);
+                }
+            }
         }
     };
 
-    const auto draw_aa_blip =
-        [&](double cx, double cy, double radius, double r, double g, double b, bool hovered) {
-            const double outer = radius + 1.15;
-            const int min_x = std::max(0, static_cast<int>(std::floor(cx - outer - 1.0)));
-            const int max_x =
-                std::min(static_cast<int>(hd_w) - 1, static_cast<int>(std::ceil(cx + outer + 1.0)));
-            const int min_y = std::max(0, static_cast<int>(std::floor(cy - outer - 1.0)));
-            const int max_y =
-                std::min(static_cast<int>(hd_h) - 1, static_cast<int>(std::ceil(cy + outer + 1.0)));
-            for (int py = min_y; py <= max_y; ++py) {
-                const double dy = (static_cast<double>(py) + 0.5) - cy;
-                for (int px = min_x; px <= max_x; ++px) {
-                    const double dx = (static_cast<double>(px) + 0.5) - cx;
-                    const double d = std::hypot(dx, dy);
-                    if (d > outer + 0.6)
-                        continue;
-                    const double out_a = std::clamp(outer + 0.5 - d, 0.0, 1.0);
-                    blend_px(px, py, 10.0, 13.0, 16.0, out_a * 0.88);
-                    if (d < radius + 0.5) {
-                        const double in_a = std::clamp(radius + 0.45 - d, 0.0, 1.0);
-                        // Subtle top-left specular lift for crisp readability
-                        const double hi = (dx < 0.0 && dy < 0.0 && d < radius * 0.65) ? 34.0 : 0.0;
-                        blend_px(
-                            px,
-                            py,
-                            std::min(255.0, r + hi),
-                            std::min(255.0, g + hi),
-                            std::min(255.0, b + hi),
-                            in_a
-                        );
-                    }
+    // Precomputed integer-alpha blip stamps (radius 2.5 normal, 3.2 major) avoid
+    // per-pixel hypot/double math when hundreds of units are on the minimap.
+    struct BlipTap {
+        int8_t dx{};
+        int8_t dy{};
+        uint16_t out_a{}; // 0..256
+        uint16_t in_a{};  // 0..256
+        uint8_t hi{};     // 0 or 34
+    };
+    const auto build_blip_stamp = [](double radius) {
+        std::vector<BlipTap> taps;
+        const double outer = radius + 1.15;
+        const int reach = static_cast<int>(std::ceil(outer + 0.6));
+        taps.reserve(static_cast<std::size_t>((2 * reach + 1) * (2 * reach + 1)));
+        for (int dy_i = -reach; dy_i <= reach; ++dy_i) {
+            const double dy = static_cast<double>(dy_i);
+            for (int dx_i = -reach; dx_i <= reach; ++dx_i) {
+                const double dx = static_cast<double>(dx_i);
+                const double d = std::sqrt(dx * dx + dy * dy);
+                if (d > outer + 0.6)
+                    continue;
+                const auto out_a = static_cast<uint16_t>(
+                    std::lround(std::clamp(outer + 0.5 - d, 0.0, 1.0) * 0.88 * 256.0)
+                );
+                uint16_t in_a = 0;
+                uint8_t hi = 0;
+                if (d < radius + 0.5) {
+                    in_a = static_cast<uint16_t>(
+                        std::lround(std::clamp(radius + 0.45 - d, 0.0, 1.0) * 256.0)
+                    );
+                    if (dx < 0.0 && dy < 0.0 && d < radius * 0.65)
+                        hi = 34U;
                 }
+                if (out_a != 0U || in_a != 0U)
+                    taps.push_back(
+                        {static_cast<int8_t>(dx_i), static_cast<int8_t>(dy_i), out_a, in_a, hi}
+                    );
             }
-            if (hovered)
-                draw_aa_ring(cx, cy, radius + 2.6, 255.0, 248.0, 196.0, false, false);
-        };
+        }
+        return taps;
+    };
+    static const std::vector<BlipTap> kNormalBlipStamp = build_blip_stamp(2.5);
+    static const std::vector<BlipTap> kMajorBlipStamp = build_blip_stamp(3.2);
+
+    const auto draw_aa_blip = [&](double cx,
+                                  double cy,
+                                  bool major,
+                                  uint8_t r,
+                                  uint8_t g,
+                                  uint8_t b,
+                                  bool hovered) {
+        const int ix = static_cast<int>(std::floor(cx));
+        const int iy = static_cast<int>(std::floor(cy));
+        const int w_i = static_cast<int>(hd_w);
+        const int h_i = static_cast<int>(hd_h);
+        const auto& stamp = major ? kMajorBlipStamp : kNormalBlipStamp;
+        uint8_t* const rgb = hd_minimap_rgb_.data();
+        for (const BlipTap& tap : stamp) {
+            const int px = ix + tap.dx;
+            const int py = iy + tap.dy;
+            if (static_cast<unsigned>(px) >= static_cast<unsigned>(w_i) ||
+                static_cast<unsigned>(py) >= static_cast<unsigned>(h_i))
+                continue;
+            const std::size_t off =
+                (static_cast<std::size_t>(py) * hd_w + static_cast<std::size_t>(px)) * 3U;
+            uint32_t dr = rgb[off + 0];
+            uint32_t dg = rgb[off + 1];
+            uint32_t db = rgb[off + 2];
+            if (tap.out_a != 0U) {
+                const uint32_t inv = 256U - tap.out_a;
+                dr = (dr * inv + 10U * tap.out_a + 128U) >> 8U;
+                dg = (dg * inv + 13U * tap.out_a + 128U) >> 8U;
+                db = (db * inv + 16U * tap.out_a + 128U) >> 8U;
+            }
+            if (tap.in_a != 0U) {
+                const uint32_t inv = 256U - tap.in_a;
+                const uint32_t sr = std::min<uint32_t>(255U, static_cast<uint32_t>(r) + tap.hi);
+                const uint32_t sg = std::min<uint32_t>(255U, static_cast<uint32_t>(g) + tap.hi);
+                const uint32_t sb = std::min<uint32_t>(255U, static_cast<uint32_t>(b) + tap.hi);
+                dr = (dr * inv + sr * tap.in_a + 128U) >> 8U;
+                dg = (dg * inv + sg * tap.in_a + 128U) >> 8U;
+                db = (db * inv + sb * tap.in_a + 128U) >> 8U;
+            }
+            rgb[off + 0] = static_cast<uint8_t>(dr);
+            rgb[off + 1] = static_cast<uint8_t>(dg);
+            rgb[off + 2] = static_cast<uint8_t>(db);
+        }
+        if (hovered)
+            draw_aa_ring(cx, cy, (major ? 3.2 : 2.5) + 2.6, 255.0, 248.0, 196.0, false, false);
+    };
 
     const auto unit_hd_x = [&](const oa::FixedVec3& pos) {
         const double wx =
@@ -3204,29 +3283,31 @@ void Runtime::present_hd_minimap() {
     }
 
     // 3. Crisp unit blips with dark outline and hover/damage emphasis.
+    std::array<std::array<uint8_t, 3>, OA_PLAYER_COUNT> player_inks{};
+    if (redraw)
+        for (uint8_t p = 0; p < OA_PLAYER_COUNT; ++p)
+            player_inks[p] = palette_rgb(oa::ui::hud::player_dot_color(world, p));
     for (uint32_t i = 0; redraw && i < listed; ++i) {
         const oa::Unit* unit = oa::world_unit_at(&world, radar_state_.hot_units[i].unit_id);
         if (unit == nullptr || unit->type_index == 0 || unit->owner_index >= OA_PLAYER_COUNT)
             continue;
-        const uint8_t colour = oa::ui::hud::player_dot_color(world, unit->owner_index);
-        const auto ink = palette_rgb(colour);
-        double ur = static_cast<double>(ink[0]);
-        double ug = static_cast<double>(ink[1]);
-        double ub = static_cast<double>(ink[2]);
+        const auto& ink = player_inks[unit->owner_index];
+        uint8_t ur = ink[0];
+        uint8_t ug = ink[1];
+        uint8_t ub = ink[2];
         if (unit->damage_countdown != 0 && !blink) {
-            ur = (ur + 255.0) * 0.5;
-            ug = (ug + 246.0) * 0.5;
-            ub = (ub + 190.0) * 0.5;
+            ur = static_cast<uint8_t>((static_cast<uint32_t>(ur) + 255U) >> 1U);
+            ug = static_cast<uint8_t>((static_cast<uint32_t>(ug) + 246U) >> 1U);
+            ub = static_cast<uint8_t>((static_cast<uint32_t>(ub) + 190U) >> 1U);
         }
         const oa::UnitDef* def = oa::world_unit_def_of(&world, unit);
         const bool major =
             def != nullptr && ((def->abilities & OA_UNIT_DEF_ABILITY_COMMANDER) != 0 ||
                                (def->flags & OA_UNIT_DEF_FLAG_BUILDER) != 0);
-        const double radius = major ? 3.2 : 2.5;
         draw_aa_blip(
             unit_hd_x(unit->position),
             unit_hd_y(unit->position),
-            radius,
+            major,
             ur,
             ug,
             ub,

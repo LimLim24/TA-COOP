@@ -5886,11 +5886,12 @@ bool Emitter::prepare_start(const ModelDraw& drawn, PreparedModelDraw& prepared)
     prepared.found = nullptr;
     prepared.order_found = false;
     prepared.draw = nullptr;
-    // The distance bodies choose a mesh by the frame's own state, and a
-    // ship's reflections need its vertices' heights, which the list's
-    // order hands to each draw: those draws gather as they are emitted.
-    if (impl_.body_lod_enabled || in_.vertex_heights != nullptr || in_.world == nullptr ||
-        in_.draws == nullptr || (drawn.on_map && !map_shown()))
+    // A ship's reflections need its vertices' heights, which the list's order
+    // hands to each draw: those draws gather as they are emitted. When
+    // distance bodies are enabled, the main thread chooses each draw's mesh
+    // here before the drawing threads gather its polygons.
+    if (in_.vertex_heights != nullptr || in_.world == nullptr || in_.draws == nullptr ||
+        (drawn.on_map && !map_shown()))
         return false;
     draw::ModelRef model = drawn.model;
     if (drawn.stand_in >= 0 && static_cast<size_t>(drawn.stand_in) < in_.draws->stand_ins.size())
@@ -5903,6 +5904,8 @@ bool Emitter::prepare_start(const ModelDraw& drawn, PreparedModelDraw& prepared)
     const gw::ModelMesh* mesh = mesh_of(model);
     if (mesh == nullptr)
         return false;
+    if (impl_.body_lod_enabled)
+        mesh = &body_mesh(drawn, model, *mesh);
     prepared.frame = impl_.frame;
     prepared.draw = &drawn;
     prepared.unit = model.unit;
@@ -5926,8 +5929,7 @@ void Emitter::gather_prepared(const ModelDraw& drawn) {
 bool Emitter::take_prepared(
     const ModelDraw& drawn, const draw::ModelRef& model, const gw::ModelMesh& mesh
 ) {
-    if (prepared_ != nullptr || in_.draws == nullptr || in_.vertex_heights != nullptr ||
-        impl_.body_lod_enabled)
+    if (prepared_ != nullptr || in_.draws == nullptr || in_.vertex_heights != nullptr)
         return false;
     const auto& models = in_.draws->models;
     const std::less<const ModelDraw*> before;
