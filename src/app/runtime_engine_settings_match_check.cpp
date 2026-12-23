@@ -586,9 +586,13 @@ void Runtime::check_engine_settings_in_match() {
         send_check_pointer(SDL_EVENT_MOUSE_BUTTON_UP, centre(button), SDL_BUTTON_LEFT);
         require(engine_settings_dialog() == nullptr, "a press in play opened the dialog" + on);
 
-        // The in-game menu shows the button under Resume.
+        // The pause menu opens Options, which holds the OA Settings button.
         show_match_pause_menu();
         require(ingame_menu_column_shown(), "the in-game menu's column does not show" + on);
+        options_parent_ = Screen::match;
+        enter_options_panel();
+        require(match_preferences_open(), "Options did not open in the match" + on);
+        require(OaLayer::match_button_shown(*this), "Options has no OA Settings button" + on);
         // The button lies in the menu's panel, at the same place in it on
         // every window: this window, and the others with the game's pages and
         // with a page that narrows the side column.
@@ -617,7 +621,7 @@ void Runtime::check_engine_settings_in_match() {
                     std::abs(
                         placed.y - panel.y - at(OaLayer::match_button_source_y - menu_panel.y)
                     ) <= 1,
-                "the OA button is not under Resume" + where
+                "the OA button is misplaced in Options" + where
             );
         };
         check_in_menu(match_layout_, on);
@@ -684,8 +688,8 @@ void Runtime::check_engine_settings_in_match() {
             );
         }
         require(
-            match_paused_ && ingame_menu_column_shown(),
-            "the in-game menu did not stay under the dialog" + on
+            match_paused_ && match_preferences_open(),
+            "Options did not stay under the dialog" + on
         );
         require(
             dialog->locks.path_search == settings::Lock::in_game &&
@@ -741,7 +745,7 @@ void Runtime::check_engine_settings_in_match() {
             require(
                 open.rgb[column_offset + channel] ==
                     (backdrop.rgb[channel] * alpha + under * (255U - alpha)) / 255U,
-                "the in-game menu's column is not darkened under the dialog" + on
+                "the Options panel's column is not darkened under the dialog" + on
             );
         }
         // The presented frame is the composed one.
@@ -806,7 +810,7 @@ void Runtime::check_engine_settings_in_match() {
             tap_key(SDLK_ESCAPE, SDL_KMOD_NONE);
             require(engine_settings_dialog() == nullptr, "Escape did not close the dialog" + on);
             resume_match_pause();
-            std::cout << "engine settings check: the in-game menu's OA button at " << button.x
+            std::cout << "engine settings check: the Options panel's OA button at " << button.x
                       << ',' << button.y << " and the dialog at " << dialog_at.x << ','
                       << dialog_at.y << on << '\n';
             continue;
@@ -916,14 +920,13 @@ void Runtime::check_engine_settings_in_match() {
             require(offset() == 0, "Home did not scroll the dialog back to its top" + on);
         }
 
-        // A press beside the dialog does nothing; Escape is Cancel and puts
-        // the opened settings back, and back to the in-game menu; while it is
-        // held the menu does not see it.
+        // A press beside the dialog does nothing. Escape restores the settings
+        // and returns to Options. Holding Escape leaves Options open.
         send_check_pointer(SDL_EVENT_MOUSE_BUTTON_DOWN, column_point, SDL_BUTTON_LEFT);
         send_check_pointer(SDL_EVENT_MOUSE_BUTTON_UP, column_point, SDL_BUTTON_LEFT);
         require(
-            engine_settings_dialog() != nullptr && ingame_menu_column_shown(),
-            "a press beside the dialog reached the in-game menu" + on
+            engine_settings_dialog() != nullptr && match_preferences_open(),
+            "a press beside the dialog reached Options" + on
         );
         const auto opened = engine_settings_dialog()->opened;
         engine_settings_dialog()->chosen.wheel_zoom = !opened.wheel_zoom;
@@ -934,22 +937,22 @@ void Runtime::check_engine_settings_in_match() {
             engine_settings().wheel_zoom == opened.wheel_zoom,
             "Escape did not put the opened settings back" + on
         );
-        require(ingame_menu_column_shown(), "Escape did not go back to the in-game menu" + on);
+        require(match_preferences_open(), "Escape did not go back to Options" + on);
         send_key(SDLK_ESCAPE, SDL_KMOD_NONE, true, true);
         require(
-            ingame_menu_column_shown() && match_paused_,
-            "a held Escape reached the in-game menu" + on
+            match_preferences_open() && match_paused_,
+            "a held Escape reached Options" + on
         );
         send_key(SDLK_ESCAPE, SDL_KMOD_NONE, false, false);
 
-        // The shortcut opens it from the menu, and Enter is OK.
+        // The shortcut opens it from Options, and Enter is OK.
         send_key(SDLK_COMMA, kShortcutModifier, true, false);
         require(engine_settings_dialog() != nullptr, "the shortcut did not open the dialog" + on);
         send_key(SDLK_COMMA, kShortcutModifier, false, false);
         tap_key(SDLK_RETURN, SDL_KMOD_NONE);
         require(
-            engine_settings_dialog() == nullptr && ingame_menu_column_shown(),
-            "Enter did not close the dialog back to the in-game menu" + on
+            engine_settings_dialog() == nullptr && match_preferences_open(),
+            "Enter did not close the dialog back to Options" + on
         );
 
         // From play the comma alone opens nothing; the shortcut opens the
@@ -1135,6 +1138,9 @@ void Runtime::check_engine_settings_in_match() {
             "the window is already 1280x720"
         );
         show_match_pause_menu();
+        options_parent_ = Screen::match;
+        enter_options_panel();
+        require(match_preferences_open(), "Options did not open for the screen size check");
         const auto button = OaLayer::match_button_rect(match_layout_);
         send_check_pointer(SDL_EVENT_MOUSE_MOTION, centre(button), 0);
         send_check_pointer(SDL_EVENT_MOUSE_BUTTON_DOWN, centre(button), SDL_BUTTON_LEFT);

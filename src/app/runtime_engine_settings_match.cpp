@@ -31,10 +31,12 @@ void Runtime::open_engine_settings_in_match(settings::DialogKind kind) {
         return;
     if (kind == settings::DialogKind::mod_options && !ui_rules().options_dialog.enabled)
         return;
-    if (!ingame_menu_column_shown()) {
-        // From play only: a panel the menu opened, a team panel or a message
-        // box keeps the column.
-        if (pause_menu_shown() || oa::ui::frontend_dialogs::dialog_count() != 0)
+    if (oa::ui::frontend_dialogs::dialog_count() != 0 || team_panel_open())
+        return;
+    // Options holds the OA Settings button. Keep the selected tab underneath
+    // the dialog. Only the shortcut from play needs to open the pause menu.
+    if (!match_preferences_open() && !ingame_menu_column_shown()) {
+        if (pause_menu_shown())
             return;
         show_match_pause_menu();
         if (!ingame_menu_column_shown())
