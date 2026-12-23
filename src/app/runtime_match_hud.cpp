@@ -115,10 +115,53 @@ void Runtime::draw_build_captions() {
             line_height,
             match_button_condition(index) == renderer::ButtonCondition::pressed
         );
-        if (pen)
-            overlay_gui_text(
-                gui_font_, hud_canvas(pen->x, pen->y), caption, caption_rows_below_pen, true, 1
-            );
+        if (!pen)
+            continue;
+        const auto at = hud_canvas(pen->x, pen->y);
+        renderer::Surface& target = paint_target();
+        if (!hud_drawing_noted_ || &target != &match_hud_cpu_) {
+            overlay_gui_text(gui_font_, at, caption, caption_rows_below_pen, true, 1);
+            continue;
+        }
+        // The count goes on after the HUD's drawing was noted, so what it
+        // changes is noted here too. Without it the HUD's larger frame would
+        // not know these pixels and would show the small picture in a block
+        // round them.
+        const auto corner = hud_canvas(common.x, common.y);
+        const int32_t left = std::max(corner.x, 0);
+        const int32_t top = std::max(corner.y, 0);
+        const int32_t right = std::min(corner.x + common.width, static_cast<int32_t>(target.width));
+        const int32_t bottom =
+            std::min(corner.y + common.height, static_cast<int32_t>(target.height));
+        std::vector<uint8_t> before;
+        const auto row_of = [&](int32_t y) {
+            return target.rgb.begin() + (static_cast<std::ptrdiff_t>(y) * target.width + left) * 3;
+        };
+        for (int32_t y = top; y < bottom && left < right; ++y)
+            before.insert(before.end(), row_of(y), row_of(y) + (right - left) * 3);
+        {
+            // Painted now, not once its group's boxes are laid.
+            const oa::ui::hud::TextHold::Pause painted_now(text_hold_);
+            overlay_gui_text(gui_font_, at, caption, caption_rows_below_pen, true, 1);
+        }
+        if (before.empty())
+            continue;
+        renderer::DrawOp op;
+        op.kind = renderer::DrawKind::text;
+        op.x = left;
+        op.y = top;
+        op.width = static_cast<uint32_t>(right - left);
+        op.height = static_cast<uint32_t>(bottom - top);
+        op.pixels.assign(static_cast<std::size_t>(op.width) * op.height * 4U, 0);
+        for (std::size_t pixel = 0; pixel < before.size() / 3U; ++pixel) {
+            const auto now = row_of(top + static_cast<int32_t>(pixel / op.width)) +
+                             static_cast<std::ptrdiff_t>(pixel % op.width * 3U);
+            if (std::equal(now, now + 3, before.begin() + static_cast<std::ptrdiff_t>(pixel * 3U)))
+                continue;
+            std::copy(now, now + 3, op.pixels.begin() + static_cast<std::ptrdiff_t>(pixel * 4U));
+            op.pixels[pixel * 4U + 3U] = 255;
+        }
+        hud_drawing_.ops.push_back(std::move(op));
     }
 }
 
@@ -725,8 +768,8 @@ bool Runtime::try_reclaim_feature_at(float x, float y) {
     return true;
 }
 
-const oa::sim::map_runtime::NamedFeature*
-Runtime::find_catalog_feature(std::string_view name) const {
+const oa::sim::map_runtime::NamedFeature* Runtime::find_catalog_feature(std::string_view name
+) const {
     for (const auto& feature : feature_catalog_) {
         if (feature.name.size() != name.size())
             continue;
