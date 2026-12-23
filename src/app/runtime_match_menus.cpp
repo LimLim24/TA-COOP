@@ -29,6 +29,7 @@
 #include "oa/ui/console/hotkeys.hpp"
 #include "oa/present/world_renderer/world_camera.hpp"
 #include "oa/app/runtime.hpp"
+#include "match_finish.hpp"
 #include "oa_layer.hpp"
 #include "gui_actions.hpp"
 #include "panel_first_draw.hpp"
@@ -2586,6 +2587,32 @@ void Runtime::draw_igtitle(std::string_view name) {
     const auto scaled = [this](int value) {
         return static_cast<int>(std::lround(static_cast<double>(value) * match_layout_.scale));
     };
+    if (large_art_scale_ >= 2 && name == "igpaused" && match_layout_.scale > 1.0 &&
+        frame.width > 0 && frame.height > 0 && frame.width <= 1024 && frame.height <= 256) {
+        const auto count = static_cast<std::size_t>(frame.width) * frame.height;
+        std::vector<uint8_t> rgba(count * 4U);
+        for (std::size_t i = 0; i < count && i < frame.coverage.size(); ++i) {
+            if (!frame.coverage[i])
+                continue;
+            const auto colour = palette_rgb(frame.pixels[i]);
+            std::copy_n(colour.data(), 3, rgba.data() + 4 * i);
+            rgba[4 * i + 3] = 255;
+        }
+        thread_local match_finish::Enlargement cached_title;
+        const auto& title =
+            cached_title.get(std::move(rgba), frame.width, frame.height, large_art_scale_, true);
+        const int left = scaled(-frame.origin_x), top = scaled(-frame.origin_y);
+        const auto at = canvas_paint(hot_x + left, hot_y + top);
+        match_finish::lettering(
+            paint_target(),
+            title,
+            at.x,
+            at.y,
+            scaled(static_cast<int>(frame.width) - frame.origin_x) - left,
+            scaled(static_cast<int>(frame.height) - frame.origin_y) - top
+        );
+        return;
+    }
     for (std::size_t row = 0; row < frame.height; ++row) {
         const int top = hot_y + scaled(static_cast<int>(row) - frame.origin_y);
         const int bottom = hot_y + scaled(static_cast<int>(row) + 1 - frame.origin_y);
@@ -2722,18 +2749,33 @@ void Runtime::draw_battlefield_panel() {
             }
         }
         const auto at = canvas_paint(area->x, area->y);
-        scale_blit(
-            paint_target(),
-            match_dialog_pixels_,
-            at.x,
-            at.y,
-            area->width,
-            area->height,
-            0,
-            0,
-            root.width,
-            root.height
-        );
+        if (large_art_scale_ >= 2 && match_menu_session().ingame_panel == IngamePanel::exit_menu &&
+            area->x >= match_layout_.left && area->width > root.width &&
+            match_dialog_pixels_.width > 0 && match_dialog_pixels_.height > 0 &&
+            match_dialog_pixels_.width <= 512 && match_dialog_pixels_.height <= 480) {
+            const auto& panel = match_dialog_pixels_;
+            const auto count = static_cast<std::size_t>(panel.width) * panel.height;
+            std::vector<uint8_t> rgba(count * 4U, 255);
+            for (std::size_t i = 0; i < count; ++i)
+                std::copy_n(panel.rgb.data() + 3 * i, 3, rgba.data() + 4 * i);
+            thread_local match_finish::Enlargement cached_face;
+            const auto& face =
+                cached_face.get(std::move(rgba), panel.width, panel.height, large_art_scale_, true);
+            match_finish::lettering(paint_target(), face, at.x, at.y, area->width, area->height);
+        } else {
+            scale_blit(
+                paint_target(),
+                match_dialog_pixels_,
+                at.x,
+                at.y,
+                area->width,
+                area->height,
+                0,
+                0,
+                root.width,
+                root.height
+            );
+        }
         // The part of the dialog over the side column is drawn at the
         // canvas's pixels, sampled as the part over the battlefield is, and
         // goes over the HUD layer (compose_match_layers).
@@ -2952,6 +2994,45 @@ void Runtime::compose_match_dialog(renderer::Surface& hud) {
     const auto& root = match_hud_->layout.gadgets.front().common;
     const oa::ui::display_layout::Rect dialog_root{root.x, root.y, root.width, root.height};
     match_dialog_pixels_ = copy_area(hud, dialog_root);
+    if (large_art_scale_ >= 2 && match_menu_session().ingame_panel == IngamePanel::exit_menu &&
+        match_dialog_pixels_.width == static_cast<uint32_t>(root.width) &&
+        match_dialog_pixels_.height == static_cast<uint32_t>(root.height)) {
+        // Keep the layout's own button states and captions, including a translated
+        // label or a keyboard focus mark. The surround follows the panel's edges.
+        auto& panel = match_dialog_pixels_;
+        for (int y = 0; y < root.height; ++y)
+            for (int x = 0; x < root.width; ++x) {
+                auto* pixel =
+                    panel.rgb.data() +
+                    (static_cast<std::size_t>(y) * panel.width + static_cast<unsigned>(x)) * 3U;
+                const auto ux = static_cast<uint32_t>(x), uy = static_cast<uint32_t>(y);
+                bool control = false;
+                for (const auto& gadget : match_hud_->layout.gadgets) {
+                    const auto& box = gadget.common;
+                    if (&box == &root || !box.active)
+                        continue;
+                    const int dx = x + root.x - box.x, dy = y + root.y - box.y;
+                    if (dx >= 0 && dy >= 0 && dx < box.width && dy < box.height) {
+                        control = true;
+                        break;
+                    }
+                }
+                if (control) {
+                    match_finish::steel(pixel, ux, uy);
+                    continue;
+                }
+                const int edge = std::min({x, y, root.width - 1 - x, root.height - 1 - y});
+                const bool lit = x == edge || y == edge;
+                const int tone = edge == 0 || edge == 4 ? 9
+                                 : edge == 1            ? (lit ? 117 : 38)
+                                 : edge < 4
+                                     ? (lit ? 61 : 30)
+                                     : 34 - 12 * y / root.height + match_finish::grain(ux, uy) / 3;
+                pixel[0] = static_cast<uint8_t>(tone - 3);
+                pixel[1] = static_cast<uint8_t>(tone + 1);
+                pixel[2] = static_cast<uint8_t>(tone + 5);
+            }
+    }
     const auto& dialog = match_dialog_pixels_;
     // The side column shows what lies under the dialog there: the panels
     // kept under the panel it opened over, and that panel as it showed.

@@ -106,6 +106,15 @@ steady-commander/
   LICENSE
 ```
 
+An installed brain's folder, `Brains/<id>`, also holds two entries that are
+the installer's: its record `.oa-origin.yaml`, and, after an update, a
+`.backup` folder that keeps the version it replaced, for Roll back. Both
+sit at the folder's top and are matched without regard to ASCII case. A
+seat, Brain Lab, a playback's brain and the Library's check pass over them:
+nothing in them is read, checked against the list above, or counted toward
+the 128 MiB a seat reads. The same names anywhere else in the folder are
+outside.
+
 ### 2.2 Sizes that are the brain's own
 
 The shared zip rules, the unpacked-size cap and the folder cap stay in
@@ -205,10 +214,25 @@ of the nine is `tags[`, the index, `] must be one of `, and the nine names.
 `name` and `difficulty`, all required. `id` is lower-case kebab-case of 1
 to 32 bytes, and no id is repeated. `name` is 1 to 64 bytes with no
 control character. `difficulty` is `easy`, `medium` or `hard`, byte for
-byte. Those names are the values 0, 1 and 2, and a seat that picks the
-level uses that value as its income rules, the same difficulty the game
-already uses. A missing difficulty and a wrong one are the same problem:
-the level's path, then `.difficulty must be easy, medium or hard`.
+byte. A missing difficulty and a wrong one are the same problem: the
+level's path, then `.difficulty must be easy, medium or hard`.
+
+`difficulty` is read by the names the mod gives its difficulties, as the
+game's menus show them. A seat at the level plays that difficulty and
+earns its income, as the built-in player at that difficulty does. The game
+keeps a difficulty as a number, 0, 1 or 2. In the base game, and in every
+mod that renames nothing, `easy` is 0, `medium` 1 and `hard` 2. A mod whose
+profile renames its difficulties (`ai.difficulty-names`) moves each word
+with its name. Where the menus call difficulty 0 Hard and difficulty 2
+Easy, a `hard` level plays difficulty 0, with the income the mod gives 0
+(`ai.income-multipliers`), and an `easy` level plays 2. A setup's
+difficulty, such as the Difficulty button's, picks a brain's level by the
+same names: Hard picks a `hard` level.
+
+The built-in player's own words keep naming the numbers by 3.1c's names:
+on the command line (`--brain-levels easy` is difficulty 0) and in a
+launch's `difficulty`. So do `game.difficulty` and `me.difficulty`
+([7.1 game](#71-game), [7.5 The seat](#75-the-seat)).
 
 ### 3.3 fullAwareness
 
@@ -459,8 +483,11 @@ of seconds, so the unit is `seconds`.
 Writing a turn's `brain.record` lines does not count against those 250
 milliseconds. The lines are kept until the turn returns and written then,
 in the order the calls were made. The real-time limit stays 250 milliseconds
-for a match seat. A replay seat stays at 250 milliseconds unless the playback
-names another limit with `--replay-brain-millis`, from 1 millisecond through
+for a match seat, unless a headless `--brain-match` run names another with
+`--brain-match-millis`, from 1 millisecond through 10 seconds, so a match
+compared across computers does not depend on how busy each one is. A
+replay seat stays at 250 milliseconds unless the playback names another
+limit with `--replay-brain-millis`, from 1 millisecond through
 10 seconds, the same limit a load phase already has. That option does not
 change a match seat. The file is not brought up to date
 after each line. It is brought up to date when the match ends, when the file
@@ -766,7 +793,7 @@ name raises and `pairs(game)` yields both.
 | `game.engine` | The engine's version. |
 | `game.mode` | `skirmish`, `campaign` or `network`. `replay` for a replay seat, whatever game was recorded. |
 | `game.starts` | `fixed` or `random`, the start rule the match used. Nil outside a match, and nil until the match has placed its players. |
-| `game.difficulty` | `easy`, `medium` or `hard`. |
+| `game.difficulty` | The game's difficulty, `easy`, `medium` or `hard` for 0, 1 and 2, by 3.1c's names whatever names the mod gives them. |
 | `game.in_match` | True for a seated brain. False for a load check. |
 | `game.mod` | `id`, `name`, `version`, `sides`, `hacks` and `limits`. `sides` is every loaded SIDEDATA side in order from `SIDE0`, up to the mod's `limits.sides` (five without a mod), each `name`, `prefix` and `commander`. `limits` holds each limit by its registry id, with that limit's parameters. |
 | `game:hack(id)` | That hack's table, or nil. |
@@ -868,6 +895,12 @@ fields. A seat opened before the players are placed reads it once they are.
 | `map:anchor(class, position)` | The cell a unit of that class would stand on. |
 | `map:reachable(a, b, class)` | True when the two positions can meet through that class's open cells, including a diagonal step. |
 | `map:route(a, b, class [, options])` | The route a unit of that class would take. Nil when the two cannot meet, when a position is one the seat may not read, when the search passes its cap, or outside a match. Otherwise `length`, `cells` and, when `options.points` is true, `points`. |
+| `sight_rule` | The line-of-sight rule the seat's sight keeps: `permanent`, `circular` or `true`. Nil outside a match. [7.2.1 Terrain, sight and reach](#721-terrain-sight-and-reach). |
+| `map:sight_heights(cx, cz)` | A sight cell's low and high height as true sight reads them, or nil. |
+| `map:sight(position, type)` | The sight cells a unit of that type standing there would see, as a sequence of cell numbers. |
+| `map:sees(from, to, type)` | Whether a unit of that type standing at `from` would see `to`. |
+| `map:reaches(type, from, to [, weapon])` | Whether that weapon of a unit of that type standing at `from` reaches `to`. |
+| `map:reach(type, from_height, to_height [, weapon])` | How far that weapon reaches from one height to another, in whole world units, or nil. |
 
 A class is a class name, ignoring ASCII case, a unit type's record, a unit
 type's name, or an integer. A unit handle is not a class. A type with no
@@ -907,6 +940,94 @@ second search is charged the same way. The call does not change the
 movement map, its projection, its occupancy, or any unit, and it does not
 wait on the path-search worker. A call that fails its arguments costs
 nothing. Outside a match, `route` returns nil.
+
+#### 7.2.1 Terrain, sight and reach
+
+The ground's heights are public: `map:height`, `map:heights` and
+`map:ground` read them wherever the seat has looked or not. A cell's
+slope, as the movement classes judge it, is its high height less its low
+height from `map:heights`. The calls below answer what a unit would see
+and reach from a place before any unit goes there. Each one reads the
+match and changes nothing: no unit, no sight a player has, no mapped
+cell and nothing the simulation hash covers.
+
+`map.sight_rule` is the rule the seat's own sight keeps. `permanent` is
+no line of sight: every unit is in view. `circular` stamps a disc whose
+size is the unit's sight distance, and the ground hides nothing. `true`
+walks the rays `gamedata/los.tdf` gives for the unit's sight distance
+over the heights below, and a ridge hides what is behind it from a unit
+whose eye is lower than the ridge. A replay seat reads the recording's
+own rule. The word is nil outside a match.
+
+`map:sight_heights(cx, cz)` is the low and high height of one sight cell
+as true sight reads it, two integers. The cells are those of `me.sight`,
+32 world units a side. Off the grid, or in a match that keeps no heights
+for true sight, it is nil. The charge is 1.
+
+`map:sight(position, type)` is the sight a unit of `type` would have
+standing at `position`, under the seat's rule. `type` is a record of
+`units` or a type index. The type gives the sight distance and the
+height of its model. `position` is a table of `x` and `z` and an optional
+`y`, each a fixed value or a whole number of world units, or a unit
+handle, which stands for its position. A table with no `y` stands on the
+ground there, as `map:ground` reads it. The unit's eye is that height,
+raised to one unit over sea level, plus its model's height. The result
+is a sequence of cell numbers in ascending order, each once. A cell
+number is `cz * me.sight.width + cx`. They are exactly the cells a unit
+of that type placed there would put in sight: under `circular` the cells
+of its disc on the map, and under `true` the unit's own cell and the
+cells its rays reach. Under `permanent` they are the cells the same
+stamp maps. A unit handle the seat may not read, or a match whose
+rule is `true` and keeps no heights for it, gives nil. An empty sequence
+means no cell, as for a position past the map's edge. The charge is one
+unit for each cell the rule walks, twice, one for each cell returned,
+and 16.
+
+`map:sees(from, to, type)` is true when the cell `to` is read in is one
+of `map:sight(from, type)`'s. `to` is a position or a unit handle; a
+point is read in the cell `me:sees` reads it in, its `z` less half its
+height. A point past the grid is false. Either handle hidden from the
+seat gives nil. The charge is one unit for each cell the rule walks, and
+16.
+
+`map:reaches(type, from, to [, weapon])` is the test a unit's own
+`reaches` makes, for a unit of `type` standing at `from`: the weapon's
+range across the ground, then, unless it is a water weapon or has the
+surface-fire key, a model top above sea level and, for a ballistic
+weapon, a launch angle that lands the shell on `to` under the match's
+gravity.
+`weapon` is 1, 2 or 3, and 1 is the default. Anything else is
+`map:reaches expects a weapon from 1 to 3`. The answer is nil when the
+type has no weapon in that slot or a handle is hidden from the seat.
+The charge is 16.
+
+`map:reach(type, from_height, to_height [, weapon])` is the farthest a
+unit of `type` standing at `from_height` reaches a point at `to_height`
+with that weapon, in whole world units, under the same test. A height is
+a whole number or a fixed value, whose whole part is used, from -32768 to
+32767. The range comes first: a weapon that is not ballistic reaches its
+range from any height above the water. A ballistic weapon reaches farther
+downhill than on the level, up to its range, and less far uphill, where
+its shell must climb within a quarter turn of elevation; a rise it cannot
+climb gives nil. The search tries the range, then distances a
+sixty-fourth of the range apart down to 0, then halves between the first
+that passes and the one above it, so the answer passes and the next
+whole unit does not. Nil when no distance passes or the type has no
+weapon in that slot. The charge is 16 for each test, at most 76 tests,
+and 16.
+
+A type is never named by its unit name in these calls: `map:sight` and
+the others refuse a string with
+`map:sight expects a unit type: a record or an index`. A type index past
+the table is `map:sight: unknown unit type ` and the number. A position
+that is neither a table nor a unit handle is
+`map:sight expects a position or a unit`. A cell that is not an integer
+is `map:sight_heights: a cell must be an integer`. A height that is not
+a number is `map:reach: a height must be a whole number or a fixed value`,
+and one outside the range is
+`map:reach: a height is outside -32768 to 32767`. Each message names the
+call that raised it. A call that fails its arguments costs nothing.
+Outside a match each call returns nothing.
 
 ### 7.3 Definitions
 
@@ -977,7 +1098,7 @@ is 2. It returns nil when the seat's table does not reach the type.
 | --- | --- |
 | `me.player` | The player index, 0 to 9. |
 | `me.level` | The level id. |
-| `me.difficulty` | `easy`, `medium` or `hard`. |
+| `me.difficulty` | The difficulty the seat plays, `easy`, `medium` or `hard` for 0, 1 and 2, by 3.1c's names. Under a mod that renames its difficulties it is not always the level's own word: a `hard` level that plays difficulty 0 reads `easy`. [3.2 Levels](#32-levels). |
 | `me.options` | The resolved options. |
 | `me.name` | The player's name. |
 | `me.side`, `me.side_name` | The side index, and the name of any side the mod loaded. A side past that table has no name. |
@@ -1046,9 +1167,9 @@ the stores as they are now, which change between settlements.
 MetalMake, a negative EnergyUse (a solar collector's -20 makes 20 energy a
 second), wind and tidal output, metal extracted or made, what was
 reclaimed, and what allies gave. A computer seat's income is scaled by
-its level's difficulty: easy makes half, medium 0.7 of it, hard all of it,
-unless the mod sets its own income rules. `produced` is after that
-scaling.
+the difficulty its level plays ([3.2 Levels](#32-levels)): difficulty 0
+makes half, 1 makes 0.7 of it and 2 all of it, unless the mod sets its own
+income rules for each difficulty. `produced` is after that scaling.
 
 `requested` is the second's demand: what the seat's units asked for,
 whether it was paid or not. That is construction (a build's cost spread
@@ -1291,6 +1412,7 @@ Where a method takes a queue flag, a missing flag is false.
 | `unit:stop()` | Stop. |
 | `unit:on(flag)` | Sets the active bit. Returns true when nothing needed changing. |
 | `unit:cloak(flag)` | Cloak. |
+| `unit:stockpile([count [, weapon]])` | Builds rounds for a weapon that stockpiles them, as a silo's build-missile button does. `count` is 1 to 1000, and the default is 1. `weapon` is the weapon slot, 1 to 3, and the default is 1. A bad count is `stockpile expects a count from 1 to 1000`. A bad weapon is `stockpile expects a weapon from 1 to 3`. |
 | `unit:self_destruct()` | Toggles self-destruct for that one unit. |
 | `unit:stance(table)` | `move` is `hold`, `manoeuvre` or `roam`. `fire` is `hold`, `return` or `at_will`. A bad move is `stance expects ` and then those three words in quotes. A bad fire is `stance expects ` and then `hold`, `return` and `at_will` in quotes. A value that is not a table is `stance expects a table`. |
 
@@ -1894,8 +2016,10 @@ A seat is Classic only when its files are the files of this build's
 name, the manifest and the install path prove nothing. The test compares
 fingerprints. One line per file, in byte order of the path, is the SHA-256
 of that file in lower-case hex, a space, the path and a newline. The
-installer's record `.oa-origin.yaml` is left out. The fingerprint is the
-SHA-256 of that text. A missing folder, or one with no other file, has an
+installer's record `.oa-origin.yaml` is left out, and an installed
+folder's `.backup` is not among a seat's files
+([2.1 Folder layout](#21-folder-layout)). The fingerprint is the SHA-256 of
+that text. A missing folder, or one with no other file, has an
 empty fingerprint, and then no package is Classic.
 
 An installed brain whose id is `classic`, and whose files are not that
