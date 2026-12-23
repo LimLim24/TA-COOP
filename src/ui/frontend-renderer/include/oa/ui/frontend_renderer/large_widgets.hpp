@@ -34,15 +34,22 @@ struct LargeSlider {
 large_slider(const Surface& shown, const gui_input::ScrollBar& bar, uint32_t scale);
 
 /// Draws one row of the loading screen's lamps larger: a steel channel with
-/// lamps in it, lit from the left.
+/// lamps in it, lit from the left, all of them old: dirty, scratched and
+/// rusted, no two alike.
 ///
 /// @param width the row's width, in the larger frame's pixels
 /// @param height the row's height, in the larger frame's pixels
 /// @param percent how much of the row is lit, 0 to 100
 /// @param colour the lit lamps' colour
+/// @param which the row's number, so that no two rows are worn alike
 /// @return the row, opaque, of three channels; empty when it is too small to draw
-[[nodiscard]] LargeArt
-lamp_row(uint32_t width, uint32_t height, uint32_t percent, std::array<uint8_t, 3> colour);
+[[nodiscard]] LargeArt lamp_row(
+    uint32_t width,
+    uint32_t height,
+    uint32_t percent,
+    std::array<uint8_t, 3> colour,
+    uint32_t which = 0
+);
 
 /// Draws the plates that fill the window on both sides of a menu narrower
 /// than it: dark armour, a steel edge against the menu, darker outwards.

@@ -211,62 +211,185 @@ large_slider(const Surface& shown, const gui_input::ScrollBar& bar, uint32_t sca
     return made;
 }
 
-LargeArt
-lamp_row(uint32_t width, uint32_t height, uint32_t percent, std::array<uint8_t, 3> colour) {
-    constexpr uint32_t lamp_pitch = 18;
-    constexpr int32_t lamp_width = 14;
-    constexpr int32_t edge = 8;
-    LargeArt made;
-    if (width < 64 || height < 24 || width > most_side || height > most_side)
-        return made;
+namespace {
+
+/// Returns a fixed share, 0 to 1, for a place: the same every time it is drawn.
+double speck(uint32_t x, uint32_t y, uint32_t seed) noexcept {
+    uint32_t bits = x * 0x9e3779b9U + y * 0x85ebca6bU + seed * 0xc2b2ae35U;
+    bits = (bits ^ (bits >> 15U)) * 0x2c1b3c6dU;
+    bits = (bits ^ (bits >> 12U)) * 0x297a2d39U;
+    return static_cast<double>((bits ^ (bits >> 15U)) & 0xffffU) / 65535.0;
+}
+
+/// Returns a smooth share, 0 to 1: specks `size` pixels apart run together.
+double stain(uint32_t x, uint32_t y, double size, uint32_t seed) noexcept {
+    const double across = x / size;
+    const double down = y / size;
+    const auto column = static_cast<uint32_t>(across);
+    const auto row = static_cast<uint32_t>(down);
+    const auto eased = [](double part) { return part * part * (3.0 - 2.0 * part); };
+    const double right = eased(across - column);
+    const double low = eased(down - row);
+    const double upper =
+        speck(column, row, seed) * (1.0 - right) + speck(column + 1U, row, seed) * right;
+    const double under =
+        speck(column, row + 1U, seed) * (1.0 - right) + speck(column + 1U, row + 1U, seed) * right;
+    return upper * (1.0 - low) + under * low;
+}
+
+/// Returns a pixel of the lamps' channel: steel worn bright on its corners,
+/// pitted, and rusted in patches.
+///
+/// @param rim the pixel's distance from the row's edge, under 6
+/// @param upper whether the nearest edge is the top or the left one
+Colour worn_steel(uint32_t x, uint32_t y, int32_t rim, bool upper) noexcept {
+    if (rim == 0)
+        return {10.0, 11.0, 12.0};
+    double steel = 72.0;
+    if (rim < 3)
+        steel = upper ? 124.0 : 56.0;
+    else if (rim == 5)
+        steel = upper ? 22.0 : 88.0;
+    steel += (speck(x, y, 1) - 0.5) * 20.0 + (stain(x, y, 23.0, 2) - 0.5) * 44.0;
+    if (rim < 3 && speck(x / 5U, y, 3) > 0.93)
+        steel += 38.0;
+    if (speck(x / 2U, y / 2U, 4) > 0.965)
+        steel *= 0.42;
+    const double rust =
+        std::clamp(
+            (stain(x, y, 31.0, 5) - 0.66) * 1.9 + (stain(x, y, 5.0, 13) - 0.5) * 0.5, 0.0, 0.5
+        ) *
+        (stain(x, y, 31.0, 5) > 0.6 ? 1.0 : 0.0);
+    return {
+        steel * (1.0 - rust) + 98.0 * rust,
+        steel * 1.02 * (1.0 - rust) + 56.0 * rust,
+        steel * 1.05 * (1.0 - rust) + 30.0 * rust
+    };
+}
+
+constexpr int32_t lamp_width = 14;
+
+/// Where a pixel lies on a lamp, and which lamp.
+struct LampPlace {
+    uint32_t x = 0;     ///< in the row
+    uint32_t y = 0;     ///< in the row
+    uint32_t lamp = 0;  ///< from the left, from 0
+    int32_t column = 0; ///< in the lamp
+    int32_t row = 0;    ///< in the lamp
+    int32_t rows = 1;   ///< the lamp's height
+    bool lit = false;
+};
+
+/// Returns a pixel of a lamp: a bulb behind old glass, dirty in its corners
+/// and along its bottom, scratched here and there, no two alike.
+Colour old_lamp(const LampPlace& at, const Colour& glass) noexcept {
+    const double across = (at.column + 0.5) / lamp_width * 2.0 - 1.0;
+    const double down = (at.row + 0.5) / at.rows * 2.0 - 1.0;
+    const double age = speck(at.lamp, 0, 7);
+    const double corner =
+        std::min(across * across * across * across + down * down * down * down, 1.0);
+    const double grime = std::clamp(
+        0.10 + 0.36 * corner + 0.16 * std::max(down, 0.0) +
+            (stain(at.x, at.y, 6.0, 8) - 0.45) * (0.5 + 0.4 * age),
+        0.0,
+        0.78
+    );
+    const double fleck = (speck(at.x, at.y, 9) - 0.5) * 0.12;
+    const bool scratched = speck(at.lamp, 1, 10) > 0.62 &&
+                           (at.column + at.row / 2 + static_cast<int32_t>(age * 9.0)) % 13 == 0 &&
+                           speck(at.x, at.y / 3U, 11) > 0.3;
+    Colour pixel{};
+    if (at.lit) {
+        const double bulb = std::exp(-(across * across * 1.1 + (down + 0.1) * (down + 0.1) * 1.3));
+        const double burn = 0.80 + 0.26 * speck(at.lamp, 2, 12);
+        const Colour dirt{30.0, 25.0, 16.0};
+        for (std::size_t index = 0; index < 3; ++index) {
+            const double hot = glass[index] + (255.0 - glass[index]) * 0.42 * bulb * bulb;
+            pixel[index] = hot * (0.42 + 0.66 * bulb) * burn * (1.0 - grime + fleck) +
+                           dirt[index] * grime * 0.8;
+            if (scratched)
+                pixel[index] = pixel[index] * 0.72 + 44.0;
+        }
+    } else {
+        const double dull = (27.0 - 9.0 * down) * (1.0 - grime * 0.6) * (1.0 + fleck * 2.0) +
+                            (scratched ? 15.0 : 0.0);
+        pixel = {dull * 1.02, dull * 1.01, dull * 0.96};
+    }
+    // The lens stands a little proud: a lit upper lip, a dark lower one, and
+    // its corners rounded off.
+    const bool side = at.column == 0 || at.column == lamp_width - 1;
+    const bool end = at.row == 0 || at.row == at.rows - 1;
+    if (side && end)
+        return {8.0, 8.0, 9.0};
+    if (side || end) {
+        const bool upper = at.row == 0 || at.column == 0;
+        for (double& value : pixel)
+            value = value * (upper ? 0.62 : 0.34) + (upper ? 16.0 : 2.0);
+    } else if (at.row == 1 && at.column > 2 && at.column < lamp_width - 3) {
+        for (double& value : pixel)
+            value = value * 0.9 + 20.0;
+    }
+    return pixel;
+}
+
+} // namespace
+
+LargeArt lamp_row(
+    uint32_t width, uint32_t height, uint32_t percent, std::array<uint8_t, 3> colour, uint32_t which
+) {
+    constexpr int32_t lamp_pitch = 18;
+    constexpr int32_t lamp_top = 9;
     LargeArt art;
+    if (width < 64 || height < 24 || width > most_side || height > most_side)
+        return art;
     art.width = width;
     art.height = height;
-    art.channels = 4;
-    art.pixels.assign(static_cast<std::size_t>(width) * height * 4U, 0);
+    art.channels = 3;
+    art.pixels.assign(static_cast<std::size_t>(width) * height * 3U, 0);
     const auto wide = static_cast<int32_t>(width);
     const auto tall = static_cast<int32_t>(height);
-    ramp(art, 0, 0, wide, tall, {10.0, 12.0, 14.0}, {10.0, 12.0, 14.0});
-    ramp(art, 1, 1, wide - 2, tall - 2, {136.0, 142.0, 148.0}, {54.0, 58.0, 63.0});
-    ramp(art, 3, 3, wide - 6, tall - 6, {84.0, 89.0, 95.0}, {62.0, 66.0, 71.0});
-    ramp(art, 6, 6, wide - 12, tall - 12, {6.0, 7.0, 8.0}, {14.0, 16.0, 18.0});
-    const uint32_t lamps = (width - 2U * static_cast<uint32_t>(edge)) / lamp_pitch;
-    const int32_t first = (wide - static_cast<int32_t>(lamps * lamp_pitch) +
-                           (static_cast<int32_t>(lamp_pitch) - lamp_width)) /
-                          2;
-    const uint32_t lit = (lamps * std::min(percent, 100U) + 50U) / 100U;
-    for (uint32_t lamp = 0; lamp < lamps; ++lamp) {
-        const int32_t x = first + static_cast<int32_t>(lamp * lamp_pitch);
-        if (lamp >= lit) {
-            ramp(
-                art,
-                x,
-                edge + 1,
-                lamp_width,
-                tall - 2 * edge - 2,
-                {26.0, 29.0, 32.0},
-                {18.0, 20.0, 22.0}
-            );
-            continue;
+    const int32_t lamps = (wide - 16) / lamp_pitch;
+    const int32_t first = (wide - lamps * lamp_pitch + lamp_pitch - lamp_width) / 2;
+    const int32_t lit = (lamps * static_cast<int32_t>(std::min(percent, 100U)) + 50) / 100;
+    // The game's colour is a plain one: aged glass is a duller shade of it.
+    const double grey = (colour[0] + colour[1] + colour[2]) / 3.0;
+    Colour glass{};
+    for (std::size_t index = 0; index < 3; ++index)
+        glass[index] = (colour[index] * 0.86 + grey * 0.14) * 0.94;
+
+    uint8_t* out = art.pixels.data();
+    for (int32_t y = 0; y < tall; ++y)
+        for (int32_t x = 0; x < wide; ++x, out += 3) {
+            const auto column = static_cast<uint32_t>(x);
+            const auto row = static_cast<uint32_t>(y);
+            const int32_t rim = std::min({x, y, wide - 1 - x, tall - 1 - y});
+            const int32_t along = std::max(x - first, 0);
+            const int32_t lamp = along / lamp_pitch;
+            LampPlace at;
+            // Each row is worn in its own places.
+            at.x = column + which * 977U;
+            at.y = row;
+            at.lamp = static_cast<uint32_t>(lamp) + which * 41U;
+            at.column = along - lamp * lamp_pitch;
+            at.row = y - lamp_top;
+            at.rows = tall - 2 * lamp_top;
+            at.lit = lamp < lit;
+            Colour pixel{};
+            if (rim < 6) {
+                pixel = worn_steel(at.x, row, rim, y == rim || x == rim);
+            } else if (x >= first && lamp < lamps && at.column < lamp_width && at.row >= 0 &&
+                       at.row < at.rows) {
+                pixel = old_lamp(at, glass);
+            } else {
+                // The well between the lamps catches the light of a lit one.
+                const double dust = 9.0 + speck(at.x, row, 6) * 6.0;
+                for (std::size_t index = 0; index < 3; ++index)
+                    pixel[index] = dust + (x >= first && at.lit ? glass[index] * 0.10 : 0.0);
+            }
+            for (std::size_t index = 0; index < 3; ++index)
+                out[index] = channel(pixel[index]);
         }
-        Colour bright{};
-        Colour deep{};
-        for (std::size_t index = 0; index < 3; ++index) {
-            const auto of = static_cast<double>(colour[index]);
-            bright[index] = of + (255.0 - of) * 0.45;
-            deep[index] = of * 0.62;
-        }
-        ramp(art, x, edge + 1, lamp_width, tall - 2 * edge - 2, bright, deep);
-    }
-    made.width = width;
-    made.height = height;
-    made.channels = 3;
-    made.pixels.reserve(static_cast<std::size_t>(width) * height * 3U);
-    for (std::size_t at = 0; at + 3U < art.pixels.size(); at += 4U)
-        made.pixels.insert(
-            made.pixels.end(), {art.pixels[at], art.pixels[at + 1U], art.pixels[at + 2U]}
-        );
-    return made;
+    return art;
 }
 
 LargeArt side_plates(const LargeArt& plate, uint32_t width, uint32_t height) {

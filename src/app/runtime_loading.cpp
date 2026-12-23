@@ -304,14 +304,28 @@ void Runtime::draw_large_loading_screen(const std::vector<renderer::DrawOp>& let
         const auto percent = static_cast<uint32_t>(load_progress_[row]);
         const uint8_t index = ui_colors_[percent >= 100 ? kLoadChipDoneColor : kLoadChipBusyColor];
         const uint8_t* colour = loading_palette_.data() + static_cast<std::size_t>(index) * 4U;
-        lamps.push_back(
-            renderer::lamp_row(
+
+        // Each row is kept as it was drawn: most of the time only one moves on.
+        struct DrawnRow {
+            std::array<uint32_t, 5> made_for{};
+            renderer::LargeArt art;
+        };
+
+        static thread_local std::array<DrawnRow, kLoadRowTops.size()> drawn;
+        const std::array<uint32_t, 5> made_for{
+            static_cast<uint32_t>(large_art_scale_), percent, colour[0], colour[1], colour[2]
+        };
+        if (drawn[row].made_for != made_for) {
+            drawn[row].art = renderer::lamp_row(
                 kLoadLampsWidth * large_art_scale_,
                 kLoadLampsHeight * large_art_scale_,
                 percent,
-                {colour[0], colour[1], colour[2]}
-            )
-        );
+                {colour[0], colour[1], colour[2]},
+                static_cast<uint32_t>(row)
+            );
+            drawn[row].made_for = made_for;
+        }
+        lamps.push_back(drawn[row].art);
         renderer::DrawOp place;
         place.kind = renderer::DrawKind::picture;
         place.x = kLoadChipLeft;
@@ -380,8 +394,7 @@ void Runtime::draw_loading_screen() {
             false
         );
         if (noted)
-            lettering.push_back(
-                drawn_words(before, target, kLoadLabelX, bar_y[i], loading_palette_)
+            lettering.push_back(drawn_words(before, target, kLoadLabelX, bar_y[i], loading_palette_)
             );
         const oa::Rect32 chip{
             kLoadChipLeft, bar_y[i], kLoadChipLeft + (percent * 7) / 2, bar_y[i] + kLoadChipHeight

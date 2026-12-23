@@ -5,7 +5,13 @@ other brain was chosen for it. Easy and Medium stay the built-in player.
 
 What it does:
 
-- claims metal straight away, putting each extractor exactly on its deposit;
+- claims metal straight away. An extractor only ever goes on a deposit, one
+  cell to the side at most, and nothing else is built on a deposit it could
+  still use. On metal worlds extractors go round the base;
+- builds guns from the first factory on, out of a small share of the metal it
+  makes (8% on Hard) and more where it is shot at. They stand by the base, the
+  factories and the outlying extractors, on the enemy's side. About one in four
+  is a missile tower, more once the enemy has aircraft;
 - keeps streets and factory exits clear so its own base never walls it in;
 - adds factories whenever metal is piling up, and power to match;
 - builds metal converters from spare energy only. When stored energy falls under
@@ -17,6 +23,8 @@ What it does:
 - checks that a factory's door opens onto clear ground, clears blocked doorways
   and replaces a factory that stays blocked;
 - holds new units at a rally point and sends them in waves that grow;
+- gives up on a target its soldiers cannot get at and sends them after another;
+  ground units do not chase aircraft;
 - keeps its commander near home, and backs it away from the other commander;
 - builds aircraft and hovercraft when the enemy cannot be walked to.
 

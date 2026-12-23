@@ -29,6 +29,9 @@ local kinds = {}        -- unit id -> the part counted for it
 local busy_until = {}   -- builder id -> the tick it may be asked again
 local waves, last_wave = 0, 0
 local last_alarm = 0
+-- Guns standing, by id, and where this seat was shot at lately.
+local guns = {}
+local hits = {}
 
 local function num(value)
     if type(value) == "number" then return value end
@@ -116,9 +119,31 @@ local function is_constructor(record)
         and (record.canfly ~= true or air_war) and land(record)
 end
 
+-- What a gun building shoots at: "air", "ground", or nil for one that is no
+-- use as a guard (missile silos, torpedo launchers, anti-missile sites).
+local gun_kinds = {}
+local function gun_kind(record)
+    local key = record.unitname
+    local known = gun_kinds[key]
+    if known == nil then
+        known = false
+        local name = record.weapon1
+        local weapon
+        if type(name) == "string" and name ~= "" then weapon = weapons[name] end
+        if weapon ~= nil and weapon.stockpile ~= true and weapon.interceptor ~= true
+            and weapon.waterweapon ~= true and field(weapon, "range") > 0 then
+            -- Missile towers can hit the ground too, but it is the sky they are for.
+            local missile = weapon.guidance == true and weapon.tracks == true and field(weapon, "range") >= 500
+            known = (weapon.toairweapon == true or missile) and "air" or "ground"
+        end
+        gun_kinds[key] = known
+    end
+    return known or nil
+end
+
 local function is_defence(record)
     return structure(record) and record.canattack == true and record.builder ~= true
-        and land(record) and field(record, "buildcostmetal") > 0
+        and land(record) and field(record, "buildcostmetal") > 0 and gun_kind(record) ~= nil
 end
 
 -- What a factory of this record builds, read once.
@@ -200,6 +225,55 @@ local function find_commander()
     return found
 end
 
+-- The metal under a 3 by 3 building whose middle cell is this one.
+local function metal_under(cx, cz)
+    local map, sum = game.map, 0
+    for dz = -1, 1 do
+        for dx = -1, 1 do sum = sum + num(map:metal(cx + dx, cz + dz)) end
+    end
+    return sum
+end
+
+-- One spot for each place an extractor can stand: the cell where it covers
+-- the most metal. Deposits that touch share a spot when only one extractor
+-- fits on them.
+local function find_spots()
+    local cells = game.map:metal_spots()
+    if type(cells) ~= "table" then return end
+    local found = {}
+    for index = 1, math.min(#cells, 600) do
+        -- A deposit's cell is its top-left corner; the metal is the 3 by 3 block from there.
+        local mx, mz = cells[index].cx + 1, cells[index].cz + 1
+        local cx, cz, most = mx, mz, metal_under(mx, mz)
+        for dz = -1, 1 do
+            for dx = -1, 1 do
+                local sum = metal_under(mx + dx, mz + dz)
+                if sum > most then cx, cz, most = mx + dx, mz + dz, sum end
+            end
+        end
+        found[index] = { cx = cx, cz = cz, metal = most, order = index }
+    end
+    table.sort(found, function(a, b)
+        if a.metal ~= b.metal then return a.metal > b.metal end
+        return a.order < b.order
+    end)
+    for index = 1, #found do
+        local new, taken = found[index], false
+        for other = 1, #spots do
+            if math.abs(spots[other].cx - new.cx) < 3 and math.abs(spots[other].cz - new.cz) < 3 then
+                taken = true
+                break
+            end
+        end
+        if not taken and new.metal > 0 then
+            spots[#spots + 1] = {
+                cx = new.cx, cz = new.cz, metal = new.metal,
+                x = new.cx * 16 + 8, z = new.cz * 16 + 8, held = nil, retry = 0,
+            }
+        end
+    end
+end
+
 local function prepare()
     if ready then return true end
     commander = find_commander()
@@ -248,29 +322,7 @@ local function prepare()
     local length = math.sqrt(distance2(bx, bz, ex, ez))
     local step = length > 1 and math.min(320, length / 3) / length or 0
     rally = { x = math.floor(bx + (ex - bx) * step), z = math.floor(bz + (ez - bz) * step) }
-    -- Metal deposits, one for each patch.
-    local cells = game.map:metal_spots()
-    if type(cells) == "table" then
-        for index = 1, #cells do
-            -- A deposit's cell is its top-left corner; the metal is the 3 by 3 block from there.
-            local x, z = cells[index].cx * 16 + 24, cells[index].cz * 16 + 24
-            -- A deposit is a patch of several cells: gather them and aim for
-            -- the middle, where an extractor covers the most metal.
-            local joined = false
-            for other = 1, #spots do
-                local spot = spots[other]
-                if distance2(spot.x, spot.z, x, z) < 64 * 64 then
-                    spot.sx, spot.sz, spot.n = spot.sx + x, spot.sz + z, spot.n + 1
-                    spot.x, spot.z = spot.sx / spot.n, spot.sz / spot.n
-                    joined = true
-                    break
-                end
-            end
-            if not joined and #spots < 400 then
-                spots[#spots + 1] = { x = x, z = z, sx = x, sz = z, n = 1, held = nil, retry = 0 }
-            end
-        end
-    end
+    find_spots()
     if DEBUG then print("patches " .. #spots .. " surface_metal " .. tostring(game.map.surface_metal) .. " air_war " .. tostring(air_war)) end
     ready = true
     return true
@@ -474,6 +526,16 @@ local function door_open(record, x, z, tight, probe)
     return (not ok) or result
 end
 
+-- Whether a building here would cover a deposit that has no extractor yet.
+local function covers_metal(record, x, z)
+    local wide, deep = field(record, "footprintx") * 8 + 24, field(record, "footprintz") * 8 + 24
+    for index = 1, #spots do
+        local spot = spots[index]
+        if spot.held == nil and math.abs(spot.x - x) < wide and math.abs(spot.z - z) < deep then return true end
+    end
+    return false
+end
+
 local function place(builder, record, x, z, radius, gap, anywhere)
     gap = gap or 190
     local plant = is_plant(record)
@@ -500,7 +562,7 @@ local function place(builder, record, x, z, radius, gap, anywhere)
         -- Factories take less elbow room when the roomy tries find nothing.
         local room = plant and try > 10 and 215 or gap
         if px ~= nil and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or not on_street(num(px), num(pz)))
-            and not is_bad_site(num(px), num(pz)) and (not plant or desperate or door_open(record, num(px), num(pz), try > 14, probe)) then
+            and not is_bad_site(num(px), num(pz)) and (is_mex(record) or not covers_metal(record, num(px), num(pz))) and (not plant or desperate or door_open(record, num(px), num(pz), try > 14, probe)) then
             if builder:build(record, { x = px, z = pz }, facing) == true then
                 return true, num(px), num(pz)
             end
@@ -589,8 +651,28 @@ local function nearest_spot(x, z, reach, builder, careful)
     return nil
 end
 
+-- Ground that is metal all over. Anywhere else an extractor belongs on a
+-- deposit and nowhere else: plain ground gives next to nothing.
 local function metal_map()
-    return #spots == 0 or num(game.map.surface_metal) >= 100
+    local ground = num(game.map.surface_metal)
+    return ground >= 100 or (#spots == 0 and ground >= 20)
+end
+
+-- Orders an extractor onto a deposit. Where the best cell is taken (a wreck,
+-- a rock) one cell to the side will do, as long as most of the metal is under it.
+local shifts = { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+local function build_on(builder, record, spot)
+    for index = 1, #shifts do
+        local cx, cz = spot.cx + shifts[index][1], spot.cz + shifts[index][2]
+        if index == 1 or metal_under(cx, cz) >= spot.metal * 0.6 then
+            local px, pz = select(3, brain.place(record, { x = cx * 16 + 8, z = cz * 16 + 8 }, 0, 0))
+            if px ~= nil and metal_under(math.floor(num(px) / 16), math.floor(num(pz) / 16)) >= spot.metal * 0.6
+                and not near_yard(num(px), num(pz), 90) then
+                return builder:build(record, { x = px, z = pz }, 0) == true
+            end
+        end
+    end
+    return false
 end
 
 local function try_mex(builder, menu, reach)
@@ -601,20 +683,23 @@ local function try_mex(builder, menu, reach)
         -- Metal everywhere: mines go round the base, close together.
         return (place(builder, menu.mex, (x + base.x) / 2, (z + base.z) / 2, 360, 150, true))
     end
-    local spot
-    if builder == commander and counts.plant > 0 then
-        -- The commander stays close to home once the base is going.
-        spot = nearest_spot(base.x, base.z, reach, builder, true)
-    else
-        spot = nearest_spot(x, z, reach, builder, builder == commander)
+    -- A few of the nearest: one of them may have something standing on it.
+    for _ = 1, 4 do
+        local spot
+        if builder == commander and counts.plant > 0 then
+            -- The commander stays close to home once the base is going.
+            spot = nearest_spot(base.x, base.z, reach, builder, true)
+        else
+            spot = nearest_spot(x, z, reach, builder, builder == commander)
+        end
+        if spot == nil then return false end
+        if build_on(builder, menu.mex, spot) then
+            spot.retry = me.tick + 60 * SECOND
+            spot.by = builder.id
+            return true
+        end
+        spot.retry = me.tick + 45 * SECOND
     end
-    if spot == nil then return false end
-    if place(builder, menu.mex, spot.x, spot.z, 8, 100, true) or place(builder, menu.mex, spot.x, spot.z, 40, 100, true) then
-        spot.retry = me.tick + 60 * SECOND
-        spot.by = builder.id
-        return true
-    end
-    spot.retry = me.tick + 90 * SECOND
     return false
 end
 
@@ -754,27 +839,141 @@ local function try_plant(builder, menu)
     return false
 end
 
-local function try_defence(builder, menu)
-    if #menu.defences == 0 then return false end
-    local wanted = math.min(hard() and 10 or 5, math.floor(counts.mex / 3))
-    if counts.defence >= wanted then return false end
-    if counts.defence >= 2 and not metal_floating() then return false end
-    local purse = num(me.metal)
-    local best
+-- Guns are paid for out of a share of all the metal made, so that they go up
+-- steadily and never at the cost of the whole army. Being shot at adds to it.
+-- It starts with a little, so that the first gun does not come too late.
+local gun_metal = 120
+local gun_orders = {}   -- builder id -> the order it is on
+local enemy_aircraft = 0
+
+local function mind_guns()
+    local share = hard() and 0.08 or (easy() and 0.05 or 0.07)
+    if counts.plant > 0 then
+        gun_metal = math.min(gun_metal + metal_income() * share * STEP / SECOND, 300 + metal_income() * 60)
+    end
+    for index = #hits, 1, -1 do
+        if hits[index].till < me.tick then table.remove(hits, index) end
+    end
+    for id, order in pairs(gun_orders) do
+        if order.till < me.tick then
+            -- It was never finished: the metal is there for another, elsewhere.
+            gun_metal = gun_metal + order.cost
+            bad_sites[#bad_sites + 1] = { x = order.x, z = order.z, till = me.tick + 240 * SECOND }
+            gun_orders[id] = nil
+        end
+    end
+    -- Nor does a gun go up when its builder has turned to something else.
+    for id, order in pairs(gun_orders) do
+        local builder = builders[id] or (commander ~= nil and commander.id == id and commander or nil)
+        if not alive(builder) then order.till = 0
+        elseif me.tick - order.tick > 10 * SECOND and free(builder) then order.till = math.min(order.till, me.tick) end
+    end
+    if me.tick % (20 * SECOND) < STEP then
+        local seen = 0
+        game.units:each(function(unit)
+            if unit.alive == true and unit.owner ~= me.player and unit.type ~= nil
+                and unit.type.canfly == true and unit.type.canattack == true then seen = seen + 1 end
+        end)
+        enemy_aircraft = seen
+    end
+end
+
+-- Guns of a kind that cover a point, those on order among them.
+local function guns_near(x, z, reach, kind)
+    local n = 0
+    for _, gun in pairs(guns) do
+        if gun.kind == kind and distance2(x, z, gun.x, gun.z) < reach * reach then n = n + 1 end
+    end
+    for _, gun in pairs(gun_orders) do
+        if gun.kind == kind and distance2(x, z, gun.x, gun.z) < reach * reach then n = n + 1 end
+    end
+    return n
+end
+
+local function guns_of(kind)
+    local n = 0
+    for _, gun in pairs(guns) do if gun.kind == kind then n = n + 1 end end
+    for _, gun in pairs(gun_orders) do if gun.kind == kind then n = n + 1 end end
+    return n
+end
+
+-- The dearest gun of a kind that the income can carry, or the cheapest one.
+local function choose_gun(menu, kind)
+    local ceiling = math.max(300, metal_income() * 45)
+    local best, cheapest
     for index = 1, #menu.defences do
         local record = menu.defences[index]
-        local cost = field(record, "buildcostmetal")
-        if cost <= purse and (best == nil or cost > field(best, "buildcostmetal")) then best = record end
+        if gun_kind(record) == kind then
+            local cost = field(record, "buildcostmetal")
+            if cheapest == nil or cost < field(cheapest, "buildcostmetal") then cheapest = record end
+            if cost <= ceiling and (best == nil or cost > field(best, "buildcostmetal")) then best = record end
+        end
     end
-    if best == nil then return false end
-    -- The first guns stand by the base, on the side the enemy comes from.
-    if counts.defence < 4 then
-        local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
-        local gx = base.x + (rally.x - base.x) / far * 260
-        local gz = base.z + (rally.z - base.z) / far * 260
-        return place(builder, best, gx, gz, 260)
+    return best or cheapest
+end
+
+-- Where the next gun is needed most: the thing worth keeping that has the
+-- fewest guns by it, those shot at lately and those nearest the enemy first.
+local function gun_post(builder, kind, reach)
+    local bx, bz = at(builder)
+    local whole = math.max(distance2(base.x, base.z, enemy_base.x, enemy_base.z), 1)
+    local best, best_score
+    local function consider(x, z, worth)
+        if distance2(bx, bz, x, z) > reach * reach then return end
+        local score = worth - 3 * guns_near(x, z, 380, kind)
+        for index = 1, #hits do
+            if distance2(x, z, hits[index].x, hits[index].z) < 500 * 500 then score = score + 2 break end
+        end
+        score = score - 2 * math.min(1.5, math.sqrt(distance2(x, z, enemy_base.x, enemy_base.z) / whole))
+        score = score - math.sqrt(distance2(bx, bz, x, z)) / 1500
+        if best_score == nil or score > best_score then best, best_score = { x = x, z = z }, score end
     end
-    return place(builder, best, rally.x, rally.z, 400)
+    consider(base.x, base.z, 5)
+    for _, plant in pairs(plants) do
+        if alive(plant) then
+            local x, z = at(plant)
+            consider(x, z, 4)
+        end
+    end
+    if kind == "ground" then
+        for index = 1, #spots do
+            if spots[index].held ~= nil then consider(spots[index].x, spots[index].z, 3.5) end
+        end
+    end
+    return best
+end
+
+local function try_defence(builder, menu, reach)
+    if #menu.defences == 0 or counts.plant == 0 then return false end
+    local ground, air = guns_of("ground"), guns_of("air")
+    local most = math.min(hard() and 40 or (easy() and 8 or 20), 3 + counts.plant + math.floor(counts.mex / 2) + math.floor(#hits / 4))
+    if ground + air >= most then return false end
+    -- One in four watches the sky, more once the enemy has aircraft.
+    local kind = "ground"
+    if air < math.floor(ground / 4) or (enemy_aircraft > 0 and air < math.min(2 + enemy_aircraft / 3, ground + 1)) then kind = "air" end
+    local record = choose_gun(menu, kind)
+    if record == nil then
+        kind = kind == "air" and "ground" or "air"
+        record = choose_gun(menu, kind)
+    end
+    if record == nil then return false end
+    local cost = field(record, "buildcostmetal")
+    -- Metal lying idle may go into guns too, once there are factories enough.
+    local idle = metal_floating() and num(me.metal) > cost and working_plants() >= plants_wanted()
+    if gun_metal < cost and not idle then return false end
+    local post = gun_post(builder, kind, reach)
+    if post == nil then return false end
+    -- Guns stand a little ahead, on the side the enemy comes from.
+    local far = math.max(math.sqrt(distance2(post.x, post.z, enemy_base.x, enemy_base.z)), 1)
+    local ahead = kind == "ground" and math.min(150, far / 3) or 0
+    local gx = post.x + (enemy_base.x - post.x) / far * ahead
+    local gz = post.z + (enemy_base.z - post.z) / far * ahead
+    local ok, px, pz = place(builder, record, gx, gz, 170, 110, true)
+    if not ok then return false end
+    gun_metal = math.max(0, gun_metal - cost)
+    gun_orders[builder.id] = { x = px, z = pz, kind = kind, cost = cost, tick = me.tick, till = me.tick + 120 * SECOND }
+    if DEBUG then print(string.format("gun order %s at %.0f,%.0f", tostring(record.unitname), px, pz)) end
+    return true
 end
 
 local function help_a_plant(builder)
@@ -885,6 +1084,8 @@ local function task(builder, is_commander)
     -- Early on the commander sees to power while the first builders claim metal.
     if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.12
         and try_mex(builder, menu, 3000) then return end
+    if (counts.mex >= math.min(4, math.floor(#spots / 3)) or metal_map()) and counts.energy >= 3
+        and try_defence(builder, menu, is_commander and 700 or 3000) then return end
     if energy_short() and try_energy(builder, menu) then return end
     if counts.plant > 0 and is_commander and try_maker(builder, menu) then return end
     if try_store(builder, menu) then return end
@@ -912,7 +1113,6 @@ local function task(builder, is_commander)
     if try_plant(builder, menu) then return end
     if counts.plant > 1 and #menu.makers > 0 and energy_income() < 2500 and id % 3 == 2
         and overflow < 40 and num(me.metal) > 150 and try_energy(builder, menu) then return end
-    if try_defence(builder, menu) then return end
     if metal_floating() and try_energy(builder, menu) then return end
     if help_a_plant(builder) then
         helping[id] = true
@@ -952,17 +1152,76 @@ local function produce(plant)
     plant:queue(list[low + brain.random(allowed - low + 1) - 1])
 end
 
+-- Every living enemy unit, looked up again every three seconds.
+local enemies = {}
+local enemies_at = -1000
+-- Targets that turned out to be out of reach (up a cliff, over water), left
+-- alone for a while, and what each soldier was last sent after.
+local out_of_reach = {}
+local sent_after = {}
+
+local function look_at_enemies()
+    if me.tick - enemies_at < 3 * SECOND then return end
+    enemies_at = me.tick
+    enemies = {}
+    local friends = {}
+    local rows = me:players()
+    for index = 1, #rows do
+        if rows[index].allied == true then friends[rows[index].player] = true end
+    end
+    game.units:each(function(unit)
+        if unit.alive == true and unit.owner ~= me.player and friends[unit.owner] ~= true and unit.type ~= nil then
+            local x, z = at(unit)
+            enemies[#enemies + 1] = { unit = unit, id = unit.id, x = x, z = z, flies = unit.type.canfly == true }
+        end
+    end)
+end
+
+-- The nearest enemy worth walking to. Soldiers on the ground do not run after
+-- aircraft: they shoot at what passes and carry on.
 local function target_for(unit)
-    return me:nearest_enemy(unit.x, unit.z)
+    look_at_enemies()
+    local x, z = at(unit)
+    local flier = unit.type ~= nil and unit.type.canfly == true
+    local best, best_distance
+    for index = 1, #enemies do
+        local enemy = enemies[index]
+        if (flier or not enemy.flies) and (out_of_reach[enemy.id] or 0) <= me.tick then
+            local d = distance2(x, z, enemy.x, enemy.z)
+            if (best_distance == nil or d < best_distance) and alive(enemy.unit) then
+                best, best_distance = enemy.unit, d
+            end
+        end
+    end
+    return best
 end
 
 local function send(unit)
     local target = target_for(unit)
     if target ~= nil then
         unit:attack(target)
+        local x, z = at(unit)
+        sent_after[unit.id] = { target = target, id = target.id, x = x, z = z, tick = me.tick, health = num(target.health_percent) }
     else
         unit:move(enemy_base)
+        sent_after[unit.id] = nil
     end
+end
+
+-- A soldier that has got no nearer and done its target no harm in twenty
+-- seconds cannot get at it. It is sent after something else, and so is
+-- everybody who would have been sent there next.
+local function stuck(unit)
+    local entry = sent_after[unit.id]
+    if entry == nil or me.tick - entry.tick < 20 * SECOND then return false end
+    local x, z = at(unit)
+    local health = alive(entry.target) and num(entry.target.health_percent) or 0
+    if distance2(x, z, entry.x, entry.z) < 96 * 96 and health >= entry.health and health > 0 then
+        out_of_reach[entry.id] = me.tick + 120 * SECOND
+        return true
+    end
+    entry.x, entry.z, entry.tick, entry.health = x, z, me.tick, health
+    return false
 end
 
 local function launch_wave()
@@ -983,8 +1242,8 @@ local function review_army()
     local asked = 0
     for id, unit in pairs(army) do
         if not alive(unit) then
-            army[id] = nil
-        elseif asked < 40 and free(unit) then
+            army[id], sent_after[id] = nil, nil
+        elseif asked < 40 and (free(unit) or stuck(unit)) then
             send(unit)
             asked = asked + 1
         end
@@ -1064,6 +1323,7 @@ local function step()
     drop_stale_yards()
     mind_makers()
     mind_plants()
+    mind_guns()
     review_army()
     mind_commander()
     if DEBUG and me.tick % (300 * SECOND) < STEP then
@@ -1103,7 +1363,7 @@ end
 
 local function spot_at(x, z)
     for index = 1, #spots do
-        if distance2(spots[index].x, spots[index].z, x, z) < 56 * 56 then return spots[index] end
+        if math.abs(spots[index].x - x) < 40 and math.abs(spots[index].z - z) < 40 then return spots[index] end
     end
     return nil
 end
@@ -1122,6 +1382,7 @@ function hooks.onUnitFinished(unit, maker)
         local x, z = at(unit)
         local spot = spot_at(x, z)
         if spot ~= nil then spot.held = id end
+        if DEBUG then print(string.format("mine at %.0f,%.0f metal %d", x, z, metal_under(math.floor(x / 16), math.floor(z / 16)))) end
     elseif is_plant(record) then
         kinds[id], counts.plant = "plant", counts.plant + 1
         plants[id] = unit
@@ -1145,6 +1406,11 @@ function hooks.onUnitFinished(unit, maker)
         stores = stores + 1
     elseif is_defence(record) then
         kinds[id], counts.defence = "defence", counts.defence + 1
+        local x, z = at(unit)
+        guns[id] = { x = x, z = z, kind = gun_kind(record) }
+        for builder_id, order in pairs(gun_orders) do
+            if distance2(x, z, order.x, order.z) < 48 * 48 then gun_orders[builder_id] = nil end
+        end
     elseif energy_output(record) > 0 then
         kinds[id], counts.energy = "energy", counts.energy + 1
     elseif is_constructor(record) then
@@ -1187,13 +1453,13 @@ function hooks.onUnitDestroyed(unit)
     elseif kind == "store" then
         stores = stores - 1
     elseif kind == "defence" then
-        counts.defence = math.max(0, counts.defence - 1)
+        counts.defence, guns[id] = math.max(0, counts.defence - 1), nil
     elseif kind == "energy" then
         counts.energy = math.max(0, counts.energy - 1)
     elseif kind == "builder" then
         counts.builder, builders[id] = math.max(0, counts.builder - 1), nil
     else
-        reserve[id], army[id] = nil, nil
+        reserve[id], army[id], sent_after[id] = nil, nil, nil
     end
 end
 
@@ -1204,6 +1470,12 @@ function hooks.onUnitDamaged(unit, attacker, _, kind)
     local part = kinds[unit.id]
     if part == "combat" then return end
     last_alarm = me.tick
+    -- Guns go up where it hurts.
+    if #hits < 40 then
+        local x, z = at(unit)
+        hits[#hits + 1] = { x = x, z = z, till = me.tick + 180 * SECOND }
+        gun_metal = gun_metal + (hard() and 15 or 8)
+    end
     for _, guard in pairs(reserve) do
         if alive(guard) then guard:attack(attacker) end
     end
