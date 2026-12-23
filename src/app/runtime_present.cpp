@@ -2499,6 +2499,7 @@ void Runtime::present_hud_large_frame() {
         );
     };
     bool sent = true;
+    const bool kept_whole = hud_large_texture_whole_;
     if (!hud_large_texture_whole_) {
         sent = send({0, 0, width, height});
     } else {
@@ -2518,58 +2519,115 @@ void Runtime::present_hud_large_frame() {
     hud_large_texture_whole_ = true;
     // The figures and player mark arrive after the panel drawing was noted.
     // Composite just those live pixels over the large metal plate so a digit
-    // never exposes a square of the old panel behind it.
+    // never exposes a square of the old panel behind it. Only the blocks of
+    // columns whose pixels changed are drawn again: a figure changes many
+    // times a second, and the rest of the bar seldom.
     bool top_ready = false;
     const auto top_bar = match_hud_strips()[1];
-    if (top_bar.source_w > 0 && top_bar.source_h > 0 && top_bar.w > 0 &&
+    if (top_bar.source_w > 0 && top_bar.source_h > 0 && top_bar.w > 0 && top_bar.source_x >= 0 &&
         top_bar.source_h <= static_cast<int>(hud_large_check_.height) &&
         top_bar.source_x + top_bar.source_w <= static_cast<int>(hud_large_check_.width)) {
+        constexpr uint32_t block_columns = 32;
+        // Columns past a block's edge that reach into its enlarged steps.
+        constexpr uint32_t margin = 2;
         const auto columns = static_cast<uint32_t>(top_bar.source_w);
         const auto rows = static_cast<uint32_t>(top_bar.source_h);
         const auto start = static_cast<uint32_t>(top_bar.source_x);
-        std::vector<uint8_t> mask(static_cast<std::size_t>(columns) * rows * 4U);
-        for (uint32_t y = 0; y < rows; ++y)
-            for (uint32_t x = 0; x < columns; ++x) {
-                const auto i =
-                    (static_cast<std::size_t>(y) * hud_large_check_.width + start + x) * 3U;
-                const auto* shown = match_hud_cpu_.rgb.data() + i;
-                if (std::memcmp(shown, hud_large_check_.rgb.data() + i, 3) == 0)
-                    continue;
-                auto* out = mask.data() + (static_cast<std::size_t>(y) * columns + x) * 4U;
-                std::copy_n(shown, 3, out);
-                out[3] = 255;
-            }
-        thread_local match_finish::Enlargement readout;
-        const auto& ink = readout.get(std::move(mask), columns, rows, large_art_scale_, false);
-        if (!ink.pixels.empty()) {
-            renderer::Surface bar;
-            bar.width = ink.width;
-            bar.height = ink.height;
-            const auto pitch = bar.width * 3U;
-            bar.rgb.resize(static_cast<std::size_t>(pitch) * bar.height);
-            const auto first = start * large_art_scale_;
-            for (uint32_t y = 0; y < bar.height; ++y)
+        const std::size_t line = static_cast<std::size_t>(hud_large_check_.width) * 3U;
+        const std::size_t bar_line = static_cast<std::size_t>(columns) * 3U;
+        // A changed part of the plate was sent without the figures on it, so
+        // the whole bar is drawn again, as it is at another size.
+        const bool plate_changed =
+            !kept_whole ||
+            std::any_of(changed.begin(), changed.end(), [rows](const renderer::DrawPart& part) {
+                return part.y < rows;
+            });
+        const bool anew = plate_changed || hud_readout_shown_.size() != bar_line * rows ||
+                          hud_readout_columns_ != columns;
+        if (anew) {
+            hud_readout_shown_.assign(bar_line * rows, 0);
+            hud_readout_columns_ = columns;
+        }
+        top_ready = true;
+        const auto shown_row = [&](uint32_t y) {
+            return match_hud_cpu_.rgb.data() + y * line + static_cast<std::size_t>(start) * 3U;
+        };
+        // Every block is compared before any is kept, so that a change in a
+        // block's margin is seen by the block beside it too.
+        std::vector<uint8_t> stale((columns + block_columns - 1U) / block_columns, anew ? 1U : 0U);
+        for (std::size_t block = 0; !anew && block < stale.size(); ++block) {
+            const uint32_t x0 = static_cast<uint32_t>(block) * block_columns;
+            const uint32_t from = x0 - std::min(x0, margin);
+            const uint32_t to = std::min(x0 + block_columns + margin, columns);
+            for (uint32_t y = 0; y < rows && stale[block] == 0; ++y)
+                stale[block] = std::memcmp(
+                                   shown_row(y) + static_cast<std::size_t>(from) * 3U,
+                                   hud_readout_shown_.data() + y * bar_line +
+                                       static_cast<std::size_t>(from) * 3U,
+                                   static_cast<std::size_t>(to - from) * 3U
+                               ) != 0
+                                   ? 1U
+                                   : 0U;
+        }
+        for (std::size_t block = 0; block < stale.size(); ++block) {
+            if (stale[block] == 0)
+                continue;
+            const uint32_t x0 = static_cast<uint32_t>(block) * block_columns;
+            const uint32_t x1 = std::min(x0 + block_columns, columns);
+            const uint32_t from = x0 - std::min(x0, margin);
+            const uint32_t to = std::min(x1 + margin, columns);
+            std::vector<uint8_t> mask(static_cast<std::size_t>(to - from) * rows * 4U);
+            for (uint32_t y = 0; y < rows; ++y)
+                for (uint32_t x = from; x < to; ++x) {
+                    const uint8_t* shown = shown_row(y) + static_cast<std::size_t>(x) * 3U;
+                    const uint8_t* plate = hud_large_check_.rgb.data() + y * line +
+                                           static_cast<std::size_t>(start + x) * 3U;
+                    if (std::memcmp(shown, plate, 3) == 0)
+                        continue;
+                    auto* out =
+                        mask.data() + (static_cast<std::size_t>(y) * (to - from) + x - from) * 4U;
+                    std::copy_n(shown, 3, out);
+                    out[3] = 255;
+                }
+            const auto ink = renderer::enlarged_pixels(mask, to - from, rows, large_art_scale_);
+            if (ink.pixels.empty())
+                continue;
+            renderer::Surface part_of_bar;
+            part_of_bar.width = (x1 - x0) * large_art_scale_;
+            part_of_bar.height = rows * large_art_scale_;
+            const std::size_t pitch = static_cast<std::size_t>(part_of_bar.width) * 3U;
+            part_of_bar.rgb.resize(pitch * part_of_bar.height);
+            const std::size_t first = static_cast<std::size_t>(start + x0) * large_art_scale_;
+            for (uint32_t y = 0; y < part_of_bar.height; ++y)
                 std::copy_n(
                     hud_large_frame_.rgb.data() +
                         (static_cast<std::size_t>(y) * hud_large_frame_.width + first) * 3U,
                     pitch,
-                    bar.rgb.data() + static_cast<std::size_t>(y) * pitch
+                    part_of_bar.rgb.data() + y * pitch
                 );
+            match_finish::lettering(
+                part_of_bar,
+                ink,
+                -static_cast<int>((x0 - from) * large_art_scale_),
+                0,
+                static_cast<int>(ink.width),
+                static_cast<int>(ink.height)
+            );
             const SDL_Rect part{
                 static_cast<int>(first),
                 0,
-                static_cast<int>(bar.width),
-                static_cast<int>(bar.height)
+                static_cast<int>(part_of_bar.width),
+                static_cast<int>(part_of_bar.height)
             };
-            match_finish::lettering(bar, ink, 0, 0, part.w, part.h);
-            top_ready = SDL_UpdateTexture(
-                hud_large_texture_, &part, bar.rgb.data(), static_cast<int>(pitch)
-            );
-            if (!top_ready) {
+            if (!SDL_UpdateTexture(
+                    hud_large_texture_, &part, part_of_bar.rgb.data(), static_cast<int>(pitch)
+                )) {
                 release_hud_large_texture();
                 return;
             }
         }
+        for (uint32_t y = 0; y < rows; ++y)
+            std::copy_n(shown_row(y), bar_line, hud_readout_shown_.data() + y * bar_line);
     }
     const auto scale = static_cast<float>(large_art_scale_);
     for (const auto& strip : match_hud_strips()) {

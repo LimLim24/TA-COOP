@@ -24793,6 +24793,10 @@ class Runtime final : public menu::Host,
     /// Whether hud_large_texture_ holds hud_large_frame_ whole.
     bool hud_large_texture_whole_ = false;
     renderer::SameTiles hud_large_same_; ///< kept between frames for its memory
+    /// The top bar's pixels hud_large_texture_ holds its figures from, and
+    /// how many columns of them.
+    std::vector<uint8_t> hud_readout_shown_;
+    uint32_t hud_readout_columns_ = 0;
     /// Cached 2x de-dithered terrain RGB for the HD minimap, keyed by world pointer.
     const oa::World* hd_minimap_world_ = nullptr;
     uint32_t hd_minimap_w_ = 0;

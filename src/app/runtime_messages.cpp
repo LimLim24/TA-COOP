@@ -33,6 +33,7 @@
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <map>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -611,48 +612,55 @@ void Runtime::draw_match_message_log() {
                 const int width = gui_text_width(gui_font_, text, 1) + 2 * margin;
                 constexpr int height = kGuiTextRowsBelowPen + margin;
                 if (width > 2 * margin && width <= 2048) {
-                    // Drawing on two backgrounds isolates the font's own outline,
-                    // even when a glyph uses palette entry zero.
-                    auto dark = oa::present::create_surface(width, height);
-                    auto light = oa::present::create_surface(width, height);
-                    std::fill(dark.pixels.begin(), dark.pixels.end(), 0);
-                    std::fill(light.pixels.begin(), light.pixels.end(), 255);
-                    for (auto* patch : {&dark, &light})
-                        renderer::draw_gadget_text(
-                            &patch->surface,
-                            &gui_font_,
-                            text.c_str(),
-                            margin,
-                            margin,
-                            renderer::gadget_text_unbounded,
-                            0
+                    // A line stays for seconds: each is enlarged once while it
+                    // is among the last few drawn.
+                    constexpr std::size_t most_kept_lines = 32;
+                    thread_local std::map<std::pair<std::string, uint32_t>, renderer::LargeArt>
+                        enlarged_lines;
+                    if (enlarged_lines.size() > most_kept_lines)
+                        enlarged_lines.clear();
+                    renderer::LargeArt& caption = enlarged_lines[{text, large_art_scale_}];
+                    if (caption.pixels.empty()) {
+                        // Drawing on two backgrounds isolates the font's own outline,
+                        // even when a glyph uses palette entry zero.
+                        auto dark = oa::present::create_surface(width, height);
+                        auto light = oa::present::create_surface(width, height);
+                        std::fill(dark.pixels.begin(), dark.pixels.end(), 0);
+                        std::fill(light.pixels.begin(), light.pixels.end(), 255);
+                        for (auto* patch : {&dark, &light})
+                            renderer::draw_gadget_text(
+                                &patch->surface,
+                                &gui_font_,
+                                text.c_str(),
+                                margin,
+                                margin,
+                                renderer::gadget_text_unbounded,
+                                0
+                            );
+                        const auto count = static_cast<std::size_t>(width) * height;
+                        std::vector<uint8_t> rgba(count * 4U);
+                        for (std::size_t i = 0; i < count; ++i) {
+                            if (dark.pixels[i] != light.pixels[i])
+                                continue;
+                            const auto colour = palette_rgb(dark.pixels[i]);
+                            std::copy_n(colour.data(), 3, rgba.data() + 4 * i);
+                            rgba[i * 4 + 3] = 255;
+                        }
+                        caption = renderer::golden_lettering(
+                            rgba, static_cast<uint32_t>(width), height, large_art_scale_
                         );
-                    const auto count = static_cast<std::size_t>(width) * height;
-                    std::vector<uint8_t> rgba(count * 4U);
-                    for (std::size_t i = 0; i < count; ++i) {
-                        if (dark.pixels[i] != light.pixels[i])
-                            continue;
-                        const auto colour = palette_rgb(dark.pixels[i]);
-                        std::copy_n(colour.data(), 3, rgba.data() + 4 * i);
-                        rgba[i * 4 + 3] = 255;
                     }
-                    auto caption = renderer::golden_lettering(
-                        rgba, static_cast<uint32_t>(width), height, large_art_scale_
-                    );
-                    auto write = [this,
-                                  caption = std::move(caption),
-                                  pen = line.pen,
-                                  scale = paint.scale,
-                                  width] {
-                        match_finish::lettering(
-                            paint_target(),
-                            caption,
-                            pen.x - margin * scale,
-                            pen.y - margin * scale,
-                            width * scale,
-                            height * scale
-                        );
-                    };
+                    auto write =
+                        [this, caption = caption, pen = line.pen, scale = paint.scale, width] {
+                            match_finish::lettering(
+                                paint_target(),
+                                caption,
+                                pen.x - margin * scale,
+                                pen.y - margin * scale,
+                                width * scale,
+                                height * scale
+                            );
+                        };
                     if (text_hold_.holding())
                         hold_painted_text(std::move(write));
                     else
