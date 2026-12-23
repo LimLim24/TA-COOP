@@ -417,7 +417,10 @@ alone: `screens`, `orders`, `outcomes`, `zoom` (the zoom's limits and the
 first view of a match on the game's own screen), `zoom-1366x768`,
 `zoom-1920x1080` and `zoom-2560x1440` (the same on that window) and
 `campaign`. `--check-navigation` without a group runs every group in one
-game. `native-navigation-zoom-effects` runs the zoom group with weapon
+game. The `campaign` group wins its mission: the end screen's glamour
+picture must cover the frame in its own palette and, five seconds on, show
+"Click to continue." in COMIX, centred, its pen row 20 rows above the
+bottom edge, with nothing else changed. `native-navigation-zoom-effects` runs the zoom group with weapon
 lighting, nanolathe lighting, wreck glow and heat distortion at 100%. A
 named preferences file otherwise reads those four effects as 0%, so the
 other navigation checks do not draw them. `native-single-player-offers`
@@ -2311,6 +2314,26 @@ palette, steps a blinking lamp through its turns and reads lamps back from
 a picture, and `frontend-room-parts-data` draws each over the skirmish
 setup's background from the installed game's art and, with `--frames DIR`,
 writes `room-parts.png`.
+`native-world-shots` (`tools/check_native_world_shots.py`) plays one
+headless brain match four times: without `--world-shots`, with a folder and
+a spacing, at scale 8 with a match export, and for one tick. The pictures
+and the index must be the ones the options ask for, the report and its
+digest the same every time, the map shown where neither player has looked,
+and what the second player built drawn where the export places it. It then
+plays the match for 30000 ticks, long enough for the players to fight,
+without pictures and with one every 500 ticks: the report and the match
+export must be the same.
+`app-world-shots` checks the scale a small, a large and an over-large map
+is pictured at, the reduction of map pixels, and the names and index lines.
+`native-brain-sides` (`tools/check_native_brain_sides.py`) plays one
+headless brain match with a match export: without `--brain-sides`, with
+`0,1`, which must print the same report and write the same export, with
+`1,0`, where each seat must start with the other's units, and with `1,1`.
+The report and the export's header must name the sides played. Side 2 of a
+game with two sides must be refused with status 1, in the same English
+words under a German interface. Under the seven sides of
+the `limits-fixture` mod `ridge-sides`, a seat plays the third side and
+side 7 is refused. `app-brain-match` checks the option's two numbers.
 `native-replay-loadout` starts the game with
 `--check-replay-loadout`
 and two installed mutators. It refuses a loadout that cannot be read or
