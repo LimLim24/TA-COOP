@@ -8,11 +8,27 @@ What it does:
 - claims metal straight away. An extractor only ever goes on a deposit, one
   cell to the side at most, and nothing else is built on a deposit it could
   still use. On metal worlds extractors go round the base;
-- builds guns from the first factory on, out of a small share of the metal it
-  makes (8% on Hard) and more where it is shot at. They stand by the base, the
-  factories and the outlying extractors, on the enemy's side. About one in four
-  is a missile tower, more once the enemy has aircraft;
-- keeps streets and factory exits clear so its own base never walls it in;
+- opens with extractor, power, factory, power, power, extractor, since energy is
+  what runs out first. The commander then helps the factory with the first
+  builders. Rich deposits are claimed before poor ones;
+- opens differently when the match starts with 2500 or more of each resource:
+  factories first, more builders, and power early enough to run them all;
+- builds no guns until it makes 12 metal a second (8 on Easy), unless it is
+  shot at or started rich. Then a front line goes up first, a missile tower and
+  a light laser at each of three places ahead of the base. Further guns stand by
+  the factories and the outlying extractors. They are paid for out of a small
+  share of the metal it makes (8% on Hard) and more where it is shot at;
+- keeps a few soldiers home once the first wave has left, walking up and down
+  the front line (up to 6 on Hard);
+- makes two front line units for each one that shoots from behind them, and
+  sends those off a little later. A few watch the sky;
+- on Medium and Hard, builds an aircraft factory once the economy carries it.
+  Bombers go out three or more together, at what the enemy has least cover over
+  and at what soldiers cannot reach. Fighters meet enemy aircraft;
+- stops adding buildings when most of the unit limit is used, so that there is
+  room for soldiers;
+- keeps streets and factory exits clear so its own base never walls it in,
+  and puts nothing but extractors where the way through is narrow;
 - adds factories whenever metal is piling up, and power to match;
 - builds metal converters from spare energy only. When stored energy falls under
   60% and is still falling it switches them off, the least efficient first; under
@@ -23,10 +39,11 @@ What it does:
 - checks that a factory's door opens onto clear ground, clears blocked doorways
   and replaces a factory that stays blocked;
 - holds new units at a rally point and sends them in waves that grow;
+- goes for what shoots before what does not, but only close by;
 - gives up on a target its soldiers cannot get at and sends them after another;
   ground units do not chase aircraft;
 - keeps its commander near home, and backs it away from the other commander;
-- builds aircraft and hovercraft when the enemy cannot be walked to.
+- makes aircraft and hovercraft its whole army when the enemy cannot be walked to.
 
 It reads unit records by what they do, never by name, so it plays ARM, CORE
 and mods alike. It sees the whole map, as the built-in player does.
