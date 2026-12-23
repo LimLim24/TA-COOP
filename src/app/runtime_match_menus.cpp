@@ -4493,8 +4493,14 @@ void Runtime::place_preferences_rows(renderer::Surface& hud) {
             } else if (
                 bar.width == hud.width && bar.height == hud.height && bar.rgb.size() >= to + 3U
             ) {
+                // The panel's picture lies over the bar's in these columns:
+                // the bar's own art is taken from beside the panel.
+                const bool beside = static_cast<uint32_t>(column + rows.width) < hud.width;
                 std::copy_n(
-                    bar.rgb.begin() + static_cast<std::ptrdiff_t>(to),
+                    bar.rgb.begin() +
+                        static_cast<std::ptrdiff_t>(
+                            to + (beside ? static_cast<std::size_t>(rows.width) * 3U : 0U)
+                        ),
                     3,
                     hud.rgb.begin() + static_cast<std::ptrdiff_t>(to)
                 );

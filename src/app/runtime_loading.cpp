@@ -12,6 +12,7 @@
 #include "oa/sim/selection.hpp"
 #include "oa/data/defs/palette.hpp"
 #include "oa/ui/frontend_renderer/gadget_draw.hpp"
+#include "oa/ui/frontend_renderer/large_widgets.hpp"
 #include "oa/present/blit.hpp"
 #include "oa/present/colour_vision/colour_vision.hpp"
 #include "oa/present/palette_tables.hpp"
@@ -25,6 +26,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace oa::app {
 namespace {
@@ -119,6 +122,13 @@ void Runtime::ensure_loading_screen() {
             loading_background_ = {};
             std::cerr << "loadgame2bg unavailable: " << oa::present::pcx_status_text(status)
                       << '\n';
+        } else if (large_art_scale_ != 0) {
+            // In the game's palette as it is read, whose colours no setting
+            // changes, so that its larger picture is found by them.
+            loading_background_rgb_ = oa::present::to_rgb(
+                loading_background_.surface,
+                oa::present::palette_from_bytes(load_active_palette(assets_))
+            );
         }
     } catch (const std::exception& error) {
         std::cerr << "loadgame2bg unavailable: " << error.what() << '\n';
@@ -213,8 +223,117 @@ constexpr int32_t kLoadLabelX = 0x5a;
 constexpr int32_t kLoadChipLeft = 0xcd;
 constexpr int32_t kLoadChipHeight = 0x14;
 constexpr uint8_t kLoadFlashStep = 2;
+// The rows' words lie in these columns, between the picture's left edge and
+// the lamps, and this many rows down from the row's top.
+constexpr int32_t kLoadLabelWidth = kLoadChipLeft - kLoadLabelX;
+constexpr int32_t kLoadLabelRows = 24;
+constexpr std::array<int32_t, 6> kLoadRowTops{0x87, 0xb1, 0xda, 0x106, 0x130, 0x15b};
+// LIGHTBAR's size, which the larger lamps keep.
+constexpr uint32_t kLoadLampsWidth = 351;
+constexpr uint32_t kLoadLampsHeight = 21;
+
+/// Returns what drawing changed in a part of a surface, as lettering.
+///
+/// @param before the part's pixels before, row by row
+/// @param target the surface drawn on
+/// @param left the part's left column
+/// @param top the part's top row
+/// @param palette the surface's colours
+/// @return the lettering; its pixels are clear where nothing changed
+renderer::DrawOp drawn_words(
+    const std::vector<uint8_t>& before,
+    const oa::Surface& target,
+    int32_t left,
+    int32_t top,
+    const oa::PaletteBytes& palette
+) {
+    renderer::DrawOp op;
+    op.kind = renderer::DrawKind::text;
+    op.x = left;
+    op.y = top;
+    op.width = static_cast<uint32_t>(kLoadLabelWidth);
+    op.height = static_cast<uint32_t>(kLoadLabelRows);
+    op.pixels.assign(static_cast<std::size_t>(op.width) * op.height * 4U, 0);
+    for (std::size_t at = 0; at < before.size(); ++at) {
+        const auto column = static_cast<int32_t>(at % op.width);
+        const auto row = static_cast<int32_t>(at / op.width);
+        const uint8_t index =
+            target.pixels[static_cast<std::ptrdiff_t>(top + row) * target.pitch + left + column];
+        if (index == before[at])
+            continue;
+        const uint8_t* colour = palette.data() + static_cast<std::size_t>(index) * 4U;
+        std::copy_n(colour, 3, op.pixels.data() + at * 4U);
+        op.pixels[at * 4U + 3U] = 255;
+    }
+    return op;
+}
+
+/// Returns a part of a surface, row by row.
+std::vector<uint8_t> part_of(const oa::Surface& target, int32_t left, int32_t top) {
+    std::vector<uint8_t> part;
+    part.reserve(static_cast<std::size_t>(kLoadLabelWidth) * kLoadLabelRows);
+    for (int32_t row = 0; row < kLoadLabelRows; ++row) {
+        const uint8_t* from =
+            target.pixels + static_cast<std::ptrdiff_t>(top + row) * target.pitch + left;
+        part.insert(part.end(), from, from + kLoadLabelWidth);
+    }
+    return part;
+}
 
 } // namespace
+
+void Runtime::draw_large_loading_screen(const std::vector<renderer::DrawOp>& lettering) {
+    const auto& picture = loading_background_.surface;
+    if (large_art_scale_ == 0 || !gamma_identity_ || picture.pixels == nullptr ||
+        picture.width != kCanvasWidth || picture.height != kCanvasHeight ||
+        loading_background_rgb_.empty())
+        return;
+    renderer::DrawList list;
+    list.width = static_cast<uint32_t>(kCanvasWidth);
+    list.height = static_cast<uint32_t>(kCanvasHeight);
+    renderer::DrawOp background;
+    background.kind = renderer::DrawKind::picture;
+    background.width = list.width;
+    background.height = list.height;
+    background.pixels = loading_background_rgb_;
+    if (large_art_of(background) == nullptr)
+        return;
+    list.ops.push_back(std::move(background));
+    std::vector<renderer::LargeArt> lamps;
+    for (std::size_t row = 0; row < kLoadRowTops.size(); ++row) {
+        const auto percent = static_cast<uint32_t>(load_progress_[row]);
+        const uint8_t index = ui_colors_[percent >= 100 ? kLoadChipDoneColor : kLoadChipBusyColor];
+        const uint8_t* colour = loading_palette_.data() + static_cast<std::size_t>(index) * 4U;
+        lamps.push_back(
+            renderer::lamp_row(
+                kLoadLampsWidth * large_art_scale_,
+                kLoadLampsHeight * large_art_scale_,
+                percent,
+                {colour[0], colour[1], colour[2]}
+            )
+        );
+        renderer::DrawOp place;
+        place.kind = renderer::DrawKind::picture;
+        place.x = kLoadChipLeft;
+        place.y = kLoadRowTops[row];
+        place.width = kLoadLampsWidth;
+        place.height = kLoadLampsHeight;
+        place.pixels.assign(static_cast<std::size_t>(place.width) * place.height * 3U, 0);
+        list.ops.push_back(std::move(place));
+    }
+    list.ops.insert(list.ops.end(), lettering.begin(), lettering.end());
+    renderer::replay_large(
+        list,
+        large_art_scale_,
+        [&](const renderer::DrawOp& op) -> const renderer::LargeArt* {
+            const auto at = static_cast<std::size_t>(&op - list.ops.data());
+            if (at >= 1 && at <= lamps.size())
+                return &lamps[at - 1];
+            return large_art_of(op);
+        },
+        loading_large_frame_
+    );
+}
 
 void Runtime::draw_loading_screen() {
     namespace present = oa::present;
@@ -228,7 +347,12 @@ void Runtime::draw_loading_screen() {
     static constexpr std::array<const char*, 6> labels{
         "Textures", "Terrain", "Units", "Animation", "3D Data", "Explosions"
     };
-    static constexpr std::array<int32_t, 6> bar_y{0x87, 0xb1, 0xda, 0x106, 0x130, 0x15b};
+    static_assert(labels.size() == kLoadRowTops.size());
+    constexpr auto& bar_y = kLoadRowTops;
+    std::vector<renderer::DrawOp> lettering;
+    // Room for the words' part on the surface, which is the game's 640 by 480.
+    const bool noted =
+        large_art_scale_ != 0 && target.width >= kCanvasWidth && target.height >= kCanvasHeight;
     for (std::size_t i = 0; i < labels.size(); ++i) {
         if (loading_flash_[i] > 1)
             loading_flash_[i] = static_cast<uint8_t>(loading_flash_[i] - kLoadFlashStep);
@@ -243,6 +367,8 @@ void Runtime::draw_loading_screen() {
         // in the modern fonts, as with them off. The label is in the game's
         // language, as gamedata\translate.tdf gives it.
         const char* translated = game_translation(labels[i]);
+        const std::vector<uint8_t> before =
+            noted ? part_of(target, kLoadLabelX, bar_y[i]) : std::vector<uint8_t>{};
         renderer::draw_gadget_text(
             &target,
             font,
@@ -253,6 +379,10 @@ void Runtime::draw_loading_screen() {
             loading_flash_[i],
             false
         );
+        if (noted)
+            lettering.push_back(
+                drawn_words(before, target, kLoadLabelX, bar_y[i], loading_palette_)
+            );
         const oa::Rect32 chip{
             kLoadChipLeft, bar_y[i], kLoadChipLeft + (percent * 7) / 2, bar_y[i] + kLoadChipHeight
         };
@@ -265,9 +395,20 @@ void Runtime::draw_loading_screen() {
             present::draw_sprite(&target, loading_lightbar_, kLoadChipLeft, bar_y[i]);
         }
     }
+    // What an extension draws on the screen has no larger form: a frame it
+    // draws on is shown as drawn.
+    const auto rows_of = [&target] {
+        return std::vector<uint8_t>(
+            target.pixels, target.pixels + static_cast<std::ptrdiff_t>(target.pitch) * target.height
+        );
+    };
+    const std::vector<uint8_t> own = noted ? rows_of() : std::vector<uint8_t>{};
     call_hook_or_report<&Extension::draw_loading>(
         extension_, hook_error_report(), *this, target, font
     );
+    loading_large_frame_ = {};
+    if (noted && own == rows_of())
+        draw_large_loading_screen(lettering);
     present::unlock_display_surface();
     show_display_frame();
 }

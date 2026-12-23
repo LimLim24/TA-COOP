@@ -3,7 +3,8 @@
 
 add_library(oa-ui-frontend-renderer src/frontend_renderer.cpp src/gadget_draw.cpp src/scroll_bars.cpp
   src/artless.cpp src/panel_shade.cpp src/game_text.cpp src/room_parts.cpp
-  src/large_frame.cpp)
+  src/large_frame.cpp
+  src/large_widgets.cpp)
 add_library(oa::ui::frontend_renderer ALIAS oa-ui-frontend-renderer)
 target_include_directories(oa-ui-frontend-renderer PUBLIC include)
 target_link_libraries(oa-ui-frontend-renderer PUBLIC

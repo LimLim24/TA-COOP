@@ -6,6 +6,7 @@
 // of two frames compared, all with made-up pictures.
 
 #include "oa/ui/frontend_renderer/large_frame.hpp"
+#include "oa/ui/frontend_renderer/large_widgets.hpp"
 
 #include "oa/formats/png.hpp"
 
@@ -561,6 +562,91 @@ void glows_light_what_is_under_them() {
     expect(frame.rgb[0] == 177 && frame.rgb[6] == 100, "larger, what is under it is lit");
 }
 
+/// Returns a shown slider of 100 columns with an arrow at each end.
+oa::ui::gui_input::ScrollBar lying_slider() {
+    oa::ui::gui_input::ScrollBar bar;
+    bar.rect.x = 20;
+    bar.rect.y = 10;
+    bar.rect.width = 100;
+    bar.rect.height = 16;
+    bar.back_arrow.x = 10;
+    bar.back_arrow.y = 10;
+    bar.back_arrow.width = 9;
+    bar.back_arrow.height = 16;
+    bar.forward_arrow = bar.back_arrow;
+    bar.forward_arrow.x = 121;
+    bar.active = true;
+    bar.knob = 40;
+    return bar;
+}
+
+void sliders_are_drawn_larger() {
+    renderer::Surface shown;
+    shown.width = 140;
+    shown.height = 40;
+    shown.rgb.assign(static_cast<std::size_t>(shown.width) * shown.height * 3U, 7);
+    auto bar = lying_slider();
+    const auto slider = renderer::large_slider(shown, bar, 2);
+    expect(slider.has_value(), "a slider on its side is drawn");
+    if (!slider)
+        return;
+    expect(
+        slider->op.x == 10 && slider->op.width == 120 && slider->op.height == 16, "with its arrows"
+    );
+    expect(
+        slider->art.width == 240 && slider->art.height == 32 &&
+            slider->art.pixels.size() == std::size_t{240} * 32 * 4,
+        "twice as large"
+    );
+    const auto pixel = [&](uint32_t x, uint32_t y) {
+        return slider->art.pixels.data() + (static_cast<std::size_t>(y) * 240U + x) * 4U;
+    };
+    expect(pixel(0, 0)[3] == 0, "the corner beside an arrow is clear");
+    const uint8_t* arrow = pixel(12, 16);
+    expect(arrow[3] == 255 && arrow[1] > arrow[0] + 40, "an arrow is green");
+    // The knob's left edge is 3 columns past its position in the bar.
+    expect(pixel((20 - 10 + 43) * 2 + 1, 8)[0] > 180, "the knob is where the game puts it");
+    bar.active = false;
+    expect(!renderer::large_slider(shown, bar, 2), "a hidden slider is not drawn");
+    bar = lying_slider();
+    std::swap(bar.rect.width, bar.rect.height);
+    expect(!renderer::large_slider(shown, bar, 2), "nor an upright bar");
+    bar = lying_slider();
+    bar.forward_arrow.x = 135;
+    expect(!renderer::large_slider(shown, bar, 2), "nor one that leaves the frame");
+}
+
+void lamps_light_from_the_left() {
+    const auto lit = [](uint32_t percent) {
+        const renderer::LargeArt row = renderer::lamp_row(702, 42, percent, {20, 200, 20});
+        std::size_t green = 0;
+        const std::size_t line = std::size_t{21} * 702 * 3;
+        for (std::size_t x = 0; x < 702 && line + x * 3 + 2 < row.pixels.size(); ++x)
+            green += row.pixels[line + x * 3 + 1] > 100 && row.pixels[line + x * 3] < 100 ? 1U : 0U;
+        return green;
+    };
+    expect(lit(0) == 0, "no lamp is lit at the start");
+    expect(lit(50) > 0 && lit(100) >= lit(50) * 2 - 28, "half of them half way");
+    expect(renderer::lamp_row(10, 10, 50, {1, 2, 3}).pixels.empty(), "too small a row is none");
+}
+
+void side_plates_face_the_menu() {
+    renderer::LargeArt plate;
+    plate.width = 8;
+    plate.height = 4;
+    plate.channels = 3;
+    plate.pixels.assign(std::size_t{8} * 4 * 3, 100);
+    const renderer::LargeArt sides = renderer::side_plates(plate, 60, 9);
+    expect(sides.width == 120 && sides.height == 9, "both sides, one after the other");
+    bool alike = true;
+    for (std::size_t out = 0; out < 60; ++out)
+        alike = alike && sides.pixels[(59 - out) * 3] == sides.pixels[(60 + out) * 3];
+    expect(alike, "the right side mirrors the left");
+    expect(sides.pixels[59 * 3] < 20, "a joint lies against the menu");
+    expect(sides.pixels[0] < sides.pixels[30 * 3], "they darken outwards");
+    expect(renderer::side_plates({}, 60, 9).pixels.empty(), "no plate gives no sides");
+}
+
 } // namespace
 
 int main() {
@@ -576,5 +662,8 @@ int main() {
     lettering_keeps_its_gaps();
     grey_buttons_become_steel();
     glows_light_what_is_under_them();
+    sliders_are_drawn_larger();
+    lamps_light_from_the_left();
+    side_plates_face_the_menu();
     return failures == 0 ? 0 : 1;
 }

@@ -2791,6 +2791,8 @@ void Runtime::rebuild_surface() {
             0,
             0
         );
+        if (large_art_scale_ != 0 && menu_drawing_noted_)
+            note_large_sliders(surface_, *scrolls, menu_drawing_);
     }
     if (screen_ == Screen::main_menu) {
         if (menu_sparks_.dest.empty())

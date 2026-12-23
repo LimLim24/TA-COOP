@@ -704,6 +704,8 @@ def _enlarged(width, height, pixels, times):
 # frame"), and where an archive holds them.
 PAGE_LARGER = 4
 LARGER_INSIDE = "bitmaps/large/"
+# The armour plate among the larger pictures, which fills the page beside the menu.
+PLATE = "000000000000be2e.png"
 
 
 def art_key(kind, width, height, pixels):
@@ -791,7 +793,8 @@ def page_art(folder, larger=()):
     game's art. Where they hold the main menu's and the three button faces',
     the page is drawn PAGE_LARGER times finer: menu.png is the larger menu,
     button0.png, button1.png and button2.png the larger faces (raised,
-    pressed, greyed), the fonts are made larger here, and look.json's
+    pressed, greyed), plate.png the armour beside the menu where they hold
+    it (look.json's "plate" says so), the fonts are made larger here, and look.json's
     "scale" says so. slot.png and buttons.png stay as they are, for a page
     that knows no scale.
     """
@@ -844,6 +847,10 @@ def page_art(folder, larger=()):
         extra = {}
         if large:
             extra = {f"button{face}.png": large[face_names[face]] for face in range(3)}
+            plate = _larger_pictures(larger, [PLATE])
+            places["plate"] = plate is not None
+            if plate:
+                extra["plate.png"] = plate[PLATE]
         return {
             **extra,
             "menu.png": (

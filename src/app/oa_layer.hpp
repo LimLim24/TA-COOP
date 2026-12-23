@@ -1007,6 +1007,14 @@ class OaLayer {
     /// @return true while a screen shows there
     [[nodiscard]] bool shows(bool match) const;
 
+    /// Tells whether the in-game OA Settings button is held down with the
+    /// pointer on it.
+    ///
+    /// @return true while it is
+    [[nodiscard]] bool match_button_held() const noexcept {
+        return button_pressed_ && button_hovered_;
+    }
+
     /// Tells whether a modal screen shows on the front end or in a match, so
     /// that nothing under the layer sees input.
     ///

@@ -240,7 +240,7 @@ void Runtime::library_entry_action(library::Action action, const library::EntryI
             // The refusal is told over the Library, under the Switch Mod
             // question's title, until OK.
             QuestionScreen::Host told;
-            told.tick = [this] { return screen_ != Screen::main_menu; };
+            told.tick = [this] { return !front_menu_shown(); };
             layer.push(
                 std::make_unique<QuestionScreen>(
                     layer,
@@ -283,7 +283,7 @@ void Runtime::library_entry_action(library::Action action, const library::EntryI
             }
             return true;
         };
-        answers.tick = [this] { return screen_ != Screen::main_menu; };
+        answers.tick = [this] { return !front_menu_shown(); };
         layer.push(
             std::make_unique<QuestionScreen>(layer, Screen::main_menu, std::move(asked), answers)
         );
@@ -334,7 +334,7 @@ void Runtime::library_entry_action(library::Action action, const library::EntryI
         return true;
     };
     // It goes with the main menu, as the Library does.
-    answers.tick = [this] { return screen_ != Screen::main_menu; };
+    answers.tick = [this] { return !front_menu_shown(); };
     layer.push(
         std::make_unique<QuestionScreen>(layer, Screen::main_menu, std::move(asked), answers)
     );
@@ -364,7 +364,7 @@ void Runtime::library_uninstall(const library::EntryId& entry) {
     // A notice over the Library: it goes with the main menu, as the Library does.
     const auto show_notice = [this](oa::ui::kit::Question told) {
         QuestionScreen::Host answers;
-        answers.tick = [this] { return screen_ != Screen::main_menu; };
+        answers.tick = [this] { return !front_menu_shown(); };
         OaLayer& layer = oa_layer();
         layer.push(
             std::make_unique<QuestionScreen>(layer, Screen::main_menu, std::move(told), answers)
@@ -479,7 +479,7 @@ void Runtime::library_uninstall(const library::EntryId& entry) {
         return true;
     };
     // It goes with the main menu, as the Library does.
-    answers.tick = [this] { return screen_ != Screen::main_menu; };
+    answers.tick = [this] { return !front_menu_shown(); };
     OaLayer& layer = oa_layer();
     layer.push(
         std::make_unique<QuestionScreen>(layer, Screen::main_menu, std::move(asked), answers)
@@ -525,7 +525,7 @@ void Runtime::ask_before_updates(
     };
     // It goes with the main menu, as the Library and the settings it asks
     // over do.
-    answers.tick = [this] { return screen_ != Screen::main_menu; };
+    answers.tick = [this] { return !front_menu_shown(); };
     OaLayer& layer = oa_layer();
     layer.push(std::make_unique<QuestionScreen>(layer, Screen::main_menu, question, answers));
 }

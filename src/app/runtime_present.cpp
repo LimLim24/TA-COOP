@@ -25,6 +25,7 @@
 #include "oa/platform/machine.hpp"
 #include "oa/present/world_renderer/world_camera.hpp"
 #include "oa/ui/frontend_dialogs.hpp"
+#include "oa/ui/frontend_renderer/large_widgets.hpp"
 #include "oa/ui/hud/shape_cues.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -1783,6 +1784,7 @@ void Runtime::present_front_end() {
     }
     if (!drawn)
         draw_frame(sdl_.renderer, frontend_texture_, standard_mode);
+    present_menu_sides(wanted);
     // A menu's larger frame goes over the scaled picture where the frame is
     // the menu's noted drawing and nothing else, and under the icons, the
     // cursor and the screens. Its pixels are not passed through the display
@@ -1864,6 +1866,14 @@ void Runtime::release_large_frame_texture() noexcept {
         SDL_DestroyTexture(large_frame_texture_);
     large_frame_texture_ = nullptr;
     large_frame_texture_mark_.reset();
+    if (menu_sides_texture_ != nullptr)
+        SDL_DestroyTexture(menu_sides_texture_);
+    menu_sides_texture_ = nullptr;
+    menu_sides_width_ = 0;
+    menu_sides_height_ = 0;
+    if (loading_large_texture_ != nullptr)
+        SDL_DestroyTexture(loading_large_texture_);
+    loading_large_texture_ = nullptr;
     release_hud_large_texture();
 }
 
@@ -2181,7 +2191,10 @@ remaster_unit_portrait(const renderer::DrawOp& op, uint32_t scale) {
 // Main-Menu-style dark armor plate texture when present, smoothly upscaling
 // PANELTOP's METAL/ENERGY/+/- badges over the dark plate.
 [[nodiscard]] std::optional<renderer::LargeArt> remaster_hud_bezel(
-    const renderer::DrawOp& op, uint32_t scale, const renderer::LargeArt* bezel_tex
+    const renderer::DrawOp& op,
+    uint32_t scale,
+    const renderer::LargeArt* bezel_tex,
+    const oa::ui::display_layout::Rect& panel
 ) {
     if (op.kind != renderer::DrawKind::picture || op.x != 0 || op.y != 0 || op.width < 640 ||
         op.height < 480 || scale < 2 ||
@@ -2245,6 +2258,48 @@ remaster_unit_portrait(const renderer::DrawOp& op, uint32_t scale) {
         sb = bilerp(2);
     };
 
+    // The open Options page beside the column: the same armour, raised, with
+    // a lit edge.
+    const int64_t times = scale;
+    const int64_t panel_x0 = panel.x * times;
+    const int64_t panel_x1 = (int64_t{panel.x} + panel.width) * times;
+    const int64_t panel_y0 = panel.y * times;
+    const int64_t panel_y1 = (int64_t{panel.y} + panel.height) * times;
+    const auto panel_pixel = [&](uint32_t x, uint32_t y, uint8_t* out) {
+        const int64_t edge = std::min(
+            {int64_t{x} - panel_x0, panel_x1 - 1 - x, int64_t{y} - panel_y0, panel_y1 - 1 - y}
+        );
+        const bool lit = int64_t{x} - panel_x0 == edge || int64_t{y} - panel_y0 == edge;
+        double r = 34.0;
+        double g = 38.0;
+        double b = 44.0;
+        if (has_bezel)
+            sample_bezel(x + 90U, y + 60U, r, g, b);
+        r = r * 1.12 + 3.0;
+        g = g * 1.12 + 3.0;
+        b = b * 1.12 + 3.0;
+        if (edge == 0) {
+            r = 8.0;
+            g = 9.0;
+            b = 11.0;
+        } else if (edge <= 2) {
+            r = lit ? 104.0 : 38.0;
+            g = lit ? 111.0 : 42.0;
+            b = lit ? 119.0 : 47.0;
+        } else if (edge <= 6) {
+            r = 58.0;
+            g = 63.0;
+            b = 69.0;
+        } else if (edge <= 8) {
+            r = lit ? 18.0 : 82.0;
+            g = lit ? 20.0 : 88.0;
+            b = lit ? 23.0 : 95.0;
+        }
+        out[0] = clamp_channel(r);
+        out[1] = clamp_channel(g);
+        out[2] = clamp_channel(b);
+    };
+
     const double inv_scale = 1.0 / static_cast<double>(scale);
     for (uint32_t y = 0; y < dh; ++y) {
         const bool in_top = (y < top_h);
@@ -2253,6 +2308,10 @@ remaster_unit_portrait(const renderer::DrawOp& op, uint32_t scale) {
 
         for (uint32_t x = 0; x < dw; ++x) {
             const bool in_side = (x < side_w);
+            if (x >= panel_x0 && x < panel_x1 && y >= panel_y0 && y < panel_y1) {
+                panel_pixel(x, y, art.pixels.data() + (static_cast<std::size_t>(y) * dw + x) * 3U);
+                continue;
+            }
             if (!in_side && !in_top && !in_bot)
                 continue;
 
@@ -2415,7 +2474,10 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
     if (!art && large_art_scale_ >= 2) {
         if (screen_ == Screen::match && op.kind == renderer::DrawKind::picture)
             art = remaster_hud_bezel(
-                op, large_art_scale_, hud_bezel_art_ ? &*hud_bezel_art_ : nullptr
+                op,
+                large_art_scale_,
+                hud_bezel_art_ ? &*hud_bezel_art_ : nullptr,
+                preferences_panel_rows()
             );
         else if (op.kind == renderer::DrawKind::text)
             art = remaster_menu_text(op, large_art_scale_);
@@ -2677,6 +2739,7 @@ void Runtime::present_hud_large_frame() {
             SDL_RenderTexture(sdl_.renderer, hud_large_texture_, &from, &to);
         }
     }
+    present_large_preferences();
 
     // Continue the left sidebar's Main-Menu-style dark armor plate seamlessly
     // down to the bottom of the screen with zero horizontal break below the
@@ -3395,6 +3458,140 @@ void Runtime::present_large_frame(const SDL_FRect& picture) {
     draw_spark_layer(1.25F, sr, sg, sb, 56);
     draw_spark_layer(0.55F, sr, sg, sb, 148);
     draw_spark_layer(0.0F, bright(sr), bright(sg), bright(sb), 255);
+}
+
+void Runtime::present_menu_sides(const SDL_FRect& picture, uint8_t light) {
+    if (large_art_scale_ == 0 || !hud_bezel_art_ || sdl_.renderer == nullptr || !gamma_identity_)
+        return;
+    int output_w = 0;
+    int output_h = 0;
+    if (!SDL_GetRenderOutputSize(sdl_.renderer, &output_w, &output_h))
+        return;
+    const int width = static_cast<int>(std::ceil(picture.x));
+    const int height = static_cast<int>(std::ceil(picture.h));
+    // A few columns are left black, as is a window taller than the menu.
+    constexpr int least_width = 32;
+    if (width < least_width || height <= 0 || width > output_w || height > output_h + 1)
+        return;
+    if (menu_sides_texture_ == nullptr || menu_sides_width_ != width ||
+        menu_sides_height_ != height) {
+        if (menu_sides_texture_ != nullptr)
+            SDL_DestroyTexture(menu_sides_texture_);
+        menu_sides_texture_ = nullptr;
+        const renderer::LargeArt plates = renderer::side_plates(
+            *hud_bezel_art_, static_cast<uint32_t>(width), static_cast<uint32_t>(height)
+        );
+        if (plates.pixels.empty())
+            return;
+        menu_sides_texture_ = SDL_CreateTexture(
+            sdl_.renderer,
+            SDL_PIXELFORMAT_RGB24,
+            SDL_TEXTUREACCESS_STATIC,
+            static_cast<int>(plates.width),
+            height
+        );
+        if (menu_sides_texture_ == nullptr)
+            return;
+        if (!SDL_SetTextureScaleMode(menu_sides_texture_, SDL_SCALEMODE_NEAREST) ||
+            !SDL_SetTextureBlendMode(menu_sides_texture_, SDL_BLENDMODE_NONE) ||
+            !SDL_UpdateTexture(
+                menu_sides_texture_,
+                nullptr,
+                plates.pixels.data(),
+                static_cast<int>(plates.width) * 3
+            )) {
+            SDL_DestroyTexture(menu_sides_texture_);
+            menu_sides_texture_ = nullptr;
+            return;
+        }
+        menu_sides_width_ = width;
+        menu_sides_height_ = height;
+    }
+    const RenderState kept(sdl_.renderer);
+    kept.use_window_pixels();
+    const auto side = static_cast<float>(width);
+    const auto tall = static_cast<float>(height);
+    const SDL_FRect left_from{0.0F, 0.0F, side, tall};
+    const SDL_FRect right_from{side, 0.0F, side, tall};
+    const SDL_FRect left_to{std::round(picture.x) - side, std::round(picture.y), side, tall};
+    const SDL_FRect right_to{std::round(picture.x + picture.w), std::round(picture.y), side, tall};
+    std::ignore = SDL_SetTextureColorMod(menu_sides_texture_, light, light, light);
+    SDL_RenderTexture(sdl_.renderer, menu_sides_texture_, &left_from, &left_to);
+    SDL_RenderTexture(sdl_.renderer, menu_sides_texture_, &right_from, &right_to);
+}
+
+void Runtime::note_large_sliders(
+    const renderer::Surface& frame, const renderer::LayoutScrolls& scrolls, renderer::DrawList& list
+) {
+    for (const auto& entry : scrolls.bars) {
+        auto slider = renderer::large_slider(frame, entry.bar, large_art_scale_);
+        if (!slider)
+            continue;
+        const uint64_t key = renderer::art_key(slider->op);
+        list.ops.push_back(std::move(slider->op));
+        const std::size_t bytes = slider->art.pixels.size();
+        if (large_art_.try_emplace(key, std::move(slider->art)).second)
+            large_art_bytes_ += bytes;
+    }
+}
+
+void Runtime::present_large_preferences() {
+    const auto rows = preferences_panel_rows();
+    if (rows.width <= 0 || rows.height <= 0 || hud_large_texture_ == nullptr ||
+        match_layout_.scale <= 0.0)
+        return;
+    // The page is compared where it is drawn whole: in its own copy when the
+    // bottom bar sits apart from the chrome (place_preferences_rows).
+    const renderer::Surface& shown =
+        preferences_hud_.rgb.empty() ? match_hud_cpu_ : preferences_hud_;
+    renderer::SameTiles same;
+    renderer::same_tiles(hud_large_check_, shown, std::nullopt, same);
+    const auto times = static_cast<float>(large_art_scale_);
+    const auto scaled = [this](uint32_t value) {
+        return static_cast<float>(std::lround(static_cast<double>(value) * match_layout_.scale));
+    };
+    const auto left = static_cast<uint32_t>(rows.x);
+    const auto top = static_cast<uint32_t>(rows.y);
+    const uint32_t right = left + static_cast<uint32_t>(rows.width);
+    const uint32_t bottom = std::min(top + static_cast<uint32_t>(rows.height), shown.height);
+    const auto bar_top = static_cast<float>(match_layout_.bottom_bar_y());
+    for (const renderer::SameRun& run : same.runs) {
+        const uint32_t x0 = std::max(run.x, left);
+        const uint32_t y0 = std::max(run.y, top);
+        const uint32_t x1 = std::min(run.x + run.width, right);
+        const uint32_t y1 = std::min(run.y + renderer::large_frame_tile, bottom);
+        if (x1 <= x0 || y1 <= y0 || scaled(y0) >= bar_top)
+            continue;
+        const SDL_FRect from{
+            static_cast<float>(x0) * times,
+            static_cast<float>(y0) * times,
+            static_cast<float>(x1 - x0) * times,
+            static_cast<float>(y1 - y0) * times
+        };
+        const SDL_FRect to{
+            scaled(x0), scaled(y0), scaled(x1) - scaled(x0), scaled(y1) - scaled(y0)
+        };
+        SDL_RenderTexture(sdl_.renderer, hud_large_texture_, &from, &to);
+    }
+    // Where the bottom bar sits apart, its columns under the page show the
+    // bar's own plate, taken from beside the page.
+    if (preferences_hud_.rgb.empty() ||
+        right + static_cast<uint32_t>(rows.width) > hud_drawing_.width)
+        return;
+    constexpr auto band = static_cast<float>(oa::ui::display_layout::kSourceBottomBarY);
+    const SDL_FRect from{
+        static_cast<float>(right) * times,
+        band * times,
+        static_cast<float>(rows.width) * times,
+        (static_cast<float>(kCanvasHeight) - band) * times
+    };
+    const SDL_FRect to{
+        scaled(left),
+        bar_top,
+        scaled(right) - scaled(left),
+        static_cast<float>(match_layout_.height) - bar_top
+    };
+    SDL_RenderTexture(sdl_.renderer, hud_large_texture_, &from, &to);
 }
 
 [[nodiscard]] oa::ui::gui_input::MenuObject Runtime::input_menu() const {

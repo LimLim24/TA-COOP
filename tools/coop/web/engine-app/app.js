@@ -162,7 +162,20 @@ function keepPicked(fileList) {
       file,
     ])
     .filter(([name]) => name);
-  return keep(entries).then((kept) => kept && refresh());
+  return replaceKept(entries);
+}
+
+// Keeps the files picked in place of the ones kept before, which go only
+// when the pick holds a game of its own. Other archives, such as a map, are
+// added to the ones kept.
+async function replaceKept(entries) {
+  if (entries.some(([name]) => /^totala1\.hpi$/i.test(name))) {
+    $("back").disabled = true;
+    await dropKept();
+  }
+  const kept = await keep(entries);
+  $("back").disabled = false;
+  return kept && refresh();
 }
 
 // A room started by serve.py --game-dir offers the player's folder itself,
@@ -274,10 +287,21 @@ function askParts(missing, partOf) {
   });
 }
 
-async function forget() {
+async function dropKept() {
   const root = await navigator.storage.getDirectory();
-  await root.removeEntry(STORE_NAME, { recursive: true });
-  await refresh();
+  try {
+    await root.removeEntry(STORE_NAME, { recursive: true });
+  } catch (error) {
+    if (error.name !== "NotFoundError") throw error;
+  }
+}
+
+// Asks for another folder. The files kept stay until one is picked, so Back
+// leaves everything as it was.
+function chooseAnother() {
+  panel("choose");
+  $("backrow").hidden = false;
+  show("Choose another Total Annihilation folder, or go back.");
 }
 
 async function refresh() {
@@ -285,6 +309,7 @@ async function refresh() {
   const archives = files.filter(([name]) => !name.startsWith("music/"));
   if (archives.length === 0) {
     panel("choose");
+    $("backrow").hidden = true;
     show("Choose your Total Annihilation folder to play.");
     return false;
   }
@@ -403,6 +428,26 @@ async function enterFullScreen() {
   } catch (error) {
     note(`page: full screen was not given: ${error}`);
   }
+}
+
+// The game opens its window as a plain one, which its window library asks the
+// page to leave full screen for. The player has just asked for full screen,
+// so what the game asks before the player's next press is not passed on.
+const leaveFullScreen = document.exitFullscreen?.bind(document);
+let gameStarting = false;
+if (leaveFullScreen)
+  document.exitFullscreen = () =>
+    gameStarting ? Promise.resolve() : leaveFullScreen();
+function holdFullScreenAtStart() {
+  gameStarting = true;
+  const press = (event) => {
+    if (window.oaState !== "running" || !event.isTrusted) return;
+    gameStarting = false;
+    for (const type of ["pointerdown", "keydown"])
+      window.removeEventListener(type, press, { capture: true });
+  };
+  for (const type of ["pointerdown", "keydown"])
+    window.addEventListener(type, press, { capture: true });
 }
 
 // The browser drops full screen when Escape is held, when it shows a prompt
@@ -1025,6 +1070,7 @@ async function play() {
   if ($("fullscreen").checked && !params.has("autoplay")) {
     enterFullScreen();
     keepFullScreen();
+    holdFullScreenAtStart();
   }
   window.oaState = "loading";
   mark("play");
@@ -1048,6 +1094,7 @@ async function play() {
     onAbort: (reason) => {
       window.oaState = "aborted";
       note(`page: the game stopped: ${reason}`);
+      gameStarting = false;
       $("start").hidden = false;
       panel(null);
       show(`The game stopped (${reason}). Reload the page to play again.`);
@@ -1055,6 +1102,7 @@ async function play() {
     onExit: (code) => {
       window.oaState = "exited";
       note(`page: the game exited with ${code}`);
+      gameStarting = false;
       if (document.fullscreenElement) document.exitFullscreen();
       $("start").hidden = false;
       panel(null);
@@ -1121,7 +1169,8 @@ $("join").addEventListener("click", () => {
   multiplayer = hosts[0].address;
   play();
 });
-$("forget").addEventListener("click", forget);
+$("forget").addEventListener("click", chooseAnother);
+$("back").addEventListener("click", refresh);
 // The parts left out before are downloaded after all.
 $("rest").addEventListener("click", async () => {
   rememberParts({ campaign: true, music: true });
@@ -1147,6 +1196,66 @@ $("rest").addEventListener("click", async () => {
   window.oaState = "ready";
   if (kept && params.has("autoplay")) play();
 })();
+
+// Fills the window on both sides of the menu's picture (`box`, on the page)
+// with the plate, mirrored outwards from the picture's edges.
+function paintSides(plate, box) {
+  const sides = $("sides");
+  const dense = devicePixelRatio || 1;
+  const width = Math.round(box.left * dense);
+  sides.hidden = width < 32;
+  if (sides.hidden) return;
+  sides.width = Math.round(innerWidth * dense);
+  sides.height = Math.round(innerHeight * dense);
+  const top = Math.round(box.top * dense);
+  const height = Math.round(box.height * dense);
+  const pen = sides.getContext("2d");
+  const right = Math.round(box.right * dense);
+  for (const [edge, outward] of [
+    [width, -1],
+    [right, 1],
+  ]) {
+    pen.save();
+    // x now counts from the picture's edge outwards.
+    pen.setTransform(outward, 0, 0, 1, edge, top);
+    pen.beginPath();
+    pen.rect(0, 0, width, height);
+    pen.clip();
+    for (let row = 0; row * plate.height < height; row++)
+      for (let column = 0; column * plate.width < width; column++) {
+        const flipX = column % 2 ? -1 : 1;
+        const flipY = row % 2 ? -1 : 1;
+        pen.save();
+        pen.translate(
+          (column + (flipX < 0 ? 1 : 0)) * plate.width,
+          (row + (flipY < 0 ? 1 : 0)) * plate.height,
+        );
+        pen.scale(flipX, flipY);
+        pen.drawImage(plate, 0, 0);
+        pen.restore();
+      }
+    const dark = pen.createLinearGradient(0, 0, width, 0);
+    dark.addColorStop(0, "rgba(0,0,0,0.05)");
+    dark.addColorStop(1, "rgba(0,0,0,0.5)");
+    pen.fillStyle = dark;
+    pen.fillRect(0, 0, width, height);
+    const shadow = pen.createLinearGradient(13, 0, 27, 0);
+    shadow.addColorStop(0, "rgba(0,0,0,0.65)");
+    shadow.addColorStop(1, "rgba(0,0,0,0)");
+    pen.fillStyle = shadow;
+    pen.fillRect(13, 0, 14, height);
+    for (const [from, to, colour] of [
+      [0, 2, "#060708"],
+      [2, 4, "#707375"],
+      [4, 11, "#3a3c3e"],
+      [11, 13, "#18191a"],
+    ]) {
+      pen.fillStyle = colour;
+      pen.fillRect(from, 0, to - from, height);
+    }
+    pen.restore();
+  }
+}
 
 // The start page in the game's own menu art, where the host's server offers
 // it (look/…, drawn from the host's game folder by game_look.py): the game's
@@ -1201,6 +1310,17 @@ $("rest").addEventListener("click", async () => {
   pen.imageSmoothingQuality = "high";
   if (scale > 1) look.style.imageRendering = "auto";
   document.body.classList.add("game-look");
+  // The window beside the menu's picture is filled with armour plates, a
+  // steel edge against the picture, as the game fills it beside its menus.
+  if (places.plate) {
+    const plate = new Image();
+    plate.onload = () => {
+      const paint = () => paintSides(plate, look.getBoundingClientRect());
+      addEventListener("resize", paint);
+      paint();
+    };
+    plate.src = "look/plate.png";
+  }
   // Draws a part of a picture, given and placed in the menu's own pixels.
   const stamp = (image, left, top, width, height, x, y) =>
     pen.drawImage(

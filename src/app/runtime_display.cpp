@@ -6,6 +6,7 @@
 #include "oa/app/runtime.hpp"
 #include "oa/app/game_directory.hpp"
 #include "render_run.hpp"
+#include "render_state.hpp"
 #include "oa/base/float_precision.hpp"
 #include "oa/present/palette_tables.hpp"
 #include "oa/present/pcx.hpp"
@@ -177,6 +178,33 @@ void Runtime::present_sink_frame(
     }
 }
 
+void Runtime::present_large_loading_screen() {
+    SDL_FRect picture{};
+    if (large_art_scale_ == 0 || !SDL_GetRenderLogicalPresentationRect(sdl_.renderer, &picture))
+        return;
+    present_menu_sides(picture);
+    const auto width = static_cast<int>(loading_large_frame_.width);
+    const auto height = static_cast<int>(loading_large_frame_.height);
+    if (width <= 0 || height <= 0)
+        return;
+    if (loading_large_texture_ == nullptr) {
+        loading_large_texture_ = SDL_CreateTexture(
+            sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, width, height
+        );
+        if (loading_large_texture_ == nullptr)
+            return;
+        SDL_SetTextureScaleMode(loading_large_texture_, SDL_SCALEMODE_LINEAR);
+        SDL_SetTextureBlendMode(loading_large_texture_, SDL_BLENDMODE_NONE);
+    }
+    if (!SDL_UpdateTexture(
+            loading_large_texture_, nullptr, loading_large_frame_.rgb.data(), width * 3
+        ))
+        return;
+    const RenderState kept(sdl_.renderer);
+    kept.use_window_pixels();
+    SDL_RenderTexture(sdl_.renderer, loading_large_texture_, nullptr, &picture);
+}
+
 void Runtime::present_indexed_frame(
     const uint8_t* pixels, int32_t pitch, int32_t width, int32_t height, const oa::Palette& palette
 ) {
@@ -228,6 +256,8 @@ void Runtime::present_indexed_frame(
     }
     if (!drawn)
         draw_frame(sdl_.renderer, output.texture, standard_mode);
+    if (screen_ == Screen::loading)
+        present_large_loading_screen();
     present_software_cursor(false);
     capture_render_target();
     if (render_fault_due(RenderFaultPoint::present))

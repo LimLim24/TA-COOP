@@ -3552,7 +3552,7 @@ struct Runtime::LibraryScreen final : LayerScreen {
     /// @param view what the screen is placed on
     /// @return its place; empty in a match or off the main menu
     [[nodiscard]] LayerPlacement placement(const LayerView& view) const override {
-        if (view.match || runtime_.screen_ != Screen::main_menu)
+        if (view.match || !runtime_.front_menu_shown())
             return {};
         const kit::Point size = library::window_size(view.frame);
         return centred_placement(view, size.x, size.y);
@@ -3767,7 +3767,7 @@ struct Runtime::LibraryScreen final : LayerScreen {
     /// @return close off the main menu; redraw when the model moved or a
     ///     mark changed; otherwise none
     LayerAnswer tick() override {
-        if (runtime_.screen_ != Screen::main_menu)
+        if (!runtime_.front_menu_shown())
             return LayerAnswer::close;
         bool moved = false;
         if (runtime_.library_) {
@@ -4157,7 +4157,7 @@ struct Runtime::LibraryScreen final : LayerScreen {
             }
             return true;
         };
-        answers.tick = [this] { return runtime_.screen_ != Screen::main_menu; };
+        answers.tick = [this] { return !runtime_.front_menu_shown(); };
         OaLayer& layer = runtime_.oa_layer();
         layer.push(
             std::make_unique<QuestionScreen>(layer, Screen::main_menu, std::move(asked), answers)
@@ -4403,7 +4403,7 @@ struct Runtime::LibraryScreen final : LayerScreen {
             // different stored choice drops it there: then it closes, since
             // its answer would change nothing.
             answers.tick = [&runtime = runtime_, &host] {
-                return runtime.screen_ != Screen::main_menu || !host.model.content.asking;
+                return !runtime.front_menu_shown() || !host.model.content.asking;
             };
             // A question that leaves unanswered, as when the main menu goes or
             // the Library is opened again over it, leaves the draft as CANCEL
@@ -4467,7 +4467,7 @@ struct Runtime::LibraryScreen final : LayerScreen {
                 }
                 return true;
             };
-            answers.tick = [&runtime = runtime_] { return runtime.screen_ != Screen::main_menu; };
+            answers.tick = [&runtime = runtime_] { return !runtime.front_menu_shown(); };
             OaLayer& layer = runtime_.oa_layer();
             layer.push(
                 std::make_unique<QuestionScreen>(layer, Screen::main_menu, std::move(told), answers)
@@ -4522,9 +4522,9 @@ struct Runtime::LibraryScreen final : LayerScreen {
 bool Runtime::library_can_open() {
     // Nothing opens over a message box or a frame a package owns, off the
     // main menu or options screen, or while the saves notice shows.
-    return (screen_ == Screen::main_menu || screen_ == Screen::options) &&
-           !frame_owned_by_package() && oa::ui::frontend_dialogs::dialog_count() == 0 &&
-           !saves_notice_shown() && engine_settings_fonts() != nullptr;
+    return front_menu_shown() && !frame_owned_by_package() &&
+           oa::ui::frontend_dialogs::dialog_count() == 0 && !saves_notice_shown() &&
+           engine_settings_fonts() != nullptr;
 }
 
 void Runtime::open_library(std::optional<library::Tab> tab) {
@@ -4856,8 +4856,8 @@ void Runtime::tick_library() {
         if (!replay_holding_choice)
             reopen_kept_library();
     }
-    // The Library and its dot are the main menu's.
-    if (screen_ != Screen::main_menu)
+    // The Library and its dot are the main menu's and its Options screen's.
+    if (!front_menu_shown())
         return;
     if (host.own_feed) {
         // A catalogue that moved on, or a package the queue installed,

@@ -35,7 +35,8 @@ so Escape, Ctrl+number and Alt+number reach the game (hold Escape to leave
 full screen); untick the box to play in the window. The game's own settings,
 saves and campaign progress are kept in the browser too, so the first-run
 window shows once and a campaign goes on at the next visit. "Use a different
-folder" forgets the kept archives.
+folder" asks for another one; the kept archives go once one is picked, and Back
+leaves them.
 
 The keys are the game's: its menus' hotkeys (S for SINGLE), Ctrl+number to
 make a group and Alt+number to select it, Enter for a chat line, F2 for the

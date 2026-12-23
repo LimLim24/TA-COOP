@@ -1055,7 +1055,7 @@ void Runtime::EngineSettingsState::report_failed_save(Runtime& runtime, const st
     const std::string_view text = oa::data::languages::interface_text(kSaveFailedText);
     if (runtime.screen_ == Screen::match && runtime.match_)
         runtime.post_match_message(text, oa::sim::messages::kind_status);
-    else if (runtime.screen_ == Screen::main_menu)
+    else if (runtime.front_menu_shown())
         runtime.show_frontend_message(
             std::string(text),
             kSaveFailedMessageWidth,
@@ -1384,8 +1384,13 @@ bool Runtime::unicode_chat_on() const {
 }
 
 render_policy::MenuScaling Runtime::menu_scaling() const noexcept {
-    return engine_settings_ ? engine_settings_->current.menu_scaling
-                            : render_policy::MenuScaling::sharp;
+    const auto chosen = engine_settings_ ? engine_settings_->current.menu_scaling
+                                         : render_policy::MenuScaling::sharp;
+    // Whole steps keeps the game's own pixels square. Menus drawn from larger
+    // pictures have none to keep, and it would only make them smaller.
+    return large_art_scale_ != 0 && chosen == render_policy::MenuScaling::whole_steps
+               ? render_policy::MenuScaling::sharp
+               : chosen;
 }
 
 settings::ExplosionFlash Runtime::explosion_flash() const noexcept {
@@ -2276,8 +2281,7 @@ settings::Dialog& Runtime::open_engine_settings_dialog(settings::DialogKind kind
     state.records_host = nullptr;
     // The Game files section is the main menu's: where the platform brings
     // game files in, Manage… runs over the menu, never over a match.
-    const bool game_files =
-        screen_ == Screen::main_menu && game_files_import_offered(game_files_hooks());
+    const bool game_files = front_menu_shown() && game_files_import_offered(game_files_hooks());
     // The slider shows the count the setup has. Zero means the setup is not
     // loaded yet, so the dialog keeps the new-install default and OK writes
     // nothing until the player moves the slider.
@@ -2368,7 +2372,7 @@ settings::Dialog& Runtime::open_engine_settings_dialog(settings::DialogKind kind
     std::ignore = refresh_settings_languages(dialog);
     // On the main menu Language links to the Library, which opens over the
     // dialog; never in a match.
-    dialog.library_link = screen_ == Screen::main_menu;
+    dialog.library_link = front_menu_shown();
     // Developer Mode opens as it was left: its open areas and hacks and its filter.
     if (state.last_developer_list) {
         dialog.developer.areas_open = state.last_developer_list->areas_open;
