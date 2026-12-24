@@ -1,39 +1,67 @@
-# Warlord 2.0
+# Warlord
 
 The computer player TA-COOP seats when a computer is set to **Hard** and no
 other brain was chosen for it. Easy and Medium stay the built-in player.
 
-What Warlord 2.0 does:
+What it does:
 
-- **Exact metal & geothermal expansion:** places extractors only on the highest-yield
-  cell of each deposit (never building over free deposits), claims safe nearby
-  Geothermal vents (`game.map:geo_spots()`), and actively reclaims battlefield wrecks
-  (`onUnitDestroyed` -> `unit:reclaim()`) for free metal;
-- **Real stall recovery & KAIK converter hysteresis:** monitors `energy_spent` vs
-  `energy_requested` to recover from stalls immediately, switches metal makers off
-  below 60% & falling (all off below 25%), and turns them on above 90%;
-- **Deliberate T1 -> T2 tech transition:** caps early T1 factory spam, rushes a T2
-  Advanced Lab once the economy can sustain it, assists it with nearby builders,
-  immediately builds T2 Constructors, and upgrades existing T1 Mexes to **Moho Metal
-  Extractors** while scaling into Fusion Reactors and Moho Metal Makers;
-- **Early Radar Towers:** builds radar early so rocket units, artillery, and defenses
-  fire at full range;
-- **16x16 Ground + Air Threat Map:** tracks enemy static defenses, mobile AA, and army
-  clusters to keep builders safe, route fast **raiding packs** around heavy turrets to
-  snipe undefended enemy Mexes and Constructors, and guide **bombers/gunships** toward
-  low-AA high-value targets;
-- **Combined-arms production & air wing:** balances raiders, skirmishers, assault tanks,
-  artillery, mobile AA, fighters, and bombers/gunships — adapting dynamically when the
-  enemy builds aircraft or heavy static defenses (even on land maps);
-- **Strategic late-game weapons:** automatically builds and stockpiles **Anti-Nukes**
-  when the enemy builds a nuke silo, and constructs Long-Range Plasma Cannons in
-  booming late-game economies;
-- **Commander micro & home repair:** D-Guns close threats, retreats from enemy
-  Commanders, repairs damaged factories and the Commander, and keeps factory doorways
-  and base streets clear.
+- claims metal straight away. An extractor only ever goes on a deposit, one
+  cell to the side at most, and nothing else is built on a deposit it could
+  still use. On metal worlds extractors go round the base;
+- opens with extractor, power, factory, power, power, extractor, since energy is
+  what runs out first. The commander then helps the factory with the first
+  builders. Rich deposits are claimed before poor ones;
+- opens differently when the match starts with 2500 or more of each resource:
+  factories first, more builders, and power early enough to run them all;
+- builds no guns until it makes 12 metal a second (8 on Easy), unless it is
+  shot at or started rich. Then a front line goes up first, a missile tower and
+  a light laser at each of three places ahead of the base. Further guns stand by
+  the factories and the outlying extractors. They are paid for out of a small
+  share of the metal it makes (8% on Hard) and more where it is shot at;
+- keeps a few soldiers home once the first wave has left, walking up and down
+  the front line (up to 6 on Hard);
+- makes two front line units for each one that shoots from behind them, and
+  sends those off a little later. A few watch the sky;
+- on Medium and Hard, builds an aircraft factory once the economy carries it.
+  Bombers go out three or more together, at what the enemy has least cover over
+  and at what soldiers cannot reach. Fighters meet enemy aircraft;
+- stops adding buildings when most of the unit limit is used, so that there is
+  room for soldiers;
+- keeps streets and factory exits clear so its own base never walls it in,
+  and puts nothing but extractors where the way through is narrow;
+- adds factories whenever metal is piling up, and power to match;
+- builds metal converters from spare energy only. When stored energy falls under
+  60% and is still falling it switches them off, the least efficient first; under
+  25% they all go off; over 90% they come back one at a time;
+- builds energy storage when the store keeps filling up, and metal storage once
+  it has all the factories it wants;
+- sends its first builders to claim metal while the commander builds power;
+- checks that a factory's door opens onto clear ground, clears blocked doorways
+  and replaces a factory that stays blocked;
+- holds new units at a rally point and sends them in waves that grow;
+- goes for what shoots before what does not, but only close by;
+- gives up on a target its soldiers cannot get at and sends them after another;
+  ground units do not chase aircraft;
+- keeps its commander near home, and backs it away from the other commander;
+- makes aircraft and hovercraft its whole army when the enemy cannot be walked to.
 
-It reads unit and weapon records purely by their stats, never by unit name, so it plays
-ARM, CORE, Core Contingency, and custom mods alike.
+It reads unit records by what they do, never by name, so it plays ARM, CORE
+and mods alike. It sees the whole map, as the built-in player does.
+
+## Where it comes from
+
+The room (`tools/coop/web/engine-app/serve.py`) gives the page these two
+files, and the page puts them in the game's own `Brains/warlord` folder before
+the game starts. `Runtime::resolve_brain_seats` then seats it for Hard
+computers (`with_hard_brain` in `src/app/brain_seats.cpp`). Choosing another
+brain for a seat, or making another brain the default, takes precedence.
+
+## Ideas from other players' AIs
+
+The converter rule (off below 60%, on above 90%, least efficient off first) and
+building converters and storage only from overflow follow the approach of
+[KAIK](https://github.com/spring/KAIK), an open-source AI for the Spring engine.
+The code here is written from scratch.
 
 ## Trying it against the built-in player
 

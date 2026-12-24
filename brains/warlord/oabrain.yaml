@@ -4,10 +4,10 @@
 oabrain: 1
 id: warlord
 name: Warlord
-version: "2.0"
+version: "2.1"
 author:
   name: TA-COOP
-description: "Expands onto metal and geothermal vents, reclaims wrecks, transitions cleanly to T2 (Moho, Fusion, heavy combined arms & air), and raids weak points using a live threat map."
+description: "Claims metal fast, guards it with guns, keeps every factory building, and attacks in growing waves with bombers overhead until the enemy is gone."
 tags:
   - economy
   - rush
