@@ -424,7 +424,7 @@ local function prepare()
             }
         end
     end
-    rich_start = rich_start or me.tick < 60 * SECOND and num(me.metal) >= 2500 and num(me.energy) >= 2500
+    rich_start = rich_start or me.tick < 60 * SECOND and num(me.metal) >= 4000 and num(me.energy) >= 4000
     find_spots()
     find_vents()
     for index = 1, #list do
@@ -1056,6 +1056,19 @@ local function mind_plants()
     end
 end
 
+-- Factories stand at the back of the base, well apart, with the guns between
+-- them and the enemy. Many a base lies against the edge of the map or a cliff:
+-- where the back has no room they go beside the middle, and in front last.
+local function place_at_back(builder, record, gap)
+    local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
+    for _, along in ipairs({ -240, 0, 240 }) do
+        local ok, px, pz = place(builder, record, base.x + (rally.x - base.x) / far * along,
+            base.z + (rally.z - base.z) / far * along, 420, gap)
+        if ok then return ok, px, pz end
+    end
+    return false
+end
+
 local function try_plant(builder, menu)
     if #menu.plants == 0 then return false end
     -- A few at a time, with others helping, beats many half-built ones.
@@ -1076,11 +1089,7 @@ local function try_plant(builder, menu)
         end
     end
     if best == nil then return false end
-    -- Factories go on the enemy's side of the base, well apart.
-    local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
-    local fx = base.x + (rally.x - base.x) / far * 240
-    local fz = base.z + (rally.z - base.z) / far * 240
-    local ok, px, pz = place(builder, best, fx, fz, 420, 330)
+    local ok, px, pz = place_at_back(builder, best, 330)
     if ok then
         if DEBUG then print(string.format("plant order %s by %s at %.0f,%.0f metal %.0f", tostring(best.unitname), tostring(builder.type_name), px, pz, num(me.metal))) end
         yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
@@ -1107,8 +1116,7 @@ local function try_advanced(builder, menu)
     end
     if best == nil then return false end
     advanced_after = me.tick + 150 * SECOND
-    local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
-    local ok, px, pz = place(builder, best, base.x + (rally.x - base.x) / far * 100, base.z + (rally.z - base.z) / far * 100, 520, 330)
+    local ok, px, pz = place_at_back(builder, best, 330)
     if ok then
         if DEBUG then print("advanced factory order " .. tostring(best.unitname)) end
         yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
@@ -1446,15 +1454,25 @@ end
 -- The commander's first orders, one letter each: m an extractor, e power, p a
 -- factory. Energy is what runs out first: an extractor takes as much of it as
 -- windmills give in most of a minute, and the first builder four times that.
-local OPENING = "meepem"
-local RICH_OPENING = "pepmme"
-local opening_at = 1
+local OPENINGS = {
+    low = "meepem",
+    -- With enough in store to pay for a factory at once, that comes first. The
+    -- economy only comes before it when it has to be paid for out of income.
+    middle = "pmeeme",
+    rich = "pepmme",
+}
+local opening = { at = 1 }
 
 local function open_game(builder, menu)
-    local list = rich_start and RICH_OPENING or OPENING
-    while opening_at <= #list do
-        local what = list:sub(opening_at, opening_at)
-        opening_at = opening_at + 1
+    if opening.list == nil then
+        opening.list = OPENINGS.low
+        if rich_start then opening.list = OPENINGS.rich
+        elseif num(me.metal) >= 1800 and num(me.energy) >= 1800 then opening.list = OPENINGS.middle end
+    end
+    local list = opening.list
+    while opening.at <= #list do
+        local what = list:sub(opening.at, opening.at)
+        opening.at = opening.at + 1
         if what == "m" and try_mex(builder, menu, 1500) then return true end
         if what == "e" and try_energy(builder, menu) then return true end
         if what == "p" and (rich_start or working_plants() + plant_orders_now() == 0) and try_plant(builder, menu) then return true end
@@ -1463,7 +1481,7 @@ local function open_game(builder, menu)
 end
 
 -- When the commander was last shot at, and whether it is badly hurt.
-local commander_hit = -100000
+local com = { hit = -100000, fleeing_until = 0, in_vain = {} }
 local function commander_hurt()
     local health = num(commander.health_percent)
     if health > 0 and health <= 1 then health = health * 100 end
@@ -1484,7 +1502,7 @@ local function task(builder, is_commander)
     if is_commander and commander_hurt() then reach = 350 end
     busy_until[id] = me.tick + 2 * SECOND
     -- What it was building when it was hit is finished first.
-    if is_commander and me.tick - commander_hit < 4 * SECOND and help_a_build(builder, 250) then
+    if is_commander and me.tick - com.hit < 4 * SECOND and help_a_build(builder, 250) then
         helping[id] = true
         busy_until[id] = me.tick + 5 * SECOND
         return
@@ -1568,7 +1586,7 @@ end
 
 local function constructors_wanted()
     if easy() then return 2 end
-    return math.min(hard() and 10 or 6, 2 + (rich_start and 5 or 0) + counts.plant + math.floor(metal_income() / 6))
+    return math.min(hard() and 10 or 6, 2 + (rich_start and 2 or 0) + counts.plant + math.floor(metal_income() / 6))
 end
 
 -- Fighters to meet the aircraft the enemy has, and bombers for the rest.
@@ -1622,7 +1640,7 @@ local function produce(plant)
     end
     if #menu.constructors > 0 and not crowded(0.85) and counts.builder < constructors_wanted() then
         local fighting = count_of(reserve) + count_of(army)
-        local first = (hard() and 3 or 2) + (rich_start and 5 or 0)
+        local first = (hard() and 3 or 2) + (rich_start and 2 or 0)
         if counts.builder < first or (metal_floating() and not rich_start) or fighting >= 3 * (counts.builder - first + 1) then
             if plant:queue(menu.constructors[1]) == true then
                 counts.builder = counts.builder + 1
@@ -1903,40 +1921,35 @@ local function mind_planes()
     end
 end
 
-local fleeing_until = 0
-
-local flee_to
-
 local function go_home()
-    flee_to = { x = math.floor(base.x), z = math.floor(base.z) }
-    commander:move(flee_to)
-    fleeing_until = me.tick + 12 * SECOND
-    busy_until[commander.id] = fleeing_until
+    com.flee_to = { x = math.floor(base.x), z = math.floor(base.z) }
+    commander:move(com.flee_to)
+    com.fleeing_until = me.tick + 12 * SECOND
+    busy_until[commander.id] = com.fleeing_until
 end
 
 -- The D-gun shot on its way: what at, since when, and how often in vain.
 -- Ordering it again makes the commander take aim anew, so one that is told
 -- to fire twice a second never does. It gets SHOT_TIME for each shot.
 local SHOT_TIME = 45
-local shot
-local shot_in_vain = {}   -- unit id -> the tick until which it is not shot at
+-- com.in_vain: unit id -> the tick until which it is not shot at.
 
 -- Shoots what threatens the commander from close by. Returns true while it is
 -- at it.
 local function shoot_close(x, z)
-    if shot ~= nil then
-        if me.tick - shot.tick < SHOT_TIME then
-            if alive(shot.target) then return true end
-        elseif alive(shot.target) and shot.times >= 3 then
+    if com.shot ~= nil then
+        if me.tick - com.shot.tick < SHOT_TIME then
+            if alive(com.shot.target) then return true end
+        elseif alive(com.shot.target) and com.shot.times >= 3 then
             -- Behind something, or too quick: get on with the work instead.
-            shot_in_vain[shot.id] = me.tick + 10 * SECOND
+            com.in_vain[com.shot.id] = me.tick + 10 * SECOND
         end
     end
     look_at_enemies()
     local best, best_distance
     for index = 1, #enemies do
         local enemy = enemies[index]
-        if not enemy.flies and enemy.record.commander ~= true and (shot_in_vain[enemy.id] or 0) <= me.tick
+        if not enemy.flies and enemy.record.commander ~= true and (com.in_vain[enemy.id] or 0) <= me.tick
             and alive(enemy.unit) then
             local ex, ez = at(enemy.unit)
             -- What shoots comes first.
@@ -1949,13 +1962,13 @@ local function shoot_close(x, z)
     end
     if best == nil or num(me.energy) < 500 then
         -- Straight back to work.
-        if shot ~= nil and me.tick >= fleeing_until then busy_until[commander.id] = 0 end
-        shot = nil
+        if com.shot ~= nil and me.tick >= com.fleeing_until then busy_until[commander.id] = 0 end
+        com.shot = nil
         return false
     end
     commander:dgun(best)
-    local again = shot ~= nil and shot.id == best.id
-    shot = { target = best, id = best.id, tick = me.tick, times = again and shot.times + 1 or 1 }
+    local again = com.shot ~= nil and com.shot.id == best.id
+    com.shot = { target = best, id = best.id, tick = me.tick, times = again and com.shot.times + 1 or 1 }
     busy_until[commander.id] = me.tick + SHOT_TIME
     return true
 end
@@ -1966,10 +1979,10 @@ end
 -- is handed out again at the next step.
 local function pick_up_orders()
     if not free(commander) then return end
-    if shot ~= nil and me.tick - shot.tick < SHOT_TIME and alive(shot.target) then
-        commander:dgun(shot.target)
-    elseif me.tick < fleeing_until and flee_to ~= nil then
-        commander:move(flee_to)
+    if com.shot ~= nil and me.tick - com.shot.tick < SHOT_TIME and alive(com.shot.target) then
+        commander:dgun(com.shot.target)
+    elseif me.tick < com.fleeing_until and com.flee_to ~= nil then
+        commander:move(com.flee_to)
     else
         busy_until[commander.id] = 0
     end
@@ -1989,7 +2002,7 @@ local function mind_commander()
             local ex, ez = at(enemy.unit)
             local d2 = distance2(x, z, ex, ez)
             if d2 <= 520 * 520 then
-                if me.tick >= fleeing_until then
+                if me.tick >= com.fleeing_until then
                     for _, guard in pairs(reserve) do
                         if alive(guard) then guard:attack(enemy.unit) end
                     end
@@ -1998,10 +2011,10 @@ local function mind_commander()
                     else
                         -- Already home: step directly away from it.
                         local far = math.max(math.sqrt(d2), 1)
-                        flee_to = { x = math.floor(x + (x - ex) / far * 400), z = math.floor(z + (z - ez) / far * 400) }
-                        commander:move(flee_to)
-                        fleeing_until = me.tick + 8 * SECOND
-                        busy_until[commander.id] = fleeing_until
+                        com.flee_to = { x = math.floor(x + (x - ex) / far * 400), z = math.floor(z + (z - ez) / far * 400) }
+                        commander:move(com.flee_to)
+                        com.fleeing_until = me.tick + 8 * SECOND
+                        busy_until[commander.id] = com.fleeing_until
                     end
                 end
                 return
@@ -2009,14 +2022,14 @@ local function mind_commander()
         end
     end
     if shoot_close(x, z) then return end
-    if me.tick < fleeing_until then
+    if me.tick < com.fleeing_until then
         -- Back at work as soon as it is home, or when something is in the way.
-        if away2 < 200 * 200 or free(commander) then fleeing_until, busy_until[commander.id] = 0, 0 end
+        if away2 < 200 * 200 or free(commander) then com.fleeing_until, busy_until[commander.id] = 0, 0 end
         return
     end
     -- Hurt, it walks away from where it is being shot at. Once nobody shoots it
     -- goes on working: only its reach is shorter (see task).
-    if commander_hurt() and me.tick - commander_hit < 5 * SECOND and away2 > 350 * 350 then
+    if commander_hurt() and me.tick - com.hit < 5 * SECOND and away2 > 350 * 350 then
         go_home()
     elseif counts.plant > 0 and away2 > 1100 * 1100 then
         go_home()
@@ -2246,7 +2259,7 @@ end
 function hooks.onUnitDamaged(unit, attacker, _, kind)
     if kind ~= "weapon" or attacker == nil or attacker.alive ~= true then return end
     if commander ~= nil and unit.id == commander.id then
-        commander_hit = me.tick
+        com.hit = me.tick
         pick_up_orders()
     end
     local part = kinds[unit.id]

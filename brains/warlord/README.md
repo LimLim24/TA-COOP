@@ -20,8 +20,12 @@ What it does:
 - builds an advanced factory late: at 30 metal a second, with three factories
   and twenty soldiers. Done at half that income it lost most of its matches. The
   advanced builders then replace the richest extractors with better ones;
-- opens differently when the match starts with 2500 or more of each resource:
-  factories first, more builders, and power early enough to run them all;
+- opens differently when there is more in store. From 1800 of each resource the
+  factory comes first, then power and metal. From 4000 it is factories first,
+  with more builders, and power early enough to run them all. Below that the
+  economy comes first;
+- stands its factories at the back of the base and its guns in front. Where the
+  back has no room (the edge of the map, a cliff) they go beside the middle;
 - builds no guns until it makes 12 metal a second (8 on Easy), unless it is
   shot at or started rich. Then a front line goes up first, a missile tower and
   a light laser at each of three places ahead of the base. Further guns stand by
