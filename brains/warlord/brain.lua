@@ -90,6 +90,18 @@ local function store_kind(record)
 end
 
 -- How much energy a building of this record makes on this map.
+-- A power plant that has to stand on a vent. Nothing in its record says so but
+-- the yard map, which a brain does not see: its name gives it away.
+local function is_geo(record)
+    return structure(record) and field(record, "energymake") >= 100
+        and string.find(string.upper(tostring(record.unitname)), "GEO", 1, true) ~= nil
+end
+
+local function is_radar(record)
+    return structure(record) and field(record, "radardistance") >= 800 and land(record)
+        and record.canattack ~= true and record.builder ~= true
+end
+
 local function energy_output(record)
     if not structure(record) or field(record, "makesmetal") > 0 then return 0 end
     if field(record, "extractsmetal") > 0 then return 0 end
@@ -98,8 +110,9 @@ local function energy_output(record)
     if wind > 0 then
         local low, high = num(game.map.wind_min), num(game.map.wind_max)
         -- A windmill makes its full figure only in a wind of 5000; in less
-        -- it makes that share. The middle of the map's range is the guess.
-        made = math.max(made, wind * math.min(1, (low + high) / 2 / 5000))
+        -- it makes that share. The guess leans to the low end of the map's range:
+        -- extractors stop when the power does, so a steady source is worth more.
+        made = math.max(made, wind * math.min(1, (low * 1.5 + high * 0.5) / 2 / 5000))
     end
     return made
 end
@@ -329,6 +342,27 @@ local function find_spots()
     end
 end
 
+-- The vents, one entry for each, and the radar towers and wrecks known of.
+local vents = {}
+local radars = 0
+local wrecks = {}
+-- The extractors standing, by id, and the plainest one's rate.
+local mines = {}
+local mine_rate
+
+local function find_vents()
+    local cells = game.map:geo_spots()
+    if type(cells) ~= "table" then return end
+    for index = 1, math.min(#cells, 100) do
+        local x, z = cells[index].cx * 16 + 8, cells[index].cz * 16 + 8
+        local known = false
+        for other = 1, #vents do
+            if distance2(vents[other].x, vents[other].z, x, z) < 80 * 80 then known = true break end
+        end
+        if not known then vents[#vents + 1] = { x = x, z = z, retry = 0 } end
+    end
+end
+
 local function prepare()
     if ready then return true end
     commander = find_commander()
@@ -390,8 +424,12 @@ local function prepare()
             }
         end
     end
-    rich_start = rich_start or me.tick < 60 * SECOND and num(me.metal) >= 2500 and num(me.energy) >= 2500
+    rich_start = rich_start or me.tick < 60 * SECOND and num(me.metal) >= 4000 and num(me.energy) >= 4000
     find_spots()
+    find_vents()
+    for index = 1, #list do
+        if is_mex(list[index]) and land(list[index]) then mine_rate = field(list[index], "extractsmetal") end
+    end
     if DEBUG then print("patches " .. #spots .. " surface_metal " .. tostring(game.map.surface_metal) .. " air_war " .. tostring(air_war)) end
     ready = true
     return true
@@ -420,6 +458,9 @@ local function builder_menu(record)
                 elseif is_plant(built) then menu.plants[#menu.plants + 1] = built
                 elseif is_air_plant(built) then menu.air_plants[#menu.air_plants + 1] = built
                 elseif is_defence(built) then menu.defences[#menu.defences + 1] = built
+                elseif is_geo(built) then menu.geo = built
+                elseif is_radar(built) then
+                    if menu.radar == nil or field(built, "buildcostmetal") < field(menu.radar, "buildcostmetal") then menu.radar = built end
                 elseif energy_output(built) > 0 then menu.energy[#menu.energy + 1] = built end
             end
         end
@@ -825,6 +866,111 @@ end
 
 -- Another converter, once energy is being thrown away with every converter
 -- already running. The best one the spare energy can feed.
+-- A plant on a vent gives as much as a dozen solar panels for a third of the
+-- metal, so a vent in safe reach comes before any other power.
+local function try_geo(builder, menu, reach)
+    if menu.geo == nil or #vents == 0 then return false end
+    -- Power beyond what the metal can use is metal wasted.
+    if energy_income() > 150 + 30 * metal_income() then return false end
+    if field(menu.geo, "buildcostmetal") > num(me.metal) + metal_income() * 60
+        or field(menu.geo, "buildcostenergy") > num(me.energy) + energy_income() * 60 then return false end
+    local x, z = at(builder)
+    for _ = 1, 3 do
+        local best, best_distance
+        for index = 1, #vents do
+            local vent = vents[index]
+            if vent.held == nil and vent.retry <= me.tick
+                and distance2(vent.x, vent.z, base.x, base.z) < distance2(vent.x, vent.z, enemy_base.x, enemy_base.z) then
+                local d = distance2(x, z, vent.x, vent.z)
+                if d < reach * reach and (best_distance == nil or d < best_distance) then best, best_distance = vent, d end
+            end
+        end
+        if best == nil then return false end
+        best.retry = me.tick + 120 * SECOND
+        local px, pz = select(3, brain.place(menu.geo, { x = math.floor(best.x), z = math.floor(best.z) }, 64, 0))
+        if px ~= nil and builder:build(menu.geo, { x = px, z = pz }, 0) == true then
+            if DEBUG then print(string.format("vent order at %.0f,%.0f", num(px), num(pz))) end
+            return true
+        end
+    end
+    return false
+end
+
+-- A soldier only fires as far as somebody sees: one radar tower shows the
+-- ground ahead of the base to all of them.
+local radar_after = 0
+local function try_radar(builder, menu)
+    if menu.radar == nil or radars >= 1 or me.tick < radar_after or metal_income() < 9 then return false end
+    radar_after = me.tick + 60 * SECOND
+    return (place(builder, menu.radar, rally.x, rally.z, 240, 120, true))
+end
+
+-- What is left of dead units is metal for the taking.
+local function try_wreck(builder, reach)
+    if #wrecks == 0 or builder.type.canreclamate ~= true
+        or num(me.metal) > num(me.metal_storage) * 0.5 then return false end
+    local x, z = at(builder)
+    local best, best_score
+    for index = #wrecks, 1, -1 do
+        local wreck = wrecks[index]
+        if wreck.till <= me.tick then table.remove(wrecks, index)
+        elseif wreck.retry <= me.tick then
+            local d = math.sqrt(distance2(x, z, wreck.x, wreck.z))
+            local score = wreck.metal / (d + 200)
+            if d < reach and (best_score == nil or score > best_score) then best, best_score = wreck, score end
+        end
+    end
+    if best == nil then return false end
+    best.retry = me.tick + 40 * SECOND
+    best.tries = (best.tries or 0) + 1
+    if best.tries > 2 then best.till = 0 end
+    return builder:reclaim({ x = math.floor(best.x), z = math.floor(best.z) }) == true
+end
+
+-- Whether this builder makes an extractor far better than the plain one.
+local function better_mine(menu)
+    return menu.mex ~= nil and mine_rate ~= nil and field(menu.mex, "extractsmetal") >= mine_rate * 2
+end
+
+-- The richest plain extractor in safe reach is taken down for a better one.
+-- The deposit is kept for the builder that did it.
+local function try_better_mine(builder, menu)
+    if not better_mine(menu) or metal_map() or energy_income() < 400
+        or metal_income() < 25 or count_of(army) + count_of(reserve) < 20 then return false end
+    local cost = field(menu.mex, "buildcostmetal")
+    if num(me.metal) + metal_income() * 60 < cost then return false end
+    local x, z = at(builder)
+    -- One that this builder has cleared comes first.
+    for index = 1, #spots do
+        local spot = spots[index]
+        if spot.kept_for == builder.id then
+            if spot.held == nil then
+                spot.kept_for = nil
+                spot.retry = me.tick + 90 * SECOND
+                if build_on(builder, menu.mex, spot) then
+                    if DEBUG then print("better mine at " .. spot.x .. "," .. spot.z) end
+                    spot.by = builder.id
+                    return true
+                end
+                spot.retry = 0
+            else spot.kept_for = nil end
+        end
+    end
+    local best, best_score
+    for index = 1, #spots do
+        local spot = spots[index]
+        local mine = spot.held ~= nil and mines[spot.held] or nil
+        if mine ~= nil and alive(mine) and spot.kept_for == nil
+            and field(mine.type, "extractsmetal") < field(menu.mex, "extractsmetal") * 0.7 and spot.metal >= 900 then
+            local score = spot.metal - math.sqrt(distance2(x, z, spot.x, spot.z)) * 0.4
+            if best_score == nil or score > best_score then best, best_score = spot, score end
+        end
+    end
+    if best == nil or builder:reclaim(mines[best.held]) ~= true then return false end
+    best.kept_for = builder.id
+    return true
+end
+
 local function try_maker(builder, menu)
     if #menu.makers == 0 or crowded(0.7) or me.tick < maker_order_after or makers_on < #makers then return false end
     -- No use making metal that is already piling up.
@@ -910,6 +1056,19 @@ local function mind_plants()
     end
 end
 
+-- Factories stand at the back of the base, well apart, with the guns between
+-- them and the enemy. Many a base lies against the edge of the map or a cliff:
+-- where the back has no room they go beside the middle, and in front last.
+local function place_at_back(builder, record, gap)
+    local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
+    for _, along in ipairs({ -240, 0, 240 }) do
+        local ok, px, pz = place(builder, record, base.x + (rally.x - base.x) / far * along,
+            base.z + (rally.z - base.z) / far * along, 420, gap)
+        if ok then return ok, px, pz end
+    end
+    return false
+end
+
 local function try_plant(builder, menu)
     if #menu.plants == 0 then return false end
     -- A few at a time, with others helping, beats many half-built ones.
@@ -930,17 +1089,39 @@ local function try_plant(builder, menu)
         end
     end
     if best == nil then return false end
-    -- Factories go on the enemy's side of the base, well apart.
-    local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
-    local fx = base.x + (rally.x - base.x) / far * 240
-    local fz = base.z + (rally.z - base.z) / far * 240
-    local ok, px, pz = place(builder, best, fx, fz, 420, 330)
+    local ok, px, pz = place_at_back(builder, best, 330)
     if ok then
         if DEBUG then print(string.format("plant order %s by %s at %.0f,%.0f metal %.0f", tostring(best.unitname), tostring(builder.type_name), px, pz, num(me.metal))) end
         yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
         return true
     end
     return false
+end
+
+-- The first advanced factory, once the income carries it. Its builders are
+-- the ones that make the better extractors.
+local advanced_after = 0
+local function try_advanced(builder, menu)
+    if easy() or me.tick < advanced_after or counts.plant < 3 or metal_income() < 30
+        or energy_income() < 400 or count_of(army) + count_of(reserve) < 20 then return false end
+    local best
+    for index = 1, #menu.plants do
+        local record = menu.plants[index]
+        local made = plant_menu(record).constructors[1]
+        local mine = made ~= nil and builder_menu(made).mex or nil
+        if mine ~= nil and mine_rate ~= nil and field(mine, "extractsmetal") >= mine_rate * 2 then
+            if (me:unit_count_of(record) or 0) > 0 then return false end
+            best = record
+        end
+    end
+    if best == nil then return false end
+    advanced_after = me.tick + 150 * SECOND
+    local ok, px, pz = place_at_back(builder, best, 330)
+    if ok then
+        if DEBUG then print("advanced factory order " .. tostring(best.unitname)) end
+        yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
+    end
+    return ok
 end
 
 local function air_plants_wanted()
@@ -1232,6 +1413,13 @@ local function unstick(builder)
     end
     if me.tick - entry.tick < 20 * SECOND then return end
     entry.tick = me.tick
+    -- Close to something that is going up it may well be at work on it. One that
+    -- is only walking is not: its way is blocked.
+    if builder:head_order() == "Move_Ground" then
+        builder:stop()
+        busy_until[id] = me.tick + SECOND
+        return
+    end
     for index = 1, #rising do
         local unit = rising[index]
         if alive(unit) then
@@ -1266,20 +1454,38 @@ end
 -- The commander's first orders, one letter each: m an extractor, e power, p a
 -- factory. Energy is what runs out first: an extractor takes as much of it as
 -- windmills give in most of a minute, and the first builder four times that.
-local OPENING = "mepeem"
-local RICH_OPENING = "pepmme"
-local opening_at = 1
+local OPENINGS = {
+    low = "meepem",
+    -- With enough in store to pay for a factory at once, that comes first. The
+    -- economy only comes before it when it has to be paid for out of income.
+    middle = "pmeeme",
+    rich = "pepmme",
+}
+local opening = { at = 1 }
 
 local function open_game(builder, menu)
-    local list = rich_start and RICH_OPENING or OPENING
-    while opening_at <= #list do
-        local what = list:sub(opening_at, opening_at)
-        opening_at = opening_at + 1
+    if opening.list == nil then
+        opening.list = OPENINGS.low
+        if rich_start then opening.list = OPENINGS.rich
+        elseif num(me.metal) >= 1800 and num(me.energy) >= 1800 then opening.list = OPENINGS.middle end
+    end
+    local list = opening.list
+    while opening.at <= #list do
+        local what = list:sub(opening.at, opening.at)
+        opening.at = opening.at + 1
         if what == "m" and try_mex(builder, menu, 1500) then return true end
         if what == "e" and try_energy(builder, menu) then return true end
         if what == "p" and (rich_start or working_plants() + plant_orders_now() == 0) and try_plant(builder, menu) then return true end
     end
     return false
+end
+
+-- When the commander was last shot at, and whether it is badly hurt.
+local com = { hit = -100000, fleeing_until = 0, in_vain = {} }
+local function commander_hurt()
+    local health = num(commander.health_percent)
+    if health > 0 and health <= 1 then health = health * 100 end
+    return health > 0 and health < 55
 end
 
 local function task(builder, is_commander)
@@ -1293,7 +1499,14 @@ local function task(builder, is_commander)
         if spots[index].by == id then spots[index].by = nil end
     end
     local reach = is_commander and (counts.plant == 0 and 1500 or 700) or 100000
+    if is_commander and commander_hurt() then reach = 350 end
     busy_until[id] = me.tick + 2 * SECOND
+    -- What it was building when it was hit is finished first.
+    if is_commander and me.tick - com.hit < 4 * SECOND and help_a_build(builder, 250) then
+        helping[id] = true
+        busy_until[id] = me.tick + 5 * SECOND
+        return
+    end
     if is_commander and open_game(builder, menu) then return end
     -- The commander builds six times as fast as a factory does alone, so the
     -- first builders come out of it with the commander's help.
@@ -1312,12 +1525,20 @@ local function task(builder, is_commander)
     if counts.energy < 2 and try_energy(builder, menu) then return end
     if working_plants() + plant_orders_now() == 0 and try_plant(builder, menu) then return end
     -- Early on the commander sees to power while the first builders claim metal.
-    if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.12
+    if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.3
         and try_mex(builder, menu, 3000) then return end
     if (counts.mex >= math.min(4, math.floor(#spots / 3)) or metal_map()) and counts.energy >= 3
         -- Guns this side of a working economy cost the game, unless it is being shot at.
         and (metal_income() >= (easy() and 8 or 12) or #hits > 0 or rich_start)
-        and try_defence(builder, menu, is_commander and 700 or 3000) then return end
+        and try_defence(builder, menu, is_commander and reach or 3000) then return end
+    if better_mine(menu) and try_better_mine(builder, menu) then return end
+    if not is_commander and try_advanced(builder, menu) then return end
+    if not is_commander and counts.plant > 0 and metal_income() >= 15 and try_geo(builder, menu, 2600) then return end
+    if try_radar(builder, menu) then return end
+    if not is_commander and counts.mex >= 6 and try_wreck(builder, 1000) then
+        busy_until[id] = me.tick + 4 * SECOND
+        return
+    end
     if not is_commander and try_air_plant(builder, menu) then return end
     if energy_short() and try_energy(builder, menu) then return end
     if not is_commander and counts.mex >= 9 and help_aircraft(builder) then
@@ -1329,7 +1550,7 @@ local function task(builder, is_commander)
     if try_store(builder, menu) then return end
     -- Metal piling up is metal wasted: more factories before more mines.
     if metal_floating() then
-        if help_a_build(builder, is_commander and 700 or 1500) then
+        if help_a_build(builder, is_commander and reach or 1500) then
             helping[id] = true
             busy_until[id] = me.tick + 10 * SECOND
             return
@@ -1355,12 +1576,17 @@ local function task(builder, is_commander)
     if help_a_plant(builder) then
         helping[id] = true
         busy_until[id] = me.tick + 20 * SECOND
+        return
+    end
+    if is_commander and help_a_build(builder, 1500) then
+        helping[id] = true
+        busy_until[id] = me.tick + 10 * SECOND
     end
 end
 
 local function constructors_wanted()
     if easy() then return 2 end
-    return math.min(hard() and 10 or 6, 2 + (rich_start and 5 or 0) + counts.plant + math.floor(metal_income() / 6))
+    return math.min(hard() and 10 or 6, 2 + (rich_start and 2 or 0) + counts.plant + math.floor(metal_income() / 6))
 end
 
 -- Fighters to meet the aircraft the enemy has, and bombers for the rest.
@@ -1403,9 +1629,18 @@ local function produce(plant)
     if not free(plant) then return end
     local menu = plant_menu(plant.type)
     if air_plants[plant.id] ~= nil then return produce_plane(plant, menu) end
+    -- An advanced factory makes two of its own builders first: only they can
+    -- build the better extractors and the big power plants.
+    if metal_income() >= 25 and #menu.constructors > 0 and better_mine(builder_menu(menu.constructors[1]))
+        and (me:unit_count_of(menu.constructors[1]) or 0) < (hard() and 2 or 1) then
+        if plant:queue(menu.constructors[1]) == true then
+            counts.builder = counts.builder + 1
+            return
+        end
+    end
     if #menu.constructors > 0 and not crowded(0.85) and counts.builder < constructors_wanted() then
         local fighting = count_of(reserve) + count_of(army)
-        local first = (hard() and 3 or 2) + (rich_start and 5 or 0)
+        local first = (hard() and 3 or 2) + (rich_start and 2 or 0)
         if counts.builder < first or (metal_floating() and not rich_start) or fighting >= 3 * (counts.builder - first + 1) then
             if plant:queue(menu.constructors[1]) == true then
                 counts.builder = counts.builder + 1
@@ -1686,12 +1921,71 @@ local function mind_planes()
     end
 end
 
-local fleeing_until = 0
-
 local function go_home()
-    commander:move({ x = math.floor(base.x), z = math.floor(base.z) })
-    fleeing_until = me.tick + 12 * SECOND
-    busy_until[commander.id] = fleeing_until
+    com.flee_to = { x = math.floor(base.x), z = math.floor(base.z) }
+    commander:move(com.flee_to)
+    com.fleeing_until = me.tick + 12 * SECOND
+    busy_until[commander.id] = com.fleeing_until
+end
+
+-- The D-gun shot on its way: what at, since when, and how often in vain.
+-- Ordering it again makes the commander take aim anew, so one that is told
+-- to fire twice a second never does. It gets SHOT_TIME for each shot.
+local SHOT_TIME = 45
+-- com.in_vain: unit id -> the tick until which it is not shot at.
+
+-- Shoots what threatens the commander from close by. Returns true while it is
+-- at it.
+local function shoot_close(x, z)
+    if com.shot ~= nil then
+        if me.tick - com.shot.tick < SHOT_TIME then
+            if alive(com.shot.target) then return true end
+        elseif alive(com.shot.target) and com.shot.times >= 3 then
+            -- Behind something, or too quick: get on with the work instead.
+            com.in_vain[com.shot.id] = me.tick + 10 * SECOND
+        end
+    end
+    look_at_enemies()
+    local best, best_distance
+    for index = 1, #enemies do
+        local enemy = enemies[index]
+        if not enemy.flies and enemy.record.commander ~= true and (com.in_vain[enemy.id] or 0) <= me.tick
+            and alive(enemy.unit) then
+            local ex, ez = at(enemy.unit)
+            -- What shoots comes first.
+            local d = distance2(x, z, ex, ez)
+            if d <= 230 * 230 then
+                if enemy.record.canattack ~= true then d = d + 230 * 230 end
+                if best_distance == nil or d < best_distance then best, best_distance = enemy.unit, d end
+            end
+        end
+    end
+    if best == nil or num(me.energy) < 500 then
+        -- Straight back to work.
+        if com.shot ~= nil and me.tick >= com.fleeing_until then busy_until[commander.id] = 0 end
+        com.shot = nil
+        return false
+    end
+    commander:dgun(best)
+    local again = com.shot ~= nil and com.shot.id == best.id
+    com.shot = { target = best, id = best.id, tick = me.tick, times = again and com.shot.times + 1 or 1 }
+    busy_until[commander.id] = me.tick + SHOT_TIME
+    return true
+end
+
+-- The game takes every order away from a computer player's commander each time
+-- it is hit, as 3.1c does. Without this it stands there, being shot, until its
+-- time for the lost order has run out. Walking and shooting go on at once; work
+-- is handed out again at the next step.
+local function pick_up_orders()
+    if not free(commander) then return end
+    if com.shot ~= nil and me.tick - com.shot.tick < SHOT_TIME and alive(com.shot.target) then
+        commander:dgun(com.shot.target)
+    elseif me.tick < com.fleeing_until and com.flee_to ~= nil then
+        commander:move(com.flee_to)
+    else
+        busy_until[commander.id] = 0
+    end
 end
 
 -- Losing the commander can lose the game, so it shoots what comes close,
@@ -1701,37 +1995,41 @@ local function mind_commander()
     if not alive(commander) or base == nil then return end
     local x, z = at(commander)
     local away2 = distance2(x, z, base.x, base.z)
-    local enemy = me:nearest_enemy(commander.x, commander.z)
-    if enemy ~= nil and enemy.alive == true then
-        local ex, ez = at(enemy)
-        local d2 = distance2(x, z, ex, ez)
-        local other_commander = enemy.type ~= nil and enemy.type.commander == true
-        if other_commander then
-            if d2 <= 520 * 520 and me.tick >= fleeing_until then
-                for _, guard in pairs(reserve) do
-                    if alive(guard) then guard:attack(enemy) end
+    look_at_enemies()
+    for index = 1, #enemies do
+        local enemy = enemies[index]
+        if enemy.record.commander == true and alive(enemy.unit) then
+            local ex, ez = at(enemy.unit)
+            local d2 = distance2(x, z, ex, ez)
+            if d2 <= 520 * 520 then
+                if me.tick >= com.fleeing_until then
+                    for _, guard in pairs(reserve) do
+                        if alive(guard) then guard:attack(enemy.unit) end
+                    end
+                    if away2 > 200 * 200 then
+                        go_home()
+                    else
+                        -- Already home: step directly away from it.
+                        local far = math.max(math.sqrt(d2), 1)
+                        com.flee_to = { x = math.floor(x + (x - ex) / far * 400), z = math.floor(z + (z - ez) / far * 400) }
+                        commander:move(com.flee_to)
+                        com.fleeing_until = me.tick + 8 * SECOND
+                        busy_until[commander.id] = com.fleeing_until
+                    end
                 end
-                if away2 > 200 * 200 then
-                    go_home()
-                else
-                    -- Already home: step directly away from it.
-                    local far = math.max(math.sqrt(d2), 1)
-                    commander:move({ x = math.floor(x + (x - ex) / far * 400), z = math.floor(z + (z - ez) / far * 400) })
-                    fleeing_until = me.tick + 8 * SECOND
-                    busy_until[commander.id] = fleeing_until
-                end
+                return
             end
-            return
-        end
-        if d2 <= 230 * 230 and num(me.energy) >= 500 then
-            commander:dgun(enemy)
-            return
         end
     end
-    if me.tick < fleeing_until then return end
-    local health = num(commander.health_percent)
-    if health > 0 and health <= 1 then health = health * 100 end
-    if health > 0 and health < 55 and away2 > 250 * 250 then
+    if shoot_close(x, z) then return end
+    if me.tick < com.fleeing_until then
+        -- Back at work as soon as it is home, or when something is in the way.
+        if away2 < 200 * 200 or free(commander) then com.fleeing_until, busy_until[commander.id] = 0, 0 end
+        return
+    end
+    -- Hurt, it walks away from where it is being shot at. Once nobody shoots it
+    -- goes on working: only its reach is shorter (see task).
+    if commander_hurt() and me.tick - com.hit < 5 * SECOND and away2 > 350 * 350 then
         go_home()
     elseif counts.plant > 0 and away2 > 1100 * 1100 then
         go_home()
@@ -1829,6 +2127,7 @@ function hooks.onUnitFinished(unit, maker)
         local x, z = at(unit)
         local spot = spot_at(x, z)
         if spot ~= nil then spot.held = id end
+        mines[id] = unit
         if DEBUG then print(string.format("mine at %.0f,%.0f metal %d", x, z, metal_under(math.floor(x / 16), math.floor(z / 16)))) end
     elseif is_plant(record) or is_air_plant(record) then
         if is_air_plant(record) then
@@ -1862,7 +2161,15 @@ function hooks.onUnitFinished(unit, maker)
         for builder_id, order in pairs(gun_orders) do
             if distance2(x, z, order.x, order.z) < 48 * 48 then gun_orders[builder_id] = nil end
         end
+    elseif is_radar(record) then
+        kinds[id], radars = "radar", radars + 1
     elseif energy_output(record) > 0 then
+        if is_geo(record) then
+            local x, z = at(unit)
+            for index = 1, #vents do
+                if distance2(vents[index].x, vents[index].z, x, z) < 100 * 100 then vents[index].held = id end
+            end
+        end
         kinds[id], counts.energy = "energy", counts.energy + 1
     elseif is_constructor(record) then
         kinds[id] = "builder"
@@ -1892,16 +2199,25 @@ function hooks.onUnitFinished(unit, maker)
     end
 end
 
-function hooks.onUnitDestroyed(unit)
+function hooks.onUnitDestroyed(unit, _, wreck)
+    if wreck ~= nil and #wrecks < 80 then
+        -- The unit is gone and has no record any more; its wreck is named after it.
+        local name = string.match(tostring(wreck.name), "^(.-)_") or ""
+        local record = units[string.upper(name)]
+        local metal = record ~= nil and field(record, "buildcostmetal") or 0
+        if metal >= 60 then
+            wrecks[#wrecks + 1] = { x = num(wreck.x), z = num(wreck.z), metal = metal, retry = 0, till = me.tick + 300 * SECOND }
+        end
+    end
     local id = unit.id
     local kind = kinds[id]
     if kind == nil then return end
     kinds[id] = nil
     if kind == "mex" then
-        counts.mex = math.max(0, counts.mex - 1)
+        counts.mex, mines[id] = math.max(0, counts.mex - 1), nil
         for index = 1, #spots do
             if spots[index].held == id then
-                spots[index].held, spots[index].retry = nil, me.tick + 120 * SECOND
+                spots[index].held, spots[index].retry = nil, me.tick + (spots[index].kept_for ~= nil and 40 or 120) * SECOND
             end
         end
     elseif kind == "plant" then
@@ -1924,7 +2240,12 @@ function hooks.onUnitDestroyed(unit)
             lost_guns[(#lost_guns < 24) and #lost_guns + 1 or brain.random(24)] = { x = guns[id].x, z = guns[id].z, till = me.tick + 240 * SECOND }
         end
         guns[id] = nil
+    elseif kind == "radar" then
+        radars = radars - 1
     elseif kind == "energy" then
+        for index = 1, #vents do
+            if vents[index].held == id then vents[index].held, vents[index].retry = nil, me.tick + 120 * SECOND end
+        end
         counts.energy = math.max(0, counts.energy - 1)
     elseif kind == "builder" then
         counts.builder, builders[id] = math.max(0, counts.builder - 1), nil
@@ -1937,6 +2258,10 @@ end
 -- The waiting units answer an attack on anything that is not fighting.
 function hooks.onUnitDamaged(unit, attacker, _, kind)
     if kind ~= "weapon" or attacker == nil or attacker.alive ~= true then return end
+    if commander ~= nil and unit.id == commander.id then
+        com.hit = me.tick
+        pick_up_orders()
+    end
     local part = kinds[unit.id]
     if part == "combat" and army[unit.id] ~= nil then
         -- A soldier busy with something harmless turns on whoever shoots at it.

@@ -8,11 +8,24 @@ What it does:
 - claims metal straight away. An extractor only ever goes on a deposit, one
   cell to the side at most, and nothing else is built on a deposit it could
   still use. On metal worlds extractors go round the base;
-- opens with extractor, power, factory, power, power, extractor, since energy is
+- opens with extractor, power, power, factory, power, extractor, since energy is
   what runs out first. The commander then helps the factory with the first
-  builders. Rich deposits are claimed before poor ones;
-- opens differently when the match starts with 2500 or more of each resource:
-  factories first, more builders, and power early enough to run them all;
+  builders. Rich deposits are claimed before poor ones. Its builders claim no
+  more metal while stored energy is under 30%: without power every extractor
+  stops. A windmill is judged by the low end of the map's wind;
+- once it makes 15 metal a second, builds geothermal plants on the vents on its
+  own side, as many as it can use;
+- puts up one radar tower ahead of the base;
+- picks up the wrecks near its builders when metal is short;
+- builds an advanced factory late: at 30 metal a second, with three factories
+  and twenty soldiers. Done at half that income it lost most of its matches. The
+  advanced builders then replace the richest extractors with better ones;
+- opens differently when there is more in store. From 1800 of each resource the
+  factory comes first, then power and metal. From 4000 it is factories first,
+  with more builders, and power early enough to run them all. Below that the
+  economy comes first;
+- stands its factories at the back of the base and its guns in front. Where the
+  back has no room (the edge of the map, a cliff) they go beside the middle;
 - builds no guns until it makes 12 metal a second (8 on Easy), unless it is
   shot at or started rich. Then a front line goes up first, a missile tower and
   a light laser at each of three places ahead of the base. Further guns stand by
@@ -43,10 +56,14 @@ What it does:
 - gives up on a target its soldiers cannot get at and sends them after another;
   ground units do not chase aircraft;
 - keeps its commander near home, and backs it away from the other commander;
+- gives its commander its orders back when it is hit. The game clears them each
+  time, as 3.1c does, and would leave it standing there under fire;
+- lets its commander finish each shot of the D-gun before ordering the next.
+  Told to fire twice a second it only ever took aim;
 - makes aircraft and hovercraft its whole army when the enemy cannot be walked to.
 
-It reads unit records by what they do, never by name, so it plays ARM, CORE
-and mods alike. It sees the whole map, as the built-in player does.
+It reads unit records by what they do, so it plays ARM, CORE and mods alike.
+The one exception is the geothermal plant, known by the GEO in its name. It sees the whole map, as the built-in player does.
 
 ## Where it comes from
 
@@ -62,6 +79,10 @@ The converter rule (off below 60%, on above 90%, least efficient off first) and
 building converters and storage only from overflow follow the approach of
 [KAIK](https://github.com/spring/KAIK), an open-source AI for the Spring engine.
 The code here is written from scratch.
+
+Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
+(v0.1.28), each tried on its own in matches against the version before. Its map
+of dangerous ground was tried too and left out, since it lost more than it won.
 
 ## Trying it against the built-in player
 
