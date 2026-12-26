@@ -268,6 +268,12 @@ SPDX-License-Identifier: GPL-3.0-only
         width: 27%;
         height: 3.4%;
       }
+      body.game-look #introrow {
+        left: 1%;
+        top: 0.6%;
+        width: 24%;
+        height: 3.4%;
+      }
       body.game-look #restrow {
         left: 60%;
         top: 4%;
@@ -278,6 +284,7 @@ SPDX-License-Identifier: GPL-3.0-only
       body.game-look #ready label,
       body.game-look #ready input,
       body.game-look #restrow button,
+      body.game-look #introrow button,
       body.game-look #forgetrow button {
         position: absolute;
         inset: 0;
@@ -304,6 +311,67 @@ SPDX-License-Identifier: GPL-3.0-only
         width: 220px;
         height: 44px;
         pointer-events: none;
+      }
+      /* Skippable 8K intro modal over the launcher. */
+      #intro-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        background: rgba(4, 6, 9, 0.92);
+      }
+      #intro-modal[hidden] {
+        display: none;
+      }
+      #intro-modal .intro-box {
+        width: min(1120px, 94vw);
+        display: grid;
+        gap: 10px;
+        padding: 14px;
+        background: linear-gradient(#27323d, #141a21);
+        border: 2px solid;
+        border-color: #6f8496 #1b242d #10161c #5b6f80;
+        box-shadow:
+          0 0 0 1px #000,
+          0 24px 60px #000d;
+      }
+      #intro-modal .intro-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font:
+          13px "Trebuchet MS",
+          "Segoe UI",
+          sans-serif;
+        color: #c8dcec;
+      }
+      #intro-modal .intro-bar a {
+        color: #7fe3ff;
+      }
+      #intro-modal .intro-close {
+        font:
+          bold 13px "Trebuchet MS",
+          sans-serif;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        padding: 6px 14px;
+        cursor: pointer;
+        color: #f6e08a;
+        background: linear-gradient(#4a5d6e, #2a3743);
+        border: 2px solid;
+        border-color: #93a9bb #1b242d #10161c #7b90a2;
+      }
+      #intro-modal .intro-close:hover {
+        background: linear-gradient(#587086, #324250);
+      }
+      #intro-frame {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border: 1px solid #0b0f14;
+        background: #000;
       }
     </style>
   </head>
@@ -373,6 +441,9 @@ SPDX-License-Identifier: GPL-3.0-only
             leaves and returns)</label
           >
         </p>
+        <p id="introrow" class="small">
+          <button id="watchintro">Watch 8K Intro</button>
+        </p>
         <p id="forgetrow" class="small">
           <button id="forget">Use a different folder</button>
         </p>
@@ -383,6 +454,31 @@ SPDX-License-Identifier: GPL-3.0-only
       <progress id="progress" hidden></progress>
       <p id="status">Checking this browser…</p>
     </section>
+    <div id="intro-modal" hidden>
+      <div class="intro-box">
+        <div class="intro-bar">
+          <span>
+            Total Annihilation 8K Intro Rebuild by Kbot Studios —
+            <a
+              href="https://www.youtube.com/watch?v=OU-cZIZYOfM"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Open on YouTube</a
+            >
+          </span>
+          <button id="intro-close" class="intro-close" type="button">
+            Close (Esc)
+          </button>
+        </div>
+        <iframe
+          id="intro-frame"
+          credentialless
+          title="Total Annihilation 8K Intro"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen
+        ></iframe>
+      </div>
+    </div>
     <script src="app.js"></script>
   </body>
 </html>
