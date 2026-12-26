@@ -1405,6 +1405,13 @@ local function unstick(builder)
     end
     if me.tick - entry.tick < 20 * SECOND then return end
     entry.tick = me.tick
+    -- Close to something that is going up it may well be at work on it. One that
+    -- is only walking is not: its way is blocked.
+    if builder:head_order() == "Move_Ground" then
+        builder:stop()
+        busy_until[id] = me.tick + SECOND
+        return
+    end
     for index = 1, #rising do
         local unit = rising[index]
         if alive(unit) then
@@ -1455,6 +1462,14 @@ local function open_game(builder, menu)
     return false
 end
 
+-- When the commander was last shot at, and whether it is badly hurt.
+local commander_hit = -100000
+local function commander_hurt()
+    local health = num(commander.health_percent)
+    if health > 0 and health <= 1 then health = health * 100 end
+    return health > 0 and health < 55
+end
+
 local function task(builder, is_commander)
     local id = builder.id
     if (busy_until[id] or 0) > me.tick then return end
@@ -1466,7 +1481,14 @@ local function task(builder, is_commander)
         if spots[index].by == id then spots[index].by = nil end
     end
     local reach = is_commander and (counts.plant == 0 and 1500 or 700) or 100000
+    if is_commander and commander_hurt() then reach = 350 end
     busy_until[id] = me.tick + 2 * SECOND
+    -- What it was building when it was hit is finished first.
+    if is_commander and me.tick - commander_hit < 4 * SECOND and help_a_build(builder, 250) then
+        helping[id] = true
+        busy_until[id] = me.tick + 5 * SECOND
+        return
+    end
     if is_commander and open_game(builder, menu) then return end
     -- The commander builds six times as fast as a factory does alone, so the
     -- first builders come out of it with the commander's help.
@@ -1490,7 +1512,7 @@ local function task(builder, is_commander)
     if (counts.mex >= math.min(4, math.floor(#spots / 3)) or metal_map()) and counts.energy >= 3
         -- Guns this side of a working economy cost the game, unless it is being shot at.
         and (metal_income() >= (easy() and 8 or 12) or #hits > 0 or rich_start)
-        and try_defence(builder, menu, is_commander and 700 or 3000) then return end
+        and try_defence(builder, menu, is_commander and reach or 3000) then return end
     if better_mine(menu) and try_better_mine(builder, menu) then return end
     if not is_commander and try_advanced(builder, menu) then return end
     if not is_commander and counts.plant > 0 and metal_income() >= 15 and try_geo(builder, menu, 2600) then return end
@@ -1510,7 +1532,7 @@ local function task(builder, is_commander)
     if try_store(builder, menu) then return end
     -- Metal piling up is metal wasted: more factories before more mines.
     if metal_floating() then
-        if help_a_build(builder, is_commander and 700 or 1500) then
+        if help_a_build(builder, is_commander and reach or 1500) then
             helping[id] = true
             busy_until[id] = me.tick + 10 * SECOND
             return
@@ -1536,6 +1558,11 @@ local function task(builder, is_commander)
     if help_a_plant(builder) then
         helping[id] = true
         busy_until[id] = me.tick + 20 * SECOND
+        return
+    end
+    if is_commander and help_a_build(builder, 1500) then
+        helping[id] = true
+        busy_until[id] = me.tick + 10 * SECOND
     end
 end
 
@@ -1878,10 +1905,74 @@ end
 
 local fleeing_until = 0
 
+local flee_to
+
 local function go_home()
-    commander:move({ x = math.floor(base.x), z = math.floor(base.z) })
+    flee_to = { x = math.floor(base.x), z = math.floor(base.z) }
+    commander:move(flee_to)
     fleeing_until = me.tick + 12 * SECOND
     busy_until[commander.id] = fleeing_until
+end
+
+-- The D-gun shot on its way: what at, since when, and how often in vain.
+-- Ordering it again makes the commander take aim anew, so one that is told
+-- to fire twice a second never does. It gets SHOT_TIME for each shot.
+local SHOT_TIME = 45
+local shot
+local shot_in_vain = {}   -- unit id -> the tick until which it is not shot at
+
+-- Shoots what threatens the commander from close by. Returns true while it is
+-- at it.
+local function shoot_close(x, z)
+    if shot ~= nil then
+        if me.tick - shot.tick < SHOT_TIME then
+            if alive(shot.target) then return true end
+        elseif alive(shot.target) and shot.times >= 3 then
+            -- Behind something, or too quick: get on with the work instead.
+            shot_in_vain[shot.id] = me.tick + 10 * SECOND
+        end
+    end
+    look_at_enemies()
+    local best, best_distance
+    for index = 1, #enemies do
+        local enemy = enemies[index]
+        if not enemy.flies and enemy.record.commander ~= true and (shot_in_vain[enemy.id] or 0) <= me.tick
+            and alive(enemy.unit) then
+            local ex, ez = at(enemy.unit)
+            -- What shoots comes first.
+            local d = distance2(x, z, ex, ez)
+            if d <= 230 * 230 then
+                if enemy.record.canattack ~= true then d = d + 230 * 230 end
+                if best_distance == nil or d < best_distance then best, best_distance = enemy.unit, d end
+            end
+        end
+    end
+    if best == nil or num(me.energy) < 500 then
+        -- Straight back to work.
+        if shot ~= nil and me.tick >= fleeing_until then busy_until[commander.id] = 0 end
+        shot = nil
+        return false
+    end
+    commander:dgun(best)
+    local again = shot ~= nil and shot.id == best.id
+    shot = { target = best, id = best.id, tick = me.tick, times = again and shot.times + 1 or 1 }
+    busy_until[commander.id] = me.tick + SHOT_TIME
+    return true
+end
+
+-- The game takes every order away from a computer player's commander each time
+-- it is hit, as 3.1c does. Without this it stands there, being shot, until its
+-- time for the lost order has run out. Walking and shooting go on at once; work
+-- is handed out again at the next step.
+local function pick_up_orders()
+    if not free(commander) then return end
+    if shot ~= nil and me.tick - shot.tick < SHOT_TIME and alive(shot.target) then
+        commander:dgun(shot.target)
+    elseif me.tick < fleeing_until and flee_to ~= nil then
+        commander:move(flee_to)
+    else
+        busy_until[commander.id] = 0
+    end
 end
 
 -- Losing the commander can lose the game, so it shoots what comes close,
@@ -1891,37 +1982,41 @@ local function mind_commander()
     if not alive(commander) or base == nil then return end
     local x, z = at(commander)
     local away2 = distance2(x, z, base.x, base.z)
-    local enemy = me:nearest_enemy(commander.x, commander.z)
-    if enemy ~= nil and enemy.alive == true then
-        local ex, ez = at(enemy)
-        local d2 = distance2(x, z, ex, ez)
-        local other_commander = enemy.type ~= nil and enemy.type.commander == true
-        if other_commander then
-            if d2 <= 520 * 520 and me.tick >= fleeing_until then
-                for _, guard in pairs(reserve) do
-                    if alive(guard) then guard:attack(enemy) end
+    look_at_enemies()
+    for index = 1, #enemies do
+        local enemy = enemies[index]
+        if enemy.record.commander == true and alive(enemy.unit) then
+            local ex, ez = at(enemy.unit)
+            local d2 = distance2(x, z, ex, ez)
+            if d2 <= 520 * 520 then
+                if me.tick >= fleeing_until then
+                    for _, guard in pairs(reserve) do
+                        if alive(guard) then guard:attack(enemy.unit) end
+                    end
+                    if away2 > 200 * 200 then
+                        go_home()
+                    else
+                        -- Already home: step directly away from it.
+                        local far = math.max(math.sqrt(d2), 1)
+                        flee_to = { x = math.floor(x + (x - ex) / far * 400), z = math.floor(z + (z - ez) / far * 400) }
+                        commander:move(flee_to)
+                        fleeing_until = me.tick + 8 * SECOND
+                        busy_until[commander.id] = fleeing_until
+                    end
                 end
-                if away2 > 200 * 200 then
-                    go_home()
-                else
-                    -- Already home: step directly away from it.
-                    local far = math.max(math.sqrt(d2), 1)
-                    commander:move({ x = math.floor(x + (x - ex) / far * 400), z = math.floor(z + (z - ez) / far * 400) })
-                    fleeing_until = me.tick + 8 * SECOND
-                    busy_until[commander.id] = fleeing_until
-                end
+                return
             end
-            return
-        end
-        if d2 <= 230 * 230 and num(me.energy) >= 500 then
-            commander:dgun(enemy)
-            return
         end
     end
-    if me.tick < fleeing_until then return end
-    local health = num(commander.health_percent)
-    if health > 0 and health <= 1 then health = health * 100 end
-    if health > 0 and health < 55 and away2 > 250 * 250 then
+    if shoot_close(x, z) then return end
+    if me.tick < fleeing_until then
+        -- Back at work as soon as it is home, or when something is in the way.
+        if away2 < 200 * 200 or free(commander) then fleeing_until, busy_until[commander.id] = 0, 0 end
+        return
+    end
+    -- Hurt, it walks away from where it is being shot at. Once nobody shoots it
+    -- goes on working: only its reach is shorter (see task).
+    if commander_hurt() and me.tick - commander_hit < 5 * SECOND and away2 > 350 * 350 then
         go_home()
     elseif counts.plant > 0 and away2 > 1100 * 1100 then
         go_home()
@@ -2150,6 +2245,10 @@ end
 -- The waiting units answer an attack on anything that is not fighting.
 function hooks.onUnitDamaged(unit, attacker, _, kind)
     if kind ~= "weapon" or attacker == nil or attacker.alive ~= true then return end
+    if commander ~= nil and unit.id == commander.id then
+        commander_hit = me.tick
+        pick_up_orders()
+    end
     local part = kinds[unit.id]
     if part == "combat" and army[unit.id] ~= nil then
         -- A soldier busy with something harmless turns on whoever shoots at it.

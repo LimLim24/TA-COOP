@@ -52,6 +52,10 @@ What it does:
 - gives up on a target its soldiers cannot get at and sends them after another;
   ground units do not chase aircraft;
 - keeps its commander near home, and backs it away from the other commander;
+- gives its commander its orders back when it is hit. The game clears them each
+  time, as 3.1c does, and would leave it standing there under fire;
+- lets its commander finish each shot of the D-gun before ordering the next.
+  Told to fire twice a second it only ever took aim;
 - makes aircraft and hovercraft its whole army when the enemy cannot be walked to.
 
 It reads unit records by what they do, so it plays ARM, CORE and mods alike.
