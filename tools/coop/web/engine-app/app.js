@@ -1464,6 +1464,8 @@ function paintSides(plate, box) {
           said,
         );
       }
+      const intro = "Watch 8K Intro";
+      write("small", 8, 6, intro);
       const other = "Use a different game folder";
       write("small", places.width - 8 - widthOf("small", other), 6, other);
       if (shown("restrow")) {
@@ -1522,4 +1524,36 @@ function paintSides(plate, box) {
     if (!$("start").hidden) draw();
   }, 100);
   draw();
+})();
+
+// Skippable 8K intro modal (Kbot Studios YouTube embed, credentialless for COEP).
+(() => {
+  const modal = $("intro-modal");
+  const frame = $("intro-frame");
+  const openBtn = $("watchintro");
+  const closeBtn = $("intro-close");
+  if (!modal || !frame || !openBtn || !closeBtn) return;
+  const EMBED_URL =
+    "https://www.youtube.com/embed/OU-cZIZYOfM?autoplay=1&rel=0";
+  const open = () => {
+    frame.src = EMBED_URL;
+    modal.hidden = false;
+    closeBtn.focus();
+  };
+  const close = () => {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    frame.src = "";
+  };
+  openBtn.addEventListener("click", open);
+  closeBtn.addEventListener("click", close);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) close();
+  });
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.hidden) {
+      event.preventDefault();
+      close();
+    }
+  });
 })();
