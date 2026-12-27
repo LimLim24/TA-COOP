@@ -55,6 +55,8 @@ What it does:
 - on Hard, keeps its builders on its own side of the map, away from armed
   enemies, and calls back one that is shot at. A third of them go on claiming
   metal until all of it near home is taken;
+- on Hard, has its commander build where it stands. Jobs that do not fit nearby
+  are left to the other builders;
 - on Hard, puts one to three missile towers at each post along the front as its
   income grows. Ground guns over 500 metal wait for the first fusion plant;
 - stops adding buildings when most of the unit limit is used, so that there is
@@ -103,7 +105,7 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
-## Testing the 3.7 trial
+## Testing the 3.8 trial
 
 On Hard, an advanced builder can place one strategic silo after a fusion
 plant finishes. Both the silo and each missile require at least 30 metal and

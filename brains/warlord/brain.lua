@@ -884,7 +884,8 @@ local function try_mex(builder, menu, reach)
         local spot
         if builder == commander and counts.plant > 0 then
             -- The commander stays close to home once the base is going.
-            spot = nearest_spot(base.x, base.z, reach, builder, true)
+            if hard() then spot = nearest_spot(x, z, reach, builder, true)
+            else spot = nearest_spot(base.x, base.z, reach, builder, true) end
         else
             spot = nearest_spot(x, z, reach, builder, builder == commander)
         end
@@ -903,6 +904,15 @@ end
 -- saves it the walk; otherwise behind the base, away from the enemy.
 local function place_behind(builder, record)
     local x, z = at(builder)
+    -- The commander builds where it stands. It is slow on its feet, and every
+    -- walk is time that the strongest builder of all builds nothing.
+    if hard() and builder == commander and distance2(x, z, base.x, base.z) < 900 * 900 then
+        for radius = 120, 360, 120 do
+            if place(builder, record, x, z, radius, radius > 200 and 110 or 150) then return true end
+        end
+        -- What does not fit here is for the other builders, or for later.
+        if counts.plant > 0 and count_of(builders) > 0 then return false end
+    end
     if distance2(x, z, base.x, base.z) < 600 * 600 and place(builder, record, x, z, 200) then return true end
     local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
     local bx = base.x - (rally.x - base.x) / far * 200
@@ -1185,7 +1195,16 @@ local function try_plant(builder, menu)
         end
     end
     if best == nil then return false end
-    local ok, px, pz = place_at_back(builder, best, 330)
+    local ok, px, pz
+    if hard() and builder == commander and counts.plant > 0 and count_of(builders) > 0 then
+        local x, z = at(builder)
+        if distance2(x, z, base.x, base.z) > 700 * 700 then return false end
+        ok, px, pz = place(builder, best, x, z, 150, 300)
+        if ok and distance2(x, z, px, pz) > 520 * 520 then
+            builder:stop()
+            return false
+        end
+    else ok, px, pz = place_at_back(builder, best, 330) end
     if ok then
         if DEBUG then print(string.format("plant order %s by %s at %.0f,%.0f metal %.0f", tostring(best.unitname), tostring(builder.type_name), px, pz, num(me.metal))) end
         yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
@@ -1401,7 +1420,7 @@ local function try_front(builder, menu, reach)
         for index = 1, math.min(places, #front) do
             local post = front[index]
             if post.shut <= me.tick and guns_near(post.x, post.z, wanted > 1 and 280 or 210, kind) < wanted
-                and distance2(bx, bz, post.x, post.z) < (reach + 400) * (reach + 400) then
+                and distance2(bx, bz, post.x, post.z) < (reach + (reach < 500 and 0 or 400)) ^ 2 then
                 local record
                 for other = 1, #menu.defences do
                     local gun = menu.defences[other]
@@ -1823,7 +1842,7 @@ local function task(builder, is_commander)
     for index = 1, #spots do
         if spots[index].by == id then spots[index].by = nil end
     end
-    local reach = is_commander and (counts.plant == 0 and 1500 or 700) or 100000
+    local reach = is_commander and (counts.plant == 0 and 1500 or (hard() and counts.mex >= 8 and 450 or 700)) or 100000
     if is_commander and commander_hurt() then reach = 350 end
     busy_until[id] = me.tick + 2 * SECOND
     -- What it was building when it was hit is finished first.
@@ -1870,7 +1889,7 @@ local function task(builder, is_commander)
     if better_mine(menu) and try_better_mine(builder, menu) then return end
     if not is_commander and try_advanced(builder, menu) then return end
     if not is_commander and counts.plant > 0 and metal_income() >= 15 and try_geo(builder, menu, 2600) then return end
-    if try_radar(builder, menu) then return end
+    if not (is_commander and hard()) and try_radar(builder, menu) then return end
     if not is_commander and counts.mex >= 6 and try_wreck(builder, 1000) then
         busy_until[id] = me.tick + 4 * SECOND
         return
