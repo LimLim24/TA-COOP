@@ -18,6 +18,10 @@ local DEBUG = false
 -- Parts that would each need a name of their own: one Lua file holds 200 local
 -- names at most.
 local more = { strikes = 0, values = {} }
+-- Each change can play alone against the same baseline in a headless match.
+more.expansion = true
+more.raids = true
+more.response = true
 
 local armed = false
 local ready = false
@@ -760,6 +764,28 @@ local function spot_open(spot, builder)
     return false
 end
 
+-- Before the factory, keep the commander near home if there is a local
+-- deposit. Once the base is running, break close choices in favour of the
+-- contested half of our territory. Do not invite a walk through recent fire.
+function more.route_cost(spot, commander_trip)
+    local home = distance2(spot.x, spot.z, base.x, base.z)
+    if commander_trip then
+        if counts.plant == 0 and home > 480 * 480 then return 4 end
+        return 1
+    end
+    if counts.mex < 3 or counts.mex >= 9 then return 1 end
+    for index = #hits, math.max(1, #hits - 7), -1 do
+        local hit = hits[index]
+        if hit.till > me.tick and distance2(spot.x, spot.z, hit.x, hit.z) < 450 * 450 then
+            return 4
+        end
+    end
+    local away = distance2(spot.x, spot.z, enemy_base.x, enemy_base.z)
+    if home > away then return 2 end
+    if home * 4 >= away then return 0.65 end
+    return 1
+end
+
 local function nearest_spot(x, z, reach, builder, careful)
     -- Nearest first; one that turns out to be cut off is passed over.
     for _ = 1, 8 do
@@ -776,6 +802,9 @@ local function nearest_spot(x, z, reach, builder, careful)
                 -- A rich deposit is worth a longer walk than a poor one.
                 local near = d <= reach * reach
                 d = d * math.max(1, math.min(16, (2000 / math.max(spot.metal, 1)) ^ 2))
+                if near and more.expansion and hard() and not air_war then
+                    d = d * more.route_cost(spot, careful)
+                end
                 if near and (best_distance == nil or d < best_distance) then
                     best, best_distance = spot, d
                 end
@@ -1801,7 +1830,77 @@ end
 -- The support sets off a little after the front, so as not to arrive first.
 local follow = {}
 
+-- Two front-line units can deny an exposed expansion before the first
+-- eight are ready. Count the pair in that wave and rejoin it on launch.
+more.pair = {}
+more.responders = {}
+more.probe_at = 0
+function more.probe(waiting)
+    if not more.raids or not hard() or air_war or waves > 0 or waiting < 4
+        or me.tick < more.probe_at or me.tick - last_alarm < 15 * SECOND then return end
+    more.probe_at = me.tick + 5 * SECOND
+    local pair = {}
+    for id, unit in pairs(reserve) do
+        if roles[id] == "front" and alive(unit) and not more.responders[id] then
+            pair[#pair + 1] = unit
+            if #pair == 2 then break end
+        end
+    end
+    if #pair < 2 then return end
+    look_at_enemies()
+    local target, best
+    for index = 1, #enemies do
+        local e = enemies[index]
+        if is_mex(e.record) and alive(e.unit) and (out_of_reach[e.id] or 0) <= me.tick
+            and distance2(e.x, e.z, enemy_base.x, enemy_base.z) > 700 * 700 then
+            local d = distance2(e.x, e.z, rally.x, rally.z)
+            if best == nil or d < best then target, best = e, d end
+        end
+    end
+    if target == nil then return end
+    -- Check only the nearest expansion. Ignore air-only weapons.
+    for index = 1, #enemies do
+        local e = enemies[index]
+        if e.record.canattack == true and not e.flies and alive(e.unit)
+            and distance2(e.x, e.z, target.x, target.z) < 550 * 550 then
+            local weapon = e.record.weapon1
+            if not (weapon and weapons[weapon] and weapons[weapon].toairweapon == true) then return end
+        end
+    end
+    for index = 1, 2 do
+        local unit = pair[index]
+        unit:attack(target.unit)
+        more.pair[unit.id] = unit
+    end
+    more.probe_at = me.tick + 35 * SECOND
+end
+
+function more.recall()
+    for id, unit in pairs(more.pair) do
+        if reserve[id] == unit and alive(unit) then unit:move(rally) end
+    end
+    more.pair = {}
+end
+
+-- An outpost alarm sends one detachment. Break off if the attacker leads
+-- it away from the damaged outpost or another wave is ready to march.
+function more.regroup(force)
+    for id, order in pairs(more.responders) do
+        local unit = reserve[id]
+        local done = force or not alive(unit) or not alive(order.target) or me.tick >= order.until_tick
+        if not done then
+            local x, z = at(order.target)
+            done = distance2(x, z, order.x, order.z) > 500 * 500
+        end
+        if done then
+            more.responders[id] = nil
+            if alive(unit) then unit:move(rally) end
+        end
+    end
+end
+
 local function launch_wave()
+    more.pair, more.responders = {}, {}
     for id, unit in pairs(reserve) do
         if alive(unit) then
             army[id] = unit
@@ -1817,6 +1916,12 @@ local function review_army()
     local waiting = count_of(reserve)
     local late = me.tick - last_wave > (hard() and 150 or 240) * SECOND
     if waiting >= wave_size() or (waiting >= 5 and late and waves > 0) then launch_wave() end
+    if next(more.responders) ~= nil then more.regroup(false) end
+    if next(more.pair) ~= nil and me.tick >= more.probe_at then
+        more.recall()
+        more.probe_at = me.tick + 10 * SECOND
+    end
+    if next(more.pair) == nil and waiting < wave_size() then more.probe(waiting) end
     local asked = 0
     for id, unit in pairs(army) do
         if not alive(unit) then
@@ -2317,6 +2422,7 @@ function hooks.onUnitDestroyed(unit, _, wreck)
     else
         reserve[id], army[id], sent_after[id] = nil, nil, nil
         guards[id], planes[id], roles[id] = nil, nil, nil
+        more.pair[id], more.responders[id] = nil, nil
     end
 end
 
@@ -2354,6 +2460,35 @@ function hooks.onUnitDamaged(unit, attacker, _, kind)
     end
     local flier = attacker.type ~= nil and attacker.type.canfly == true
     local ax, az = at(attacker)
+    local home = distance2(ax, az, base.x, base.z)
+    if more.response and hard() and not air_war and home > 1200 * 1200 then
+        -- A lone attacker at an outlying mine should not pull the next wave
+        -- off the rally point. Send up to three nearby responders, closest first.
+        if next(more.responders) ~= nil then return end
+        local nearby = {}
+        for id, unit in pairs(reserve) do
+            if alive(unit) and more.pair[id] == nil and (not flier or roles[id] == "sky") then
+                local x, z = at(unit)
+                local d = distance2(ax, az, x, z)
+                if d <= 1500 * 1500 then
+                    local pos = #nearby + 1
+                    while pos > 1 and nearby[pos - 1].d > d do pos = pos - 1 end
+                    if pos <= 3 then
+                        table.insert(nearby, pos, { unit = unit, d = d })
+                        nearby[4] = nil
+                    end
+                end
+            end
+        end
+        for index = 1, #nearby do
+            local guard = nearby[index].unit
+            more.responders[guard.id] = { target = attacker, x = ax, z = az, until_tick = me.tick + 25 * SECOND }
+            guard:attack(attacker)
+        end
+        return
+    end
+    if next(more.responders) ~= nil then more.regroup(true) end
+    if home <= 1200 * 1200 and next(more.pair) ~= nil then more.recall() end
     for _, group in ipairs({ guards, reserve }) do
         for id, guard in pairs(group) do
             -- The guards do not follow a raider across the map.
@@ -2376,7 +2511,10 @@ function hooks.onCommandDone(unit, _, result)
 end
 
 function hooks.onUnitIdle(unit)
-    if army[unit.id] ~= nil and alive(unit) and ready then send(unit) end
+    if (more.pair[unit.id] or more.responders[unit.id]) and alive(unit) and ready then
+        more.pair[unit.id], more.responders[unit.id] = nil, nil
+        unit:move(rally)
+    elseif army[unit.id] ~= nil and alive(unit) and ready then send(unit) end
 end
 
 function hooks.fits() return true end

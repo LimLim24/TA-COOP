@@ -86,6 +86,42 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
+## Testing 3.3 against 3.1
+
+This candidate starts from 3.1. Three decisions change on Hard on connected
+land maps. Each can be tested separately.
+
+- `expansion` favours short commander trips before the first factory. From
+  three to eight extractors, builders favour contested metal on their own
+  side when travel costs are close and avoid sites under recent fire.
+- `raids` sends two front-line units from the first four or more reserves
+  to an exposed outlying extractor. They turn back after 35 seconds or on
+  a home alarm. They still count towards the first wave of eight.
+- `response` sends up to three nearby reserves to a distant alarm. They stop
+  chasing after 25 seconds or 500 map units of pursuit. Home alarms still
+  call the whole reserve.
+
+Run `lua5.4 tools/coop/tests/warlord_33.lua` from the repository root for
+isolated decisions. For headless games, use a full checkout with the
+3.1 commit available. Use a fresh output path for each run.
+
+```sh
+mkdir -p /tmp/warlord-baseline
+git archive 36c326ec6 brains/warlord | tar -x -C /tmp/warlord-baseline
+python3 tools/coop/tests/warlord_matches.py ./build/open-annihilation \
+  "/path/to/Total Annihilation" /tmp/warlord-baseline/brains/warlord results-33 \
+  --maps "Comet Catcher" "Painted Desert" --seeds 11 23 \
+  --variants control expansion raids response all
+```
+
+Each map, seed and variant plays four games. Both versions play each
+seat as each faction. The control disables all three changes. The example
+runs 80 games. Start with one map, one seed and `--variants all` for four.
+The CSV reports outcomes from the candidate's perspective and links each
+row to a match log. Keep timeouts and draws separate. Compare complete
+blocks by map, seat and faction before combining them. Repeat promising
+changes with fresh seeds and more maps before promoting the candidate.
+
 ## Trying it against the built-in player
 
 ```sh
