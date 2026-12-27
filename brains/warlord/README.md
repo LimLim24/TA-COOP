@@ -36,11 +36,22 @@ What it does:
 - picks its soldiers by what they are worth in a fight for the metal they cost
   (health, firepower, reach and price), the best the most often. A few watch
   the sky;
-- on Medium and Hard, builds an aircraft factory once the economy carries it.
-  Its aircraft fly round the base, so that whatever comes is seen early, until
-  there are six bombers. Those then go out together, one more each time, at what
-  the enemy has least cover over and at what soldiers cannot reach, and come home
-  when a third are left. Fighters meet enemy aircraft;
+- builds aircraft once the economy carries them. On Hard, standard aircraft
+  launch strikes in groups of three to six and park between sorties. The
+  first construction aircraft unlocks the advanced aircraft plant. At 45
+  metal per second a second advanced plant can follow;
+- on Hard, builds up to 24 Hawks or Vamps (36 at higher income) and up to
+  six Brawlers or Rapiers. The advanced wing patrols the base. Three or
+  more gunships can raid an outlying extractor or builder when the closest
+  candidate has no nearby anti-air cover. A home threat recalls the wing;
+- at 20 advanced fighters, holds four back and attacks priority structures
+  together with the rest. Only ground-capable fighters receive ground
+  orders. A push ends after 90 seconds, a home alarm, loss of targets or
+  heavy losses. The wing regroups for at least 45 seconds;
+- directs completed Big Berthas, Intimidators, Annihilators and Doomsday
+  Machines at reachable structures near the enemy start. Power, factories
+  and heavy guns take priority. A target taking no damage for 30 seconds
+  is passed over for a minute. Construction priorities for guns are unchanged;
 - stops adding buildings when most of the unit limit is used, so that there is
   room for soldiers;
 - keeps streets and factory exits clear so its own base never walls it in,
@@ -65,7 +76,8 @@ What it does:
 - makes aircraft and hovercraft its whole army when the enemy cannot be walked to.
 
 It reads unit records by what they do, so it plays ARM, CORE and mods alike.
-The one exception is the geothermal plant, known by the GEO in its name. It sees the whole map, as the built-in player does.
+The geothermal plant, advanced wing and heavy guns use the stock unit
+names. It sees the whole map, as the built-in player does.
 
 ## Where it comes from
 
@@ -85,6 +97,36 @@ The code here is written from scratch.
 Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
+
+## Testing the 3.5 trial
+
+On Hard, an advanced builder can place one strategic silo after a fusion
+plant finishes. Both the silo and each missile require at least 30 metal and
+1000 energy per second, stores at least 50% and 65% full respectively, and
+enough projected surplus and reserves to cover the cost. The silo holds its
+missile until at least three useful enemy buildings fit in range of one blast.
+It favours the highest count, then the value and proximity of those buildings
+to the aim point. Friendly units near the aim point veto the shot at launch.
+
+This trial branches from 3.1. Run `lua5.4 tools/coop/tests/warlord_35.lua`
+from the repository root for isolated order checks. For actual games use
+the native engine and an installed game with both factions and advanced units.
+
+```sh
+mkdir -p /tmp/warlord-base
+git archive 36c326ec6 brains/warlord | tar -x -C /tmp/warlord-base
+python3 tools/coop/tests/warlord_matches.py ./build/open-annihilation \
+  "/path/to/Total Annihilation" /tmp/warlord-base/brains/warlord results-35 \
+  --variants air siege nukes combined --ticks 108000
+```
+
+The example plays 96 matches across Comet Catcher, Metal Heck and Painted
+Desert, swapping seats and factions for each seed. Add `--maps "Comet Catcher"
+--seeds 11` for a 16-game smoke test. Use a fresh output directory per run.
+Check actual factory queues, the number of fighters at launch and the first
+siege target in Brain Lab. In long matches check fusion completion, missile
+production and the cluster hit by each launch. Compare wins within complete blocks and report
+timeouts separately. Use `--variants control` to disable all three changes.
 
 ## Trying it against the built-in player
 
