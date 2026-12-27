@@ -273,3 +273,52 @@ me.tick=me.tick+300
 more.mind_silo()
 assert(silo.aim.x==6656 and not more.silo.ready and silo.built==1)
 ]])
+for _,side in ipairs({"ARM","COR"}) do
+test(side.." keeps the opening close and prefers vehicles", "local side='"..side.."'\n"..[[
+local tank={unitname="tank",canmove=true,canattack=true,buildcostmetal=80}
+local lab={unitname=side.."LAB",bmcode=0,builder=true,menu={tank},buildcostmetal=300}
+local vp={unitname=side.."VP",bmcode=0,builder=true,menu={tank},buildcostmetal=600}
+local solar={unitname=side.."SOLAR",bmcode=0,energymake=20}
+local wind={unitname=side.."WIN",bmcode=0,energymake=50}
+local mex={unitname=side.."MEX",bmcode=0,extractsmetal=1}
+commander=mock(1,1000,{unitname=side.."COM",menu={lab,vp,wind,solar,mex}})
+local menu=builder_menu(commander.type)
+local orders={}
+function commander:build(r,p)
+    orders[#orders+1]={r,p.x}
+    return true
+end
+function me:unit_count_of() return 0 end
+function game.map:passable() return 1 end
+function game.map:reachable() return true end
+brain={random=function() return 1 end}
+function brain.place(r,p,radius)
+    if r==vp then
+        assert(p.x==commander.x and radius==192)
+        return 0,0,p.x,p.z+128
+    end
+    return 0,0,p.x,p.z
+end
+metal_under=function() return 3000 end
+local function deposit(cx,m)
+    return {x=cx*16+8,z=1000,cx=cx,cz=62,metal=m,retry=0}
+end
+spots={deposit(72,500),deposit(78,2000),deposit(92,3000)}
+if side=="COR" then
+    rich_start=true
+    me.metal=5000
+    spots[2].held=88
+end
+for i=1,3 do assert(open_game(commander,menu)) end
+assert(orders[1][1]==solar and orders[2][1]==solar)
+assert(orders[3][1]==mex and orders[3][2]==1160)
+commander.x=1160
+assert(open_game(commander,menu))
+if side=="ARM" then
+    assert(orders[4][1]==mex and orders[4][2]==1256)
+    assert(open_game(commander,menu))
+end
+assert(orders[#orders][1]==vp and yards[1].x==1160)
+assert(not open_game(commander,menu))
+]])
+end
