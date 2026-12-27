@@ -86,6 +86,34 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
+## Testing the 3.4 factory decision
+
+This trial starts from 3.1. A tracking missile that can hit ground targets can
+now compete for a ground production order on Hard. It needs three front-line
+units and fewer than one in four soldiers in the sky defence role. The extra
+selection chance is at most one in four when the factory has ordinary ground
+choices. Dedicated air defence orders, the opening and wave timing stay as
+in 3.1. Island warfare keeps the original choices.
+
+Run `lua5.4 tools/coop/tests/warlord_34.lua` from the repository root to check
+the selection rule with synthetic weapons. For a gameplay comparison use
+a native engine, the installed game and a checkout containing 3.1.
+
+```sh
+mkdir -p /tmp/warlord-base
+git archive 36c326ec6 brains/warlord | tar -x -C /tmp/warlord-base
+python3 tools/coop/tests/warlord_matches.py ./build/open-annihilation \
+  "/path/to/Total Annihilation" /tmp/warlord-base/brains/warlord results-34
+```
+
+The default run plays 24 games across Comet Catcher, Metal Heck and Painted
+Desert. Each seed plays four games with both versions in each seat as each
+faction. Use a new output folder and add `--variants control` to disable the
+new choice. Compare complete blocks in results.csv and keep draws separate
+from timeouts. Inspect the match logs for stopped scripts. Before promoting
+the trial, verify the actual factions field eligible missile units and repeat
+on fresh seeds.
+
 ## Trying it against the built-in player
 
 ```sh

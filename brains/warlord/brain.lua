@@ -18,6 +18,7 @@ local DEBUG = false
 -- Parts that would each need a name of their own: one Lua file holds 200 local
 -- names at most.
 local more = { strikes = 0, values = {} }
+more.missiles = true
 
 local armed = false
 local ready = false
@@ -1018,14 +1019,42 @@ function more.value(record)
     return more.values[key]
 end
 
--- The best soldiers for the money, the better the more often, so that there is
--- still some variety.
-function more.pick(list)
+-- Tracking missiles count towards air defence. Some can also support
+-- ground attacks. Leave specialist weapons and aircraft to their own orders.
+function more.dual(record)
+    if record.canfly == true or type(record.weapon1) ~= "string" then return false end
+    local w = weapons[record.weapon1]
+    return w ~= nil and w.guidance == true and w.tracks == true
+        and w.toairweapon ~= true and w.waterweapon ~= true and w.stockpile ~= true
+        and w.interceptor ~= true and w.paralyzer ~= true and field(w, "range") >= 380
+end
+
+-- Keep the original lottery for ordinary troops. Once a front line exists,
+-- ground-capable missile units may take at most a quarter of its weight.
+function more.pick(list, missile_limit)
     local total, scores = 0, {}
+    local missiles, weight = {}, 0
     for index = 1, #list do
-        local score = role_of(list[index]) ~= "sky" and more.value(list[index]) ^ 2 or 0
-        scores[index] = score
-        total = total + score
+        local record = list[index]
+        if role_of(record) ~= "sky" then
+            scores[index] = more.value(record) ^ 2
+            total = total + scores[index]
+        else
+            scores[index] = 0
+            if missile_limit and index <= missile_limit and more.dual(record) then
+                missiles[index] = more.value(record) ^ 2
+                weight = weight + missiles[index]
+            end
+        end
+    end
+    if weight > 0 and total > 0 then
+        local share = math.min(1, total / (3 * weight))
+        for index = 1, #list do
+            if missiles[index] then
+                scores[index] = missiles[index] * share
+                total = total + scores[index]
+            end
+        end
     end
     if total <= 0 then return nil end
     local roll = brain.random(1000) / 1000 * total
@@ -1698,7 +1727,8 @@ local function produce(plant)
     local wanted = "front"
     if tally.sky < math.min(all * 0.25, all * 0.06 + enemy_aircraft * 0.5) then wanted = "sky" end
     if wanted == "front" then
-        local best = more.pick(list)
+        local mix = more.missiles and hard() and not air_war and tally.front >= 3 and tally.sky * 4 < all
+        local best = more.pick(list, mix and allowed)
         if best ~= nil then
             plant:queue(best)
             return
