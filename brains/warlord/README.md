@@ -5,10 +5,17 @@ other brain was chosen for it. Easy and Medium stay the built-in player.
 
 What it does:
 
-- claims metal straight away. An extractor only ever goes on a deposit, one
+- On Hard land starts with ordinary resources the commander tries two solar collectors, the two
+  nearest deposits and a vehicle plant. It skips deposits over 320 units away
+  or more than 384 from spawn. It looks within 192 units for a clear factory
+  exit before falling back to normal placement. Distant deposits wait until
+  after the opening unless the factory cannot be funded or placed.
+- An extractor only ever goes on a deposit, one
   cell to the side at most, and nothing else is built on a deposit it could
   still use. On metal worlds extractors go round the base;
-- opens with extractor, power, power, factory, power, extractor, since energy is
+- with plenty in store the factory comes first, and on metal worlds or lower
+  levels it opens with extractor, power,
+  power, factory, power, extractor, since energy is
   what runs out first. The commander then helps the factory with the first
   builders. Rich deposits are claimed before poor ones. Its builders claim no
   more metal while stored energy is under 30%: without power every extractor
@@ -20,11 +27,11 @@ What it does:
 - builds an advanced factory late: at 30 metal a second, with three factories
   and twenty soldiers. Done at half that income it lost most of its matches. The
   advanced builders then replace the richest extractors with better ones;
-- opens differently when there is more in store. From 1800 of each resource the
+- on other starts with more in store, changes the order. From 1800 of each resource the
   factory comes first, then power and metal. From 4000 it is factories first,
   with more builders, and power early enough to run them all. Below that the
   economy comes first;
-- stands its factories at the back of the base and its guns in front. Where the
+- stands later factories at the back of the base and its guns in front. Where the
   back has no room (the edge of the map, a cliff) they go beside the middle;
 - builds no guns until it makes 12 metal a second (8 on Easy), unless it is
   shot at or started rich. Then a front line goes up first, a missile tower and
@@ -105,7 +112,7 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
-## Testing the 3.8 trial
+## Testing the 3.9 trial
 
 On Hard, an advanced builder can place one strategic silo after a fusion
 plant finishes. Both the silo and each missile require at least 30 metal and

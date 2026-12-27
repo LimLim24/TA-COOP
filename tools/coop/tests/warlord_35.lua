@@ -92,29 +92,29 @@ for _,side in ipairs({"ARM","CORE"}) do
     factory.type=advanced
     produce(factory)
     assert(factory.queued==hawk)
-    fleet(4,hawk)
+    fleet(10,hawk)
     produce(factory)
     assert(factory.queued==brawl)
-    for i=1,4 do hooks.onUnitDestroyed(more.wing[i].unit) end
+    for i=1,10 do hooks.onUnitDestroyed(more.wing[i].unit) end
 end
 ]])
 test("mass strike, retained patrol, no repeated orders and recall", [[
-fleet(19,hawk)
+fleet(9,hawk)
 more.fly_wing()
-assert(aimed(nil)==19)
-hooks.onUnitFinished(mock(20,1000,hawk))
+assert(aimed(nil)==9)
+hooks.onUnitFinished(mock(10,1000,hawk))
 more.fly_wing()
-assert(aimed(contacts[1])==16 and aimed(nil)==4)
+assert(aimed(contacts[1])==8 and aimed(nil)==2)
 more.fly_wing()
-assert(more.wing[20].unit.attacks==1)
+assert(more.wing[10].unit.attacks==1)
 contacts[3]=mock(105,1150,{unitname="enemy",canfly=true,canattack=true})
 me.tick=720
 more.fly_wing()
-assert(aimed(contacts[3])==20 and not more.until_tick)
+assert(aimed(contacts[3])==10 and not more.until_tick)
 contacts[3].alive=false
 me.tick=840
 more.fly_wing()
-assert(aimed(nil)==20)
+assert(aimed(nil)==10)
 ]])
 test("gunships raid exposed mines and avoid nearby missiles", [[
 fleet(3,brawl)
@@ -200,9 +200,9 @@ assert(builder.assist==factory)
 test("advanced strike breaks off after half the attacking force is lost", [[
 fleet(20,hawk)
 more.fly_wing()
-for i=13,20 do hooks.onUnitDestroyed(more.wing[i].unit) end
+for i=12,20 do hooks.onUnitDestroyed(more.wing[i].unit) end
 more.fly_wing()
-assert(aimed(nil)==12 and more.until_tick==nil)
+assert(aimed(nil)==11 and more.until_tick==nil)
 ]])
 test("silo needs advanced menu, completed fusion, surplus and reserves", [[
 local plant,silo=nuclear()
@@ -273,3 +273,51 @@ me.tick=me.tick+300
 more.mind_silo()
 assert(silo.aim.x==6656 and not more.silo.ready and silo.built==1)
 ]])
+for _,side in ipairs({"ARM","COR"}) do
+test(side.." keeps the opening close and prefers vehicles", "local side='"..side.."'\n"..[[
+local tank={unitname="tank",canmove=true,canattack=true,buildcostmetal=80}
+local lab={unitname=side.."LAB",bmcode=0,builder=true,menu={tank},buildcostmetal=300}
+local vp={unitname=side.."VP",bmcode=0,builder=true,menu={tank},buildcostmetal=600}
+local solar={unitname=side.."SOLAR",bmcode=0,energymake=20}
+local wind={unitname=side.."WIN",bmcode=0,energymake=50}
+local mex={unitname=side.."MEX",bmcode=0,extractsmetal=1}
+commander=mock(1,1000,{unitname=side.."COM",menu={lab,vp,wind,solar,mex}})
+local menu=builder_menu(commander.type)
+local orders={}
+function commander:build(r,p)
+    orders[#orders+1]={r,p.x}
+    return true
+end
+function me:unit_count_of() return 0 end
+function game.map:passable() return 1 end
+function game.map:reachable() return true end
+brain={random=function() return 1 end}
+function brain.place(r,p,radius)
+    if r==vp then
+        assert(p.x==commander.x and radius==192)
+        return 0,0,p.x,p.z+128
+    end
+    return 0,0,p.x,p.z
+end
+metal_under=function() return 3000 end
+local function deposit(cx,m)
+    return {x=cx*16+8,z=1000,cx=cx,cz=62,metal=m,retry=0}
+end
+spots={deposit(72,500),deposit(78,2000),deposit(92,3000)}
+if side=="COR" then
+    me.metal=1500
+    spots[2].held=88
+end
+for i=1,3 do assert(open_game(commander,menu)) end
+assert(orders[1][1]==solar and orders[2][1]==solar)
+assert(orders[3][1]==mex and orders[3][2]==1160)
+commander.x=1160
+assert(open_game(commander,menu))
+if side=="ARM" then
+    assert(orders[4][1]==mex and orders[4][2]==1256)
+    assert(open_game(commander,menu))
+end
+assert(orders[#orders][1]==vp and yards[1].x==1160)
+assert(not open_game(commander,menu))
+]])
+end
