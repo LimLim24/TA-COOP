@@ -44,7 +44,7 @@ What it does:
   six Brawlers or Rapiers. The advanced wing patrols the base. Three or
   more gunships can raid an outlying extractor or builder when the closest
   candidate has no nearby anti-air cover. A home threat recalls the wing;
-- at 20 advanced fighters, holds four back and attacks priority structures
+- at 10 advanced fighters, holds two back and attacks priority structures
   together with the rest. Only ground-capable fighters receive ground
   orders. A push ends after 90 seconds, a home alarm, loss of targets or
   heavy losses. The wing regroups for at least 45 seconds;
@@ -98,7 +98,7 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
-## Testing the 3.5 trial
+## Testing the 3.6 trial
 
 On Hard, an advanced builder can place one strategic silo after a fusion
 plant finishes. Both the silo and each missile require at least 30 metal and

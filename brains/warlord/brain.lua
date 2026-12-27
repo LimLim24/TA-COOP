@@ -22,6 +22,8 @@ local more = { strikes = 0, values = {} }
 
 more.air = true
 more.light_limit = 6
+-- Advanced fighters that make an attack, and how many of them stay home.
+more.push, more.keep = 10, 2
 more.siege = true
 more.nukes = true
 more.silo_after, more.fusion = 0, {}
@@ -31,7 +33,9 @@ more.fusions = { ARMFUS = true, CORFUS = true, ARMCKFUS = true, CORCKFUS = true,
 more.wing, more.batteries = {}, {}
 more.aircraft = { ARMHAWK = "fighter", CORVAMP = "fighter", ARMBRAWL = "gunship", CORAPE = "gunship" }
 more.heavy = { ARMBRTHA = "cannon", CORINT = "cannon", ARMANNI = "beam", CORDOOM = "beam" }
+-- A unit that has just died has no record any more.
 function more.name(record)
+    if record == nil then return "" end
     return string.upper(tostring(record.unitname))
 end
 
@@ -1612,15 +1616,52 @@ function more.can_fund(metal, energy, seconds)
         and e - es * 0.30 + seconds * (energy_income() - num(me.energy_requested)) >= energy
 end
 
+-- Fusion gives more power for its metal than solar plants do, and the
+-- advanced aircraft and missiles run on power. The general power rule only
+-- ever found the small plants, so advanced builders see to it themselves.
+more.fusion_after = 0
+-- These are far bigger than anything else behind the factories, so the search
+-- goes on past the crowded middle of the base.
+function more.place_big(builder, record)
+    if place_behind(builder, record) then return true end
+    for radius = 700, 1500, 400 do
+        if place(builder, record, base.x, base.z, radius, 150) then return true end
+    end
+    return false
+end
+
+function more.try_fusion(builder, menu)
+    if me.tick < more.fusion_after or metal_income() < 35 or crowded(0.9) then return false end
+    local n = 0
+    for id, plant in pairs(more.fusion) do
+        if alive(plant) then n = n + 1 else more.fusion[id] = nil end
+    end
+    if n >= math.min(3, math.floor(metal_income() / 35)) then return false end
+    for _, unit in ipairs(rising) do
+        if more.fusions[more.name(unit.type)] then return false end
+    end
+    local best
+    for _, record in ipairs(menu.energy) do
+        if more.fusions[more.name(record)] and (best == nil or field(record, "buildcostmetal") < field(best, "buildcostmetal")) then best = record end
+    end
+    if best == nil or num(me.metal) + metal_income() * 120 < field(best, "buildcostmetal")
+        or num(me.energy) + energy_income() * 120 < field(best, "buildcostenergy") then return false end
+    local placed = more.place_big(builder, best)
+    more.fusion_after = me.tick + (placed and 90 or 10) * SECOND
+    if placed and DEBUG then print("fusion order " .. tostring(best.unitname)) end
+    return placed
+end
+
 function more.try_silo(builder, record)
     if not record or more.silo or me.tick < more.silo_after or crowded(0.9) then return false end
     for _, unit in ipairs(rising) do
         if more.launchers[more.name(unit.type)] then return false end
     end
-    if not more.can_fund(field(record, "buildcostmetal"), field(record, "buildcostenergy"), 90) then
+    if not more.can_fund(field(record, "buildcostmetal"), field(record, "buildcostenergy"), 180) then
         return false
     end
-    local placed = place_behind(builder, record)
+    local placed = more.place_big(builder, record)
+    if placed and DEBUG then print("silo order") end
     more.silo_after = me.tick + (placed and 90 or 10) * SECOND
     return placed
 end
@@ -1715,10 +1756,14 @@ function more.mind_silo()
         silo.after = me.tick + 10 * SECOND
         if target and unit:attack_ground({ x = target.x, z = target.z }) == true then
             silo.ready, silo.after = false, me.tick + 30 * SECOND
+            if DEBUG then print("nuke fired at " .. target.count .. " buildings") end
         end
     elseif more.can_fund(field(weapon, "metalpershot"), field(weapon, "energypershot"),
-        math.max(1, field(weapon, "reloadtime") / SECOND)) then
-        if unit:stockpile(1) == true then silo.after = me.tick + 10 * SECOND end
+        math.max(1, field(weapon, "reloadtime") / SECOND) * 2) then
+        if unit:stockpile(1) == true then
+            if DEBUG then print("nuke ordered") end
+            silo.after = me.tick + 10 * SECOND
+        end
     end
 end
 
@@ -1759,7 +1804,8 @@ local function task(builder, is_commander)
     if counts.energy < 2 and try_energy(builder, menu) then return end
     if working_plants() + plant_orders_now() == 0 and try_plant(builder, menu) then return end
     -- Early on the commander sees to power while the first builders claim metal.
-    if not is_commander and menu.silo and more.try_silo(builder, menu.silo) then return end
+    if not is_commander and menu.silo and more.nukes and hard()
+        and (more.try_fusion(builder, menu) or more.try_silo(builder, menu.silo)) then return end
     if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.3
         and try_mex(builder, menu, 3000) then return end
     if (counts.mex >= math.min(4, math.floor(#spots / 3)) or metal_map()) and counts.energy >= 3
@@ -1868,15 +1914,18 @@ end
 -- operational, concentrate air production there and leave the ground army alone.
 function more.build_wing(plant, menu)
     if menu.fighter then
-        if num(me.metal) < 150 or num(me.energy) < num(me.energy_storage) * 0.3 then return true end
         local fighters, ships = 0, 0
         for _, member in pairs(more.wing) do
             if alive(member.unit) then
                 if member.role == "fighter" then fighters = fighters + 1 else ships = ships + 1 end
             end
         end
+        -- One of these takes as much energy as eight tanks. The first attack is
+        -- paid for even when energy is low, the rest only from what is spare.
+        local spare = fighters < more.push and 0.05 or 0.3
+        if num(me.metal) < 150 or num(me.energy) < num(me.energy_storage) * spare then return true end
         local limit = metal_income() >= 45 and 36 or 24
-        if menu.gunship and ships < math.min(6, math.floor(fighters / 4)) then
+        if menu.gunship and fighters >= more.push and ships < math.min(6, math.floor(fighters / 4)) then
             plant:queue(menu.gunship)
         elseif fighters < limit then plant:queue(menu.fighter) end
         return true
@@ -2403,17 +2452,18 @@ function more.fly_wing()
         else more.assign(ship, raid) end
     end
 
-    -- Hold four at home. Retreat on heavy losses, a home alarm or a long
+    -- Hold two at home. Retreat on heavy losses, a home alarm or a long
     -- attack, then rebuild before committing to the next push.
     if more.until_tick and (intruder or not main or #fighters <= more.retreat or me.tick >= more.until_tick) then
         more.until_tick, more.next_push = nil, me.tick + 45 * SECOND
     end
-    if not more.until_tick and not intruder and main and #fighters >= 20 and me.tick >= (more.next_push or 0) then
-        more.until_tick, more.retreat = me.tick + 90 * SECOND, 4 + math.floor((#fighters - 4) / 2)
+    if not more.until_tick and not intruder and main and #fighters >= more.push and me.tick >= (more.next_push or 0) then
+        more.until_tick, more.retreat = me.tick + 90 * SECOND, more.keep + math.floor((#fighters - more.keep) / 2)
+        if DEBUG then print("air push by " .. #fighters .. " fighters at " .. tostring(main.record.unitname)) end
     end
     for index, fighter in ipairs(fighters) do
         local target = intruder
-        if more.until_tick and index > 4 then target = main end
+        if more.until_tick and index > more.keep then target = main end
         if target and not target.flies then
             if not more.can_strafe(fighter.unit) then target = nil end
         end
