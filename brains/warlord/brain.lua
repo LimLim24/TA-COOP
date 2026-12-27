@@ -23,6 +23,11 @@ local more = { strikes = 0, values = {} }
 more.air = true
 more.light_limit = 6
 more.siege = true
+more.nukes = true
+more.silo_after, more.fusion = 0, {}
+more.launchers = { ARMSILO = true, CORSILO = true }
+more.fusions = { ARMFUS = true, CORFUS = true, ARMCKFUS = true, CORCKFUS = true,
+    ARMUWFUS = true, CORUWFUS = true }
 more.wing, more.batteries = {}, {}
 more.aircraft = { ARMHAWK = "fighter", CORVAMP = "fighter", ARMBRAWL = "gunship", CORAPE = "gunship" }
 more.heavy = { ARMBRTHA = "cannon", CORINT = "cannon", ARMANNI = "beam", CORDOOM = "beam" }
@@ -466,7 +471,11 @@ local function builder_menu(record)
         for index = 1, #list do
             local built = list[index]
             if land(built) and structure(built) then
-                if is_mex(built) then
+                if more.nukes and hard() and more.launchers[more.name(built)] then menu.silo = built
+                elseif more.nukes and hard() and more.fusions[more.name(built)] then
+                    -- Fusion may also provide storage. Keep it in the power build list.
+                    menu.energy[#menu.energy + 1] = built
+                elseif is_mex(built) then
                     if menu.mex == nil or field(built, "extractsmetal") > field(menu.mex, "extractsmetal") then
                         menu.mex = built
                     end
@@ -1584,6 +1593,135 @@ local function commander_hurt()
     return health > 0 and health < 55
 end
 
+-- A builder offering a strategic silo has reached the advanced build tree.
+-- Leave the early economy alone and fund only one silo at a time.
+function more.has_fusion()
+    for id, plant in pairs(more.fusion) do
+        if alive(plant) and plant.finished ~= false then return true end
+        more.fusion[id] = nil
+    end
+    return false
+end
+
+function more.can_fund(metal, energy, seconds)
+    if not more.has_fusion() or metal_income() < 30 or energy_income() < 1000 then return false end
+    local m, e = num(me.metal), num(me.energy)
+    local ms, es = num(me.metal_storage), num(me.energy_storage)
+    if m < math.max(400, ms * 0.50) or e < math.max(1000, es * 0.65) then return false end
+    return m - ms * 0.25 + seconds * (metal_income() - num(me.metal_requested)) >= metal
+        and e - es * 0.30 + seconds * (energy_income() - num(me.energy_requested)) >= energy
+end
+
+function more.try_silo(builder, record)
+    if not record or more.silo or me.tick < more.silo_after or crowded(0.9) then return false end
+    for _, unit in ipairs(rising) do
+        if more.launchers[more.name(unit.type)] then return false end
+    end
+    if not more.can_fund(field(record, "buildcostmetal"), field(record, "buildcostenergy"), 90) then
+        return false
+    end
+    local placed = place_behind(builder, record)
+    more.silo_after = me.tick + (placed and 90 or 10) * SECOND
+    return placed
+end
+
+-- Score overlapping discs on a half-radius grid. Each structure touches
+-- only a handful of cells, including centres between adjacent buildings.
+function more.dense_base(unit, weapon)
+    local radius = math.max(64, field(weapon, "areaofeffect") / 2)
+    local spacing = math.floor(radius / 2)
+    local width, height = num(game.map.world_width), num(game.map.world_height)
+    local stride = math.floor(height / spacing) + 1
+    local allies, cells, friendly = { [me.player] = true }, {}, {}
+    for _, row in ipairs(me:players()) do
+        if row.allied then allies[row.player] = true end
+    end
+    game.units:each(function(other)
+        if not alive(other) then return end
+        local x, z = at(other)
+        if allies[other.owner] then
+            friendly[#friendly + 1] = { x = x, z = z }
+            return
+        end
+        local record = other.type
+        if not record or not structure(record) or other.finished == false then return end
+        local name = more.name(record)
+        local value = 0
+        if more.fusions[name] or more.launchers[name] then value = 5
+        elseif record.builder == true or more.heavy[name] then value = 4
+        elseif record.canattack == true then value = 3
+        elseif energy_output(record) > 0 or is_mex(record) or is_maker(record) or is_radar(record) then value = 2
+        elseif store_kind(record) then value = 1 end
+        if value == 0 then return end
+        for i = math.ceil((x - radius) / spacing), math.floor((x + radius) / spacing) do
+            local cx = i * spacing
+            for j = math.ceil((z - radius) / spacing), math.floor((z + radius) / spacing) do
+                local cz = j * spacing
+                local d = distance2(cx, cz, x, z)
+                if d < radius * radius and cx >= 0 and cz >= 0 and cx < width and cz < height then
+                    local key = i * stride + j
+                    local cell = cells[key] or { x = cx, z = cz, count = 0, value = 0, key = key }
+                    cell.count = cell.count + 1
+                    cell.value = cell.value + value * (1 - 0.75 * d / (radius * radius))
+                    cells[key] = cell
+                end
+            end
+        end
+    end)
+    -- Veto nearby friendly positions using the same grid, including allies
+    -- moving through the base. Do this on the actual firing tick.
+    local safe = radius + spacing
+    for _, friend in ipairs(friendly) do
+        for i = math.ceil((friend.x - safe) / spacing), math.floor((friend.x + safe) / spacing) do
+            for j = math.ceil((friend.z - safe) / spacing), math.floor((friend.z + safe) / spacing) do
+                local key = i * stride + j
+                local cell = cells[key]
+                if cell and distance2(friend.x, friend.z, cell.x, cell.z) <= safe * safe then cells[key] = nil end
+            end
+        end
+    end
+    local best
+    for _, cell in pairs(cells) do
+        if cell.count >= 3 and (not best or cell.count > best.count or
+            (cell.count == best.count and (cell.value > best.value or
+            (cell.value == best.value and cell.key < best.key)))) then
+            if unit:reaches({ x = cell.x, z = cell.z }) then best = cell end
+        end
+    end
+    return best
+end
+
+-- The missile builds on the secondary queue. Observe it starting and
+-- finishing before issuing a ground attack. Never queue a batch.
+function more.mind_silo()
+    local silo = more.silo
+    if not silo then return end
+    local unit = silo.unit
+    if not alive(unit) then more.silo = nil return end
+    if me.tick < silo.after then return end
+    local weapon = weapons[unit.type.weapon1]
+    if not weapon or weapon.stockpile ~= true or weapon.interceptor == true then return end
+    local busy = unit:has_background_order()
+    if busy == nil then return end
+    if busy then
+        silo.building = true
+        return
+    end
+    if silo.building then
+        silo.ready, silo.building = true, false
+    end
+    if silo.ready then
+        local target = more.dense_base(unit, weapon)
+        silo.after = me.tick + 10 * SECOND
+        if target and unit:attack_ground({ x = target.x, z = target.z }) == true then
+            silo.ready, silo.after = false, me.tick + 30 * SECOND
+        end
+    elseif more.can_fund(field(weapon, "metalpershot"), field(weapon, "energypershot"),
+        math.max(1, field(weapon, "reloadtime") / SECOND)) then
+        if unit:stockpile(1) == true then silo.after = me.tick + 10 * SECOND end
+    end
+end
+
 local function task(builder, is_commander)
     local id = builder.id
     if (busy_until[id] or 0) > me.tick then return end
@@ -1621,6 +1759,7 @@ local function task(builder, is_commander)
     if counts.energy < 2 and try_energy(builder, menu) then return end
     if working_plants() + plant_orders_now() == 0 and try_plant(builder, menu) then return end
     -- Early on the commander sees to power while the first builders claim metal.
+    if not is_commander and menu.silo and more.try_silo(builder, menu.silo) then return end
     if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.3
         and try_mex(builder, menu, 3000) then return end
     if (counts.mex >= math.min(4, math.floor(#spots / 3)) or metal_map()) and counts.energy >= 3
@@ -2425,6 +2564,7 @@ local function step()
     if hard() and more.air then more.expand_air() end
     if hard() and me.tick % (2 * SECOND) < STEP then
         if more.air and next(more.wing) then more.fly_wing() end
+        if more.nukes then more.mind_silo() end
         if more.siege and next(more.batteries) then more.fire_batteries() end
     end
     mind_commander()
@@ -2505,6 +2645,15 @@ function hooks.onUnitFinished(unit, maker)
         kinds[id], roles[id], planes[id] = "plane", role_of(record), unit
         if base then unit:move({ x = math.floor(base.x), z = math.floor(base.z) }) end
         return
+    end
+    if more.nukes and hard() then
+        local name = more.name(record)
+        if more.fusions[name] then more.fusion[id] = unit end
+        if more.launchers[name] then
+            kinds[id] = "silo"
+            if not more.silo then more.silo = { unit = unit, after = 0 } end
+            return
+        end
     end
     if more.siege and hard() and more.heavy[more.name(record)] then
         more.batteries[id] = { unit = unit }
@@ -2597,6 +2746,8 @@ function hooks.onUnitDestroyed(unit, _, wreck)
         end
     end
     local id = unit.id
+    more.fusion[id] = nil
+    if more.silo and more.silo.unit.id == id then more.silo, more.silo_after = nil, 0 end
     local kind = kinds[id]
     if kind == nil then return end
     kinds[id] = nil

@@ -41,6 +41,27 @@ local function aimed(target)
 end
 contacts[1]=mock(100,5000,{unitname="factory",bmcode=0,builder=true})
 contacts[2]=mock(101,2800,{unitname="mex",bmcode=0,extractsmetal=1})
+local function nuclear()
+    me.metal_produced, me.energy_produced = 60, 2400
+    me.metal_requested, me.energy_requested = 20, 800
+    me.metal, me.metal_storage, me.energy, me.energy_storage = 1600, 2000, 8000, 10000
+    weapons.nuke={stockpile=true,metalpershot=2000,energypershot=180000,reloadtime=5400,areaofeffect=512}
+    local reactor=mock(501,1000,{unitname="ARMFUS",bmcode=0,energymake=1000})
+    local silo=mock(502,1000,{unitname="ARMSILO",bmcode=0,canattack=true,weapon1="nuke",
+        buildcostmetal=3000,buildcostenergy=50000})
+    silo.range=32000
+    function silo:has_background_order() return self.busy==true end
+    function silo:stockpile(n) self.built=(self.built or 0)+n self.busy=true return true end
+    function silo:attack_ground(pt) self.aim=pt return true end
+    return reactor,silo
+end
+local function cluster(x,record,n)
+    for i=1,n do
+        local u=mock(600+#contacts,x+(i%2==0 and 100 or -100),record)
+        u.z=i<=2 and 924 or 1124
+        contacts[#contacts+1]=u
+    end
+end
 ]]
 local function test(name, body)
     local run = assert(load(source .. setup .. body .. "\nend",name,"t",setmetatable({}, {__index=_G})))
@@ -182,4 +203,73 @@ more.fly_wing()
 for i=13,20 do hooks.onUnitDestroyed(more.wing[i].unit) end
 more.fly_wing()
 assert(aimed(nil)==12 and more.until_tick==nil)
+]])
+test("silo needs advanced menu, completed fusion, surplus and reserves", [[
+local plant,silo=nuclear()
+local b=mock(500,1000,{unitname="ARMACK",menu={silo.type,plant.type}})
+plant.type.energystorage=2000
+assert(builder_menu(b.type).energy[1]==plant.type)
+assert(builder_menu(b.type).silo==silo.type)
+assert(not builder_menu({unitname="ARMCK"}).silo)
+place_behind=function() return true end
+assert(not more.try_silo(b,silo.type))
+hooks.onUnitFinished(plant)
+me.metal_requested=59
+assert(not more.try_silo(b,silo.type))
+me.metal_requested,me.energy=20,6000
+assert(not more.try_silo(b,silo.type))
+me.energy=8000
+assert(more.try_silo(b,silo.type) and not more.try_silo(b,silo.type))
+me.tick=6000
+rising={silo}
+assert(not more.try_silo(b,silo.type))
+rising={}
+hooks.onUnitFinished(silo)
+assert(not more.try_silo(b,silo.type))
+hooks.onUnitDestroyed(silo)
+assert(more.try_silo(b,silo.type))
+hooks.onUnitDestroyed(plant)
+assert(not more.has_fusion())
+]])
+test("density wins, then value, with allies and range checked", [[
+local plant,silo=nuclear()
+contacts={}
+cluster(4608,{unitname="mex",bmcode=0,extractsmetal=1},4)
+cluster(6656,plant.type,3)
+local function aim() return more.dense_base(silo,weapons.nuke) end
+local p=aim()
+assert(p.x==4608 and p.z==1024 and p.count==4)
+contacts[8]=mock(608,6756,plant.type)
+assert(aim().x==6656)
+silo.range=4000
+assert(aim().x==4608)
+contacts[9]=mock(609,4608,hawk)
+contacts[9].owner=2
+assert(not aim())
+contacts[9].owner=1
+assert(not aim())
+]])
+test("CORE queues one missile and holds it for a dense base", [[
+local plant,silo=nuclear()
+plant.type.unitname,silo.type.unitname="CORFUS","CORSILO"
+hooks.onUnitFinished(plant)
+hooks.onUnitFinished(silo)
+me.energy_requested=2000
+more.mind_silo()
+assert(not silo.built)
+me.energy_requested=800
+more.mind_silo()
+me.tick=me.tick+300
+more.mind_silo()
+assert(silo.built==1 and not silo.aim)
+silo.busy=false
+me.tick=me.tick+5400
+cluster(4608,{unitname="wall",bmcode=0},4)
+cluster(4608,hawk,4)
+more.mind_silo()
+assert(not silo.aim and more.silo.ready)
+cluster(6656,plant.type,4)
+me.tick=me.tick+300
+more.mind_silo()
+assert(silo.aim.x==6656 and not more.silo.ready and silo.built==1)
 ]])

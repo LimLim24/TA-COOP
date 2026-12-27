@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-PARTS = ("air", "siege")
+PARTS = ("air", "siege", "nukes")
 ROOT = Path(__file__).resolve().parents[3]
 
 

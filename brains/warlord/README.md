@@ -100,6 +100,14 @@ of dangerous ground was tried too and left out, since it lost more than it won.
 
 ## Testing the 3.5 trial
 
+On Hard, an advanced builder can place one strategic silo after a fusion
+plant finishes. Both the silo and each missile require at least 30 metal and
+1000 energy per second, stores at least 50% and 65% full respectively, and
+enough projected surplus and reserves to cover the cost. The silo holds its
+missile until at least three useful enemy buildings fit in range of one blast.
+It favours the highest count, then the value and proximity of those buildings
+to the aim point. Friendly units near the aim point veto the shot at launch.
+
 This trial branches from 3.1. Run `lua5.4 tools/coop/tests/warlord_35.lua`
 from the repository root for isolated order checks. For actual games use
 the native engine and an installed game with both factions and advanced units.
@@ -109,15 +117,16 @@ mkdir -p /tmp/warlord-base
 git archive 36c326ec6 brains/warlord | tar -x -C /tmp/warlord-base
 python3 tools/coop/tests/warlord_matches.py ./build/open-annihilation \
   "/path/to/Total Annihilation" /tmp/warlord-base/brains/warlord results-35 \
-  --variants air siege combined --ticks 108000
+  --variants air siege nukes combined --ticks 108000
 ```
 
-The example plays 72 matches across Comet Catcher, Metal Heck and Painted
+The example plays 96 matches across Comet Catcher, Metal Heck and Painted
 Desert, swapping seats and factions for each seed. Add `--maps "Comet Catcher"
---seeds 11` for a 12-game smoke test. Use a fresh output directory per run.
+--seeds 11` for a 16-game smoke test. Use a fresh output directory per run.
 Check actual factory queues, the number of fighters at launch and the first
-siege target in Brain Lab. Compare wins within complete blocks and report
-timeouts separately. Use `--variants control` to disable both changes.
+siege target in Brain Lab. In long matches check fusion completion, missile
+production and the cluster hit by each launch. Compare wins within complete blocks and report
+timeouts separately. Use `--variants control` to disable all three changes.
 
 ## Trying it against the built-in player
 
