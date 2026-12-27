@@ -33,19 +33,21 @@ What it does:
   share of the metal it makes (8% on Hard) and more where it is shot at;
 - keeps a few soldiers home once the first wave has left, walking up and down
   the front line (up to 6 on Hard);
-- makes two front line units for each one that shoots from behind them, and
-  sends those off a little later. A few watch the sky;
+- picks its soldiers by what they are worth in a fight for the metal they cost
+  (health, firepower, reach and price), the best the most often. A few watch
+  the sky;
 - on Medium and Hard, builds an aircraft factory once the economy carries it.
-  Bombers go out three or more together, at what the enemy has least cover over
-  and at what soldiers cannot reach. Fighters meet enemy aircraft;
+  Its aircraft fly round the base, so that whatever comes is seen early, until
+  there are six bombers. Those then go out together, one more each time, at what
+  the enemy has least cover over and at what soldiers cannot reach, and come home
+  when a third are left. Fighters meet enemy aircraft;
 - stops adding buildings when most of the unit limit is used, so that there is
   room for soldiers;
 - keeps streets and factory exits clear so its own base never walls it in,
   and puts nothing but extractors where the way through is narrow;
 - adds factories whenever metal is piling up, and power to match;
 - builds metal converters from spare energy only. When stored energy falls under
-  60% and is still falling it switches them off, the least efficient first; under
-  25% they all go off; over 90% they come back one at a time;
+  half they all go off; over 90% they come back one at a time;
 - builds energy storage when the store keeps filling up, and metal storage once
   it has all the factories it wants;
 - sends its first builders to claim metal while the commander builds power;
@@ -75,7 +77,7 @@ brain for a seat, or making another brain the default, takes precedence.
 
 ## Ideas from other players' AIs
 
-The converter rule (off below 60%, on above 90%, least efficient off first) and
+The converter rule (off when energy runs low, on above 90%) and
 building converters and storage only from overflow follow the approach of
 [KAIK](https://github.com/spring/KAIK), an open-source AI for the Spring engine.
 The code here is written from scratch.
