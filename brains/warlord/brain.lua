@@ -18,7 +18,7 @@ local STEP = 15
 local DEBUG = false
 -- Parts that would each need a name of their own: one Lua file holds 200 local
 -- names at most.
-local more = { strikes = 0, values = {} }
+local more = { strikes = 0, values = {}, seen = {} }
 
 more.air = true
 more.light_limit = 6
@@ -789,6 +789,37 @@ local function spot_open(spot, builder)
     return false
 end
 
+-- Whether a place is on this side of the map: no further from home than
+-- `share` times its distance to the enemy's start.
+function more.ours(x, z, share)
+    if base == nil or enemy_base == nil or not hard() or air_war then return true end
+    return distance2(x, z, base.x, base.z) <= distance2(x, z, enemy_base.x, enemy_base.z) * share * share
+end
+
+-- Builders do not walk up to armed enemies on the ground.
+function more.danger(x, z)
+    if not hard() then return false end
+    for index = 1, #more.seen do
+        local enemy = more.seen[index]
+        if not enemy.flies and enemy.record.canattack == true and enemy.record.commander ~= true
+            and distance2(x, z, enemy.x, enemy.z) < 500 * 500 then return true end
+    end
+    return false
+end
+
+-- Free metal at home, and how many builders are already on their way to some.
+function more.home_metal()
+    local open, going = 0, 0
+    for index = 1, #spots do
+        local spot = spots[index]
+        if spot.held == nil then
+            if spot.by ~= nil then going = going + 1
+            elseif spot.retry <= me.tick and more.ours(spot.x, spot.z, 0.8) and not more.danger(spot.x, spot.z) then open = open + 1 end
+        end
+    end
+    return open, going
+end
+
 local function nearest_spot(x, z, reach, builder, careful)
     -- Nearest first; one that turns out to be cut off is passed over.
     for _ = 1, 8 do
@@ -802,9 +833,10 @@ local function nearest_spot(x, z, reach, builder, careful)
                 and not (careful and distance2(spot.x, spot.z, base.x, base.z) * 2.2
                     > distance2(spot.x, spot.z, enemy_base.x, enemy_base.z)) then
                 local d = distance2(x, z, spot.x, spot.z)
-                -- A rich deposit is worth a longer walk than a poor one.
-                local near = d <= reach * reach
-                d = d * math.max(1, math.min(16, (2000 / math.max(spot.metal, 1)) ^ 2))
+                -- A rich deposit is worth a longer walk than a poor one, but
+                -- not across the map while the poor one lies next to the base.
+                local near = d <= reach * reach and more.ours(spot.x, spot.z, 1.1) and not more.danger(spot.x, spot.z)
+                d = d * math.max(1, math.min(16, (2000 / math.max(spot.metal, 1)) ^ (hard() and 1 or 2)))
                 if near and (best_distance == nil or d < best_distance) then
                     best, best_distance = spot, d
                 end
@@ -939,7 +971,8 @@ local function try_wreck(builder, reach)
         elseif wreck.retry <= me.tick then
             local d = math.sqrt(distance2(x, z, wreck.x, wreck.z))
             local score = wreck.metal / (d + 200)
-            if d < reach and (best_score == nil or score > best_score) then best, best_score = wreck, score end
+            if d < reach and (best_score == nil or score > best_score) and more.ours(wreck.x, wreck.z, 1.1)
+                and not more.danger(wreck.x, wreck.z) then best, best_score = wreck, score end
         end
     end
     if best == nil then return false end
@@ -1296,6 +1329,12 @@ local function guns_of(kind)
 end
 
 -- The dearest gun of a kind that the income can carry, or the cheapest one.
+-- The big guns cost as much as a small army. On Hard they wait for the first
+-- fusion plant; until then the cheap missile towers and lasers hold the line.
+function more.can_afford_gun(record)
+    return not hard() or gun_kind(record) ~= "ground" or field(record, "buildcostmetal") <= 500 or more.has_fusion()
+end
+
 local function choose_gun(menu, kind)
     local ceiling = math.max(300, metal_income() * 45)
     local best, cheapest
@@ -1304,7 +1343,7 @@ local function choose_gun(menu, kind)
         if gun_kind(record) == kind then
             local cost = field(record, "buildcostmetal")
             if cheapest == nil or cost < field(cheapest, "buildcostmetal") then cheapest = record end
-            if cost <= ceiling and (best == nil or cost > field(best, "buildcostmetal")) then best = record end
+            if cost <= ceiling and more.can_afford_gun(record) and (best == nil or cost > field(best, "buildcostmetal")) then best = record end
         end
     end
     return best or cheapest
@@ -1349,12 +1388,19 @@ end
 local function try_front(builder, menu, reach)
     local bx, bz = at(builder)
     local places = easy() and 1 or #front
-    for _, kind in ipairs({ "air", "ground" }) do
+    -- Missile towers are the cheapest guns there are and reach the furthest, at
+    -- the ground as well as the sky. One at each post first, then up to three.
+    local income = metal_income()
+    local rows = { { "air", 1 }, { "ground", 1 } }
+    if hard() and income >= 12 then rows = { { "air", 1 }, { "air", 2 }, { "ground", 1 } } end
+    if hard() and income >= 20 then rows[#rows + 1] = { "air", 3 } end
+    for _, row in ipairs(rows) do
+        local kind, wanted = row[1], row[2]
         -- The lasers can wait until there are two factories.
         if kind == "ground" and counts.plant < 2 then return false end
         for index = 1, math.min(places, #front) do
             local post = front[index]
-            if post.shut <= me.tick and guns_near(post.x, post.z, 210, kind) == 0
+            if post.shut <= me.tick and guns_near(post.x, post.z, wanted > 1 and 280 or 210, kind) < wanted
                 and distance2(bx, bz, post.x, post.z) < (reach + 400) * (reach + 400) then
                 local record
                 for other = 1, #menu.defences do
@@ -1365,7 +1411,7 @@ local function try_front(builder, menu, reach)
                 if record ~= nil then
                     local cost = field(record, "buildcostmetal")
                     if gun_metal < cost then return false end
-                    local ok, px, pz = place(builder, record, post.x, post.z, 130, 110, true)
+                    local ok, px, pz = place(builder, record, post.x, post.z, wanted > 1 and 200 or 130, wanted > 1 and 70 or 110, true)
                     if ok then
                         gun_metal = gun_metal - cost
                         gun_orders[builder.id] = { x = px, z = pz, kind = kind, cost = cost, tick = me.tick, till = me.tick + 120 * SECOND }
@@ -1808,6 +1854,11 @@ local function task(builder, is_commander)
         and (more.try_fusion(builder, menu) or more.try_silo(builder, menu.silo)) then return end
     if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.3
         and try_mex(builder, menu, 3000) then return end
+    -- After that a third of the builders go on until the metal at home is taken.
+    if not is_commander and hard() and counts.mex >= 9 and not metal_map() then
+        local open, going = more.home_metal()
+        if open > 0 and going < math.max(1, math.ceil(count_of(builders) / 3)) and try_mex(builder, menu, 3000) then return end
+    end
     if (counts.mex >= math.min(4, math.floor(#spots / 3)) or metal_map()) and counts.energy >= 3
         -- Guns this side of a working economy cost the game, unless it is being shot at.
         and (metal_income() >= (easy() and 8 or 12) or #hits > 0 or rich_start)
@@ -2028,6 +2079,7 @@ local function look_at_enemies()
             enemies[#enemies + 1] = { unit = unit, id = unit.id, x = x, z = z, flies = unit.type.canfly == true, record = unit.type }
         end
     end)
+    more.seen = enemies
 end
 
 -- The nearest enemy worth walking to. Soldiers on the ground do not run after
@@ -2589,6 +2641,17 @@ end
 local function step()
     if not prepare() then return end
     look_at_rising()
+    if hard() then look_at_enemies() end
+    if DEBUG and me.tick % 300 < STEP then
+        local away, open = 0, more.home_metal()
+        for _, unit in pairs(builders) do
+            if alive(unit) then
+                local x, z = at(unit)
+                if not more.ours(x, z, 1.2) then away = away + 1 end
+            end
+        end
+        print("CHK away " .. away .. " open " .. open .. " builders " .. count_of(builders))
+    end
     if alive(commander) then
         unstick(commander)
         task(commander, true)
@@ -2873,6 +2936,14 @@ function hooks.onUnitDamaged(unit, attacker, _, kind)
         return
     end
     if part == "combat" or part == "plane" then return end
+    -- A builder shot at away from home drops what it is doing and comes back.
+    if part == "builder" and builders[unit.id] ~= nil and rally ~= nil then
+        local x, z = at(unit)
+        if not more.ours(x, z, 0.7) then
+            unit:move(rally)
+            busy_until[unit.id] = me.tick + 8 * SECOND
+        end
+    end
     if me.tick - last_alarm < 3 * SECOND then return end
     last_alarm = me.tick
     -- Guns go up where it hurts.

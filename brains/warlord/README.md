@@ -52,6 +52,11 @@ What it does:
   Machines at reachable structures near the enemy start. Power, factories
   and heavy guns take priority. A target taking no damage for 30 seconds
   is passed over for a minute. Construction priorities for guns are unchanged;
+- on Hard, keeps its builders on its own side of the map, away from armed
+  enemies, and calls back one that is shot at. A third of them go on claiming
+  metal until all of it near home is taken;
+- on Hard, puts one to three missile towers at each post along the front as its
+  income grows. Ground guns over 500 metal wait for the first fusion plant;
 - stops adding buildings when most of the unit limit is used, so that there is
   room for soldiers;
 - keeps streets and factory exits clear so its own base never walls it in,
@@ -98,7 +103,7 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
-## Testing the 3.6 trial
+## Testing the 3.7 trial
 
 On Hard, an advanced builder can place one strategic silo after a fusion
 plant finishes. Both the silo and each missile require at least 30 metal and
