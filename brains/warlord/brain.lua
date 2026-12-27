@@ -1102,7 +1102,10 @@ end
 function more.pick(list)
     local total, scores = 0, {}
     for index = 1, #list do
-        local score = role_of(list[index]) ~= "sky" and more.value(list[index]) ^ 2 or 0
+        -- CORE's cheap units hit softer than ARM's and its menu is closer in
+        -- worth, so CORE has to stick to its best ones more strictly.
+        local sharp = list[index].unitname:sub(1, 3) == "COR" and 4 or 2
+        local score = role_of(list[index]) ~= "sky" and more.value(list[index]) ^ sharp or 0
         scores[index] = score
         total = total + score
     end

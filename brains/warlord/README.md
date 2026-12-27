@@ -41,7 +41,9 @@ What it does:
 - keeps a few soldiers home once the first wave has left, walking up and down
   the front line (up to 6 on Hard);
 - picks its soldiers by what they are worth in a fight for the metal they cost
-  (health, firepower, reach and price), the best the most often. A few watch
+  (health, firepower, reach and price), the best the most often. CORE
+  keeps to its best ones more strictly, since its cheap units are weaker than
+  ARM's. A few watch
   the sky;
 - builds aircraft once the economy carries them. On Hard, standard aircraft
   launch strikes in groups of three to six and park between sorties. The
@@ -112,7 +114,7 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
-## Testing the 3.9 trial
+## Testing the 3.10 trial
 
 On Hard, an advanced builder can place one strategic silo after a fusion
 plant finishes. Both the silo and each missile require at least 30 metal and
