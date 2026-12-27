@@ -692,7 +692,7 @@ local function covers_metal(record, x, z)
     return false
 end
 
-local function place(builder, record, x, z, radius, gap, anywhere)
+local function place(builder, record, x, z, radius, gap, anywhere, compact)
     gap = gap or 190
     local plant = is_plant(record)
     local probe
@@ -700,12 +700,13 @@ local function place(builder, record, x, z, radius, gap, anywhere)
         local menu = builder_menu(builder.type)
         probe = menu.energy[1] or menu.mex
     end
-    for try = 1, plant and 36 or 10 do
+    for try = 1, (compact and 16 or plant and 36 or 10) do
         local tx, tz = x, z
         if try > 1 then
             local spread = plant and try > 10 and try <= 20 and radius * 2 or radius
             -- Close by first, further out as tries fail.
             spread = math.max(60, math.floor(spread * math.min(1, try / 8)))
+            if compact then spread = math.min(radius, spread) end
             if plant and try > 20 then spread = radius * 3 end
             tx = x + (brain.random(2 * spread + 1) - spread - 1)
             tz = z + (brain.random(2 * spread + 1) - spread - 1)
@@ -717,7 +718,8 @@ local function place(builder, record, x, z, radius, gap, anywhere)
         local _, _, px, pz = brain.place(record, { x = math.floor(tx), z = math.floor(tz) }, reach, facing)
         -- Factories take less elbow room when the roomy tries find nothing.
         local room = plant and try > 10 and 215 or gap
-        if px ~= nil and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or not on_street(num(px), num(pz)))
+        if px ~= nil and (not compact or distance2(x, z, num(px), num(pz)) <= radius * radius)
+            and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or not on_street(num(px), num(pz)))
             and not is_bad_site(num(px), num(pz))
             and (is_mex(record) or not (covers_metal(record, num(px), num(pz)) or in_a_pass(num(px), num(pz)))) and (not plant or desperate or door_open(record, num(px), num(pz), try > 14, probe)) then
             if builder:build(record, { x = px, z = pz }, facing) == true then
@@ -785,7 +787,7 @@ local function spot_open(spot, builder)
     return false
 end
 
-local function nearest_spot(x, z, reach, builder, careful)
+local function nearest_spot(x, z, reach, builder, careful, compact)
     -- Nearest first; one that turns out to be cut off is passed over.
     for _ = 1, 8 do
         local best, best_distance
@@ -800,7 +802,11 @@ local function nearest_spot(x, z, reach, builder, careful)
                 local d = distance2(x, z, spot.x, spot.z)
                 -- A rich deposit is worth a longer walk than a poor one.
                 local near = d <= reach * reach
-                d = d * math.max(1, math.min(16, (2000 / math.max(spot.metal, 1)) ^ 2))
+                if compact then
+                    near = near and distance2(base.x, base.z, spot.x, spot.z) <= 384 * 384
+                else
+                    d = d * math.max(1, math.min(16, (2000 / math.max(spot.metal, 1)) ^ 2))
+                end
                 if near and (best_distance == nil or d < best_distance) then
                     best, best_distance = spot, d
                 end
@@ -835,11 +841,12 @@ local function build_on(builder, record, spot)
     return false
 end
 
-local function try_mex(builder, menu, reach)
+local function try_mex(builder, menu, reach, compact)
     if menu.mex == nil then return false end
     local x, z = at(builder)
     if metal_map() then
         if counts.mex >= 6 + counts.plant * 6 then return false end
+        if compact then return (place(builder, menu.mex, x, z, 160, 150, true, true)) end
         -- Metal everywhere: mines go round the base, close together.
         return (place(builder, menu.mex, (x + base.x) / 2, (z + base.z) / 2, 360, 150, true))
     end
@@ -850,7 +857,7 @@ local function try_mex(builder, menu, reach)
             -- The commander stays close to home once the base is going.
             spot = nearest_spot(base.x, base.z, reach, builder, true)
         else
-            spot = nearest_spot(x, z, reach, builder, builder == commander)
+            spot = nearest_spot(x, z, reach, builder, builder == commander, compact)
         end
         if spot == nil then return false end
         if build_on(builder, menu.mex, spot) then
@@ -1135,6 +1142,7 @@ local function try_plant(builder, menu)
     if working_plants() + plant_orders_now() >= plants_wanted() and not (metal_floating() and working_plants() + plant_orders_now() < 10 and hard()) then
         return false
     end
+    local first = builder == commander and counts.plant == 0 and hard() and not air_war
     -- A kind of factory not owned yet comes first; the dearest of those is the
     -- one whose units are strongest.
     local best, best_score
@@ -1144,11 +1152,20 @@ local function try_plant(builder, menu)
         local cost = field(record, "buildcostmetal")
         if cost <= num(me.metal) + metal_income() * 120 then
             local score = (owned == 0 and 100000 or 0) + (counts.plant == 0 and -cost or cost) - owned * 2000
+            if first and (more.name(record) == "ARMVP" or more.name(record) == "CORVP") then
+                best = record
+                break
+            end
             if best_score == nil or score > best_score then best, best_score = record, score end
         end
     end
     if best == nil then return false end
-    local ok, px, pz = place_at_back(builder, best, 330)
+    local ok, px, pz
+    if first then
+        local x, z = at(builder)
+        ok, px, pz = place(builder, best, x, z, 192, 330, true, true)
+    end
+    if not ok then ok, px, pz = place_at_back(builder, best, 330) end
     if ok then
         if DEBUG then print(string.format("plant order %s by %s at %.0f,%.0f metal %.0f", tostring(best.unitname), tostring(builder.type_name), px, pz, num(me.metal))) end
         yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
@@ -1560,6 +1577,7 @@ end
 -- factory. Energy is what runs out first: an extractor takes as much of it as
 -- windmills give in most of a minute, and the first builder four times that.
 local OPENINGS = {
+    compact = "ssmmp",
     low = "meepem",
     -- With enough in store to pay for a factory at once, that comes first. The
     -- economy only comes before it when it has to be paid for out of income.
@@ -1571,14 +1589,27 @@ local opening = { at = 1 }
 local function open_game(builder, menu)
     if opening.list == nil then
         opening.list = OPENINGS.low
-        if rich_start then opening.list = OPENINGS.rich
+        if hard() and not air_war then opening.list = OPENINGS.compact
+        elseif rich_start then opening.list = OPENINGS.rich
         elseif num(me.metal) >= 1800 and num(me.energy) >= 1800 then opening.list = OPENINGS.middle end
     end
     local list = opening.list
     while opening.at <= #list do
         local what = list:sub(opening.at, opening.at)
         opening.at = opening.at + 1
-        if what == "m" and try_mex(builder, menu, 1500) then return true end
+        if what == "s" then
+            local x, z = at(builder)
+            for _, record in ipairs(menu.energy) do
+                local name = more.name(record)
+                if (name == "ARMSOLAR" or name == "CORSOLAR")
+                    and place(builder, record, x, z, 160, 190, true, true) then return true end
+            end
+            if try_energy(builder, menu) then return true end
+        end
+        if what == "m" then
+            local compact = list == OPENINGS.compact
+            if try_mex(builder, menu, compact and 320 or 1500, compact) then return true end
+        end
         if what == "e" and try_energy(builder, menu) then return true end
         if what == "p" and (rich_start or working_plants() + plant_orders_now() == 0) and try_plant(builder, menu) then return true end
     end
