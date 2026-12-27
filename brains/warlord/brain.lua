@@ -15,6 +15,9 @@ local hooks = {}
 local SECOND = 30
 local STEP = 15
 local DEBUG = false
+-- Parts that would each need a name of their own: one Lua file holds 200 local
+-- names at most.
+local more = { strikes = 0, values = {} }
 
 local armed = false
 local ready = false
@@ -499,7 +502,6 @@ local makers = {}
 local makers_on = 0
 local stores = 0
 local maker_wait = 0
-local last_energy
 -- Energy thrown away each second because the store is full, smoothed.
 local overflow = 0
 local maker_order_after, store_order_after = 0, 0
@@ -539,20 +541,11 @@ local function mind_makers()
     local waste = 0
     if stored >= room * 0.97 then waste = math.max(0, num(me.energy_produced) - num(me.energy_spent)) end
     overflow = overflow * 0.95 + waste * 0.05
-    local change = (stored - (last_energy or stored)) * SECOND / STEP
-    last_energy = stored
     if me.tick < maker_wait then return end
-    if stored < room * 0.25 then
+    -- The factories and guns need the rest of the store more than the metal.
+    if stored < room * 0.5 then
         for index = 1, makers_on do makers[index].unit:on(false) end
         makers_on = 0
-    elseif stored < room * 0.6 and change < 0 then
-        while makers_on > 0 and change < 0 do
-            local entry = makers[makers_on]
-            entry.unit:on(false)
-            change = change + entry.use
-            makers_on = makers_on - 1
-        end
-        maker_wait = me.tick + 2 * SECOND
     elseif stored > room * 0.9 and makers_on < #makers then
         makers_on = makers_on + 1
         makers[makers_on].unit:on(true)
@@ -1002,6 +995,47 @@ local function working_plants()
     return n
 end
 
+-- What a soldier is worth in a fight for the metal it costs: health times
+-- firepower over the square of the price, since twice as many units both last
+-- twice as long and shoot twice as much. Reach counts too.
+function more.value(record)
+    local key = record.unitname
+    if more.values[key] == nil then
+        local power, range = 0, 0
+        for slot = 1, 3 do
+            local name = record["weapon" .. slot]
+            local weapon = type(name) == "string" and name ~= "" and weapons[name] or nil
+            if weapon ~= nil and weapon.paralyzer ~= true and weapon.toairweapon ~= true then
+                local hit = weapon:damage()
+                hit = type(hit) == "number" and hit or (hit and hit:tonumber() or 0)
+                power = power + hit * math.max(1, field(weapon, "burst")) * SECOND / math.max(1, field(weapon, "reloadtime"))
+                range = math.max(range, field(weapon, "range"))
+            end
+        end
+        local price = field(record, "buildcostmetal") + field(record, "buildcostenergy") / 60 + 10
+        more.values[key] = field(record, "maxdamage") * power / (price * price) * (range / 200)
+    end
+    return more.values[key]
+end
+
+-- The best soldiers for the money, the better the more often, so that there is
+-- still some variety.
+function more.pick(list)
+    local total, scores = 0, {}
+    for index = 1, #list do
+        local score = role_of(list[index]) ~= "sky" and more.value(list[index]) ^ 2 or 0
+        scores[index] = score
+        total = total + score
+    end
+    if total <= 0 then return nil end
+    local roll = brain.random(1000) / 1000 * total
+    for index = 1, #list do
+        roll = roll - scores[index]
+        if scores[index] > 0 and roll <= 0 then return list[index] end
+    end
+    return nil
+end
+
 local function plants_wanted()
     local most = hard() and 8 or (easy() and 2 or 4)
     -- A second factory costs as much as a dozen extractors, so the income comes
@@ -1132,7 +1166,7 @@ local function air_plants_wanted()
     return (hard() and income >= 40) and 2 or 1
 end
 
-local air_orders, air_order_after = 0, 0
+local air_order_after = 0
 
 local function try_air_plant(builder, menu)
     if #menu.air_plants == 0 or count_of(air_plants) >= air_plants_wanted() then return false end
@@ -1145,12 +1179,9 @@ local function try_air_plant(builder, menu)
     end
     if best == nil then return false end
     -- Aircraft fly out over everything, so their factory stands at the back.
-    local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
-    -- Where that did not come to anything, the next one is tried by the other factories.
-    local along = air_orders % 2 == 0 and -200 or 240
-    local ok, px, pz = place(builder, best, base.x + (rally.x - base.x) / far * along, base.z + (rally.z - base.z) / far * along, 500, 250)
+    local ok, px, pz = place_at_back(builder, best, 250)
     if ok then
-        air_orders, air_order_after = air_orders + 1, me.tick + 90 * SECOND
+        air_order_after = me.tick + 90 * SECOND
         if DEBUG then print("air plant order " .. tostring(best.unitname)) end
         yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
     end
@@ -1531,6 +1562,10 @@ local function task(builder, is_commander)
         -- Guns this side of a working economy cost the game, unless it is being shot at.
         and (metal_income() >= (easy() and 8 or 12) or #hits > 0 or rich_start)
         and try_defence(builder, menu, is_commander and reach or 3000) then return end
+    -- Energy running over while there is no metal: a converter costs no metal
+    -- and makes some of what would be lost.
+    if counts.plant > 0 and counts.mex >= 3 and num(me.energy) > num(me.energy_storage) * 0.9
+        and num(me.metal) < num(me.metal_storage) * 0.5 and try_maker(builder, menu) then return end
     if better_mine(menu) and try_better_mine(builder, menu) then return end
     if not is_commander and try_advanced(builder, menu) then return end
     if not is_commander and counts.plant > 0 and metal_income() >= 15 and try_geo(builder, menu, 2600) then return end
@@ -1657,12 +1692,18 @@ local function produce(plant)
         if field(list[index], "buildcostmetal") <= 90 + income * 55 then allowed = index end
     end
     if allowed == 0 then allowed = 1 end
-    -- Two in three stand in front, the rest shoot from behind them, and a few
-    -- watch the sky: more of those once the enemy has aircraft.
+    -- The best fighters for the metal, and a few that watch the sky: more of
+    -- those once the enemy has aircraft.
     local tally, all = tally_roles()
     local wanted = "front"
-    if tally.sky < math.min(all * 0.25, all * 0.06 + enemy_aircraft * 0.5) then wanted = "sky"
-    elseif tally.support < all * 0.3 then wanted = "support" end
+    if tally.sky < math.min(all * 0.25, all * 0.06 + enemy_aircraft * 0.5) then wanted = "sky" end
+    if wanted == "front" then
+        local best = more.pick(list)
+        if best ~= nil then
+            plant:queue(best)
+            return
+        end
+    end
     local fit = {}
     for index = 1, allowed do
         if role_of(list[index]) == wanted then fit[#fit + 1] = list[index] end
@@ -1871,6 +1912,18 @@ local function strike_target()
     return best
 end
 
+-- Aircraft at home fly round the base, well out, so that whatever comes is
+-- seen early, and go for it.
+function more.fly_round(plane)
+    patrol_from = patrol_from % 6 + 1
+    for step_on = 0, 5 do
+        local turn = (patrol_from + step_on) * math.pi / 3
+        local x = math.max(96, math.min(num(game.map.world_width) - 96, base.x + math.cos(turn) * 850))
+        local z = math.max(96, math.min(num(game.map.world_height) - 96, base.z + math.sin(turn) * 850))
+        plane:patrol({ x = math.floor(x), z = math.floor(z) }, step_on > 0)
+    end
+end
+
 local function mind_planes()
     if me.tick % (2 * SECOND) >= STEP or next(planes) == nil then return end
     local bombers = {}
@@ -1897,14 +1950,26 @@ local function mind_planes()
                 if intruder ~= nil then
                     plane:attack(intruder)
                     sent_after[id] = { target = intruder }
-                elseif free(plane) or entry ~= nil then patrol(plane) end
+                elseif free(plane) or entry ~= nil then more.fly_round(plane) end
             end
         end
     end
     if #bombers == 0 then striking = false return end
-    if not striking and #bombers < 3 then return end
-    striking = #bombers >= 2
-    if not striking then return end
+    -- They wait until there are enough of them, more for each attack made, and
+    -- come home when a third are left.
+    local enough = math.min(12, 6 + more.strikes)
+    if not striking and #bombers < enough then
+        for index = 1, #bombers do
+            if free(bombers[index]) then more.fly_round(bombers[index]) end
+        end
+        return
+    end
+    if not striking then more.strikes, striking = more.strikes + 1, true end
+    if #bombers < math.max(2, enough / 3) then
+        striking, strike = false, nil
+        for index = 1, #bombers do more.fly_round(bombers[index]) end
+        return
+    end
     if strike == nil or not alive(strike.unit) or me.tick > strike.till then
         if strike ~= nil and alive(strike.unit) then strike_off[strike.id] = me.tick + 120 * SECOND end
         local target = strike_target()
