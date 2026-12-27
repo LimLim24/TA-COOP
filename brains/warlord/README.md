@@ -3,7 +3,25 @@
 The computer player TA-COOP seats when a computer is set to **Hard** and no
 other brain was chosen for it. Easy and Medium stay the built-in player.
 
-What it does:
+## Warlord 3.2
+
+- Factories rank only soldiers within the current income limit. On Hard they
+  favour front-line troops when support units equal or outnumber them.
+- On Hard, a force can take a detour of up to 30% to hit an extractor or
+  factory within 900 map units. Nearby armed defenders still come first.
+- Support units keep their six-second head start for the front line even
+  when the game reports them idle at the rally point.
+- Only hostile aircraft count toward air defence. Fighters switch from
+  scouts to approaching bombers and return to patrol when the threat leaves.
+- The launch threshold now fits the bomber production limit, including after
+  ground losses. A failed target can be tried again after two minutes.
+
+Run `lua5.4 tools/coop/tests/warlord.lua` from the repository root for
+isolated decision checks. Pass a path to another version of brain.lua as
+the first argument to compare the same scenarios. These use simulated unit
+records. Use the headless match command below for gameplay comparisons.
+
+## What it does
 
 - claims metal straight away. An extractor only ever goes on a deposit, one
   cell to the side at most, and nothing else is built on a deposit it could
