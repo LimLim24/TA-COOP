@@ -1020,16 +1020,19 @@ end
 
 -- The best soldiers for the money, the better the more often, so that there is
 -- still some variety.
-function more.pick(list)
+function more.pick(list, allowed, screen)
     local total, scores = 0, {}
-    for index = 1, #list do
-        local score = role_of(list[index]) ~= "sky" and more.value(list[index]) ^ 2 or 0
+    for index = 1, allowed do
+        local role = role_of(list[index])
+        local score = role ~= "sky" and more.value(list[index]) ^ 2 or 0
+        -- Keep a front line between the enemy and the long-range guns.
+        if screen and role == "front" then score = score * 4 end
         scores[index] = score
         total = total + score
     end
     if total <= 0 then return nil end
     local roll = brain.random(1000) / 1000 * total
-    for index = 1, #list do
+    for index = 1, allowed do
         roll = roll - scores[index]
         if scores[index] > 0 and roll <= 0 then return list[index] end
     end
@@ -1216,14 +1219,6 @@ local function mind_guns()
         local builder = builders[id] or (commander ~= nil and commander.id == id and commander or nil)
         if not alive(builder) then order.till = 0
         elseif me.tick - order.tick > 10 * SECOND and free(builder) then order.till = math.min(order.till, me.tick) end
-    end
-    if me.tick % (20 * SECOND) < STEP then
-        local seen = 0
-        game.units:each(function(unit)
-            if unit.alive == true and unit.owner ~= me.player and unit.type ~= nil
-                and unit.type.canfly == true and unit.type.canattack == true then seen = seen + 1 end
-        end)
-        enemy_aircraft = seen
     end
 end
 
@@ -1624,6 +1619,14 @@ local function constructors_wanted()
     return math.min(hard() and 10 or 6, 2 + (rich_start and 2 or 0) + counts.plant + math.floor(metal_income() / 6))
 end
 
+-- A strike must fit alongside the fighters, even after a ground army is lost.
+-- Keep room for six bombers and let later raids grow only with the army.
+function more.bomber_goal(fighters)
+    local soldiers = count_of(army) + count_of(reserve)
+    local room = math.max(6, math.max(8, math.ceil(soldiers / 4)) - fighters)
+    return math.min(hard() and 12 or 6, room)
+end
+
 -- Fighters to meet the aircraft the enemy has, and bombers for the rest.
 local function produce_plane(plant, menu)
     local fighters, bombers = 0, 0
@@ -1631,11 +1634,9 @@ local function produce_plane(plant, menu)
         if roles[id] == "fighter" then fighters = fighters + 1 else bombers = bombers + 1 end
     end
     local role
-    -- One aircraft to four on the ground, and none while metal is short.
-    local soldiers = count_of(army) + count_of(reserve)
-    if num(me.metal) < 150 or fighters + bombers >= math.max(8, soldiers / 4) then return end
+    if num(me.metal) < 150 then return end
     if enemy_aircraft > 0 and fighters < math.min(6, math.ceil(enemy_aircraft * 0.5)) and fighters * 2 <= bombers then role = "fighter"
-    elseif bombers < (hard() and 12 or 6) then role = "bomber" end
+    elseif bombers < more.bomber_goal(fighters) then role = "bomber" end
     if role == nil then return end
     local best
     for index = 1, #menu.air do
@@ -1698,7 +1699,7 @@ local function produce(plant)
     local wanted = "front"
     if tally.sky < math.min(all * 0.25, all * 0.06 + enemy_aircraft * 0.5) then wanted = "sky" end
     if wanted == "front" then
-        local best = more.pick(list)
+        local best = more.pick(list, allowed, hard() and not air_war and tally.front <= tally.support)
         if best ~= nil then
             plant:queue(best)
             return
@@ -1730,6 +1731,7 @@ local function look_at_enemies()
     if me.tick - enemies_at < 3 * SECOND then return end
     enemies_at = me.tick
     enemies = {}
+    enemy_aircraft = 0
     local friends = {}
     local rows = me:players()
     for index = 1, #rows do
@@ -1738,6 +1740,9 @@ local function look_at_enemies()
     game.units:each(function(unit)
         if unit.alive == true and unit.owner ~= me.player and friends[unit.owner] ~= true and unit.type ~= nil then
             local x, z = at(unit)
+            if unit.type.canfly == true and unit.type.canattack == true then
+                enemy_aircraft = enemy_aircraft + 1
+            end
             enemies[#enemies + 1] = { unit = unit, id = unit.id, x = x, z = z, flies = unit.type.canfly == true, record = unit.type }
         end
     end)
@@ -1748,12 +1753,15 @@ end
 -- What shoots comes before what does not, but only close by: an army that
 -- walks past everything harmless to get at the guns loses.
 local CLOSE = 420
+more.raid_reach = 900
+more.detour = 1.3
 local function target_for(unit)
     look_at_enemies()
     local x, z = at(unit)
     local flier = unit.type ~= nil and unit.type.canfly == true
     local best, best_distance
     local armed, armed_distance
+    local raid, raid_distance
     for index = 1, #enemies do
         local enemy = enemies[index]
         if (flier or not enemy.flies) and (out_of_reach[enemy.id] or 0) <= me.tick then
@@ -1761,13 +1769,22 @@ local function target_for(unit)
             if (best_distance == nil or d < best_distance) and alive(enemy.unit) then
                 best, best_distance = enemy.unit, d
             end
+            -- Break production or metal income when it costs only a short detour.
+            -- A nearby defender still takes priority.
+            if hard() and not flier and d < more.raid_reach * more.raid_reach and (raid_distance == nil or d < raid_distance)
+                and (is_mex(enemy.record) or (structure(enemy.record) and enemy.record.builder == true))
+                and alive(enemy.unit) then
+                raid, raid_distance = enemy.unit, d
+            end
             if d < CLOSE * CLOSE and enemy.record.canattack == true and (armed_distance == nil or d < armed_distance)
                 and alive(enemy.unit) then
                 armed, armed_distance = enemy.unit, d
             end
         end
     end
-    return armed or best
+    if armed ~= nil then return armed end
+    if raid ~= nil and raid_distance <= best_distance * more.detour * more.detour then return raid end
+    return best
 end
 
 local function send(unit)
@@ -1933,38 +1950,44 @@ local function mind_planes()
     end
     look_at_enemies()
     -- Enemy aircraft over this side of the map are the fighters' business.
-    local intruder, nearest
+    local intruder, nearest, priority
+    local fighters = 0
     for index = 1, #enemies do
         local enemy = enemies[index]
         if enemy.flies and alive(enemy.unit) then
             local d = distance2(enemy.x, enemy.z, base.x, base.z)
-            if d < 2200 * 2200 and (nearest == nil or d < nearest) then intruder, nearest = enemy.unit, d end
+            -- A scout should not lure the whole patrol away from incoming bombers.
+            local rank = role_of(enemy.record) == "bomber" and 2 or (enemy.record.canattack == true and 1 or 0)
+            if d < 2200 * 2200 and (priority == nil or rank > priority or (rank == priority and d < nearest)) then
+                intruder, nearest, priority = enemy.unit, d, rank
+            end
         end
     end
     for id, plane in pairs(planes) do
         if roles[id] == "fighter" then
+            fighters = fighters + 1
             local entry = sent_after[id]
-            local busy = entry ~= nil and alive(entry.target)
+            local busy = entry ~= nil and intruder ~= nil and entry.id == intruder.id
+                and alive(entry.target) and not free(plane)
             if not busy then
                 sent_after[id] = nil
                 if intruder ~= nil then
                     plane:attack(intruder)
-                    sent_after[id] = { target = intruder }
+                    sent_after[id] = { target = intruder, id = intruder.id }
                 elseif free(plane) or entry ~= nil then more.fly_round(plane) end
             end
         end
     end
-    if #bombers == 0 then striking = false return end
+    if #bombers == 0 then striking, strike = false, nil return end
     -- They wait until there are enough of them, more for each attack made, and
     -- come home when a third are left.
-    local enough = math.min(12, 6 + more.strikes)
+    local enough = math.min(more.bomber_goal(fighters), 6 + more.strikes)
     if not striking and #bombers < enough then
         for index = 1, #bombers do
             if free(bombers[index]) then more.fly_round(bombers[index]) end
         end
         return
     end
-    if not striking then more.strikes, striking = more.strikes + 1, true end
     if #bombers < math.max(2, enough / 3) then
         striking, strike = false, nil
         for index = 1, #bombers do more.fly_round(bombers[index]) end
@@ -1973,7 +1996,16 @@ local function mind_planes()
     if strike == nil or not alive(strike.unit) or me.tick > strike.till then
         if strike ~= nil and alive(strike.unit) then strike_off[strike.id] = me.tick + 120 * SECOND end
         local target = strike_target()
-        if target == nil then return end
+        if target == nil then
+            -- A failed target keeps its original retry time. Do not renew it every
+            -- two seconds while it is the only target left.
+            for index = 1, #bombers do
+                if strike ~= nil or free(bombers[index]) then more.fly_round(bombers[index]) end
+            end
+            strike = nil
+            return
+        end
+        if not striking then more.strikes, striking = more.strikes + 1, true end
         strike = { unit = target.unit, id = target.id, x = target.x, z = target.z, till = me.tick + 60 * SECOND, sent = {} }
         if DEBUG then print("strike by " .. #bombers .. " at " .. tostring(target.record.unitname)) end
     end
@@ -2103,6 +2135,7 @@ end
 
 local function step()
     if not prepare() then return end
+    look_at_enemies()
     look_at_rising()
     if alive(commander) then
         unstick(commander)
@@ -2315,7 +2348,7 @@ function hooks.onUnitDestroyed(unit, _, wreck)
     elseif kind == "builder" then
         counts.builder, builders[id] = math.max(0, counts.builder - 1), nil
     else
-        reserve[id], army[id], sent_after[id] = nil, nil, nil
+        reserve[id], army[id], sent_after[id], follow[id] = nil, nil, nil, nil
         guards[id], planes[id], roles[id] = nil, nil, nil
     end
 end
@@ -2376,7 +2409,7 @@ function hooks.onCommandDone(unit, _, result)
 end
 
 function hooks.onUnitIdle(unit)
-    if army[unit.id] ~= nil and alive(unit) and ready then send(unit) end
+    if army[unit.id] ~= nil and follow[unit.id] == nil and alive(unit) and ready then send(unit) end
 end
 
 function hooks.fits() return true end
