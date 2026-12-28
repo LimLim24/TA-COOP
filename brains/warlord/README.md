@@ -68,6 +68,11 @@ What it does:
   count as narrow passes, and goes through the free places in order from the
   back of the base. On Hard two large plots there are kept for a fusion plant
   and a silo;
+- on Hard, leaves room round factories only. Behind the middle of the base the
+  rest stands wall to wall;
+- on Hard, makes a fusion plant the first big job of its first advanced
+  builder, and sends two more builders to help with it and with the first
+  advanced factory;
 - on Hard, has its commander build where it stands. Jobs that do not fit nearby
   are left to the other builders;
 - on Hard, puts one to three missile towers at each post along the front as its

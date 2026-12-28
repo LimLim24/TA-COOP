@@ -740,6 +740,14 @@ function more.is_big(record)
     return math.max(field(record, "footprintx"), field(record, "footprintz")) >= 5 and not is_plant(record)
 end
 
+-- Only what makes units needs room round it. Behind the middle of the base
+-- everything else stands wall to wall; ahead of it the streets stay open for
+-- the army.
+function more.packed(record, x, z)
+    return hard() and rally ~= nil and not is_plant(record)
+        and (x - base.x) * (rally.x - base.x) + (z - base.z) * (rally.z - base.z) < 0
+end
+
 function more.on_lot(record, x, z)
     if is_mex(record) or more.is_big(record) then return false end
     local wide = 72 + field(record, "footprintx") * 8
@@ -751,7 +759,7 @@ function more.on_lot(record, x, z)
 end
 
 -- The places to build, nearest to the back of the base first. They lie in the
--- blocks between the streets, two by two.
+-- blocks between the streets and on the streets, three by three.
 function more.plan()
     if more.points ~= nil or not more.land.ready or rally == nil then return end
     local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
@@ -763,8 +771,8 @@ function more.plan()
             local x, z = i * 288 + 192, j * 288 + 192
             if more.ours(x, z, 0.8) then
                 blocks[#blocks + 1] = { x = x, z = z, d = distance2(x, z, bx, bz) }
-                for _, ox in ipairs({ -48, 48 }) do
-                    for _, oz in ipairs({ -48, 48 }) do
+                for ox = -96, 96, 96 do
+                    for oz = -96, 96, 96 do
                         points[#points + 1] = { x = x + ox, z = z + oz, d = distance2(x + ox, z + oz, bx, bz) }
                     end
                 end
@@ -816,7 +824,7 @@ function more.scan(builder, record, gap)
             and not is_bad_site(point.x, point.z) then
             local _, _, px, pz = brain.place(record, { x = point.x, z = point.z }, 32, 0)
             px, pz = math.floor(num(px)), math.floor(num(pz))
-            if px ~= 0 and not on_street(px, pz) and not covers_metal(record, px, pz) and not in_a_pass(px, pz)
+            if px ~= 0 and (more.packed(record, px, pz) or not on_street(px, pz)) and not covers_metal(record, px, pz) and not in_a_pass(px, pz)
                 and builder:build(record, { x = px, z = pz }, 0) == true then
                 from.index = index
                 return true, px, pz
@@ -853,7 +861,7 @@ local function place(builder, record, x, z, radius, gap, anywhere, compact)
         -- Factories take less elbow room when the roomy tries find nothing.
         local room = plant and try > 10 and 215 or gap
         if px ~= nil and (not compact or distance2(x, z, num(px), num(pz)) <= radius * radius)
-            and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or not on_street(num(px), num(pz)))
+            and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or more.packed(record, num(px), num(pz)) or not on_street(num(px), num(pz)))
             and not is_bad_site(num(px), num(pz)) and not more.on_lot(record, num(px), num(pz))
             and (is_mex(record) or not (covers_metal(record, num(px), num(pz)) or in_a_pass(num(px), num(pz)))) and (not plant or desperate or door_open(record, num(px), num(pz), try > 14, probe)) then
             if builder:build(record, { x = px, z = pz }, facing) == true then
@@ -1379,7 +1387,11 @@ end
 -- the ones that make the better extractors.
 local advanced_after = 0
 local function try_advanced(builder, menu)
-    if easy() or me.tick < advanced_after or counts.plant < 3 or metal_income() < 30
+    if easy() or me.tick < advanced_after then return false end
+    if hard() then
+        if counts.plant < 2 or metal_income() < 22 or energy_income() < 300
+            or count_of(army) + count_of(reserve) < 12 then return false end
+    elseif counts.plant < 3 or metal_income() < 30
         or energy_income() < 400 or count_of(army) + count_of(reserve) < 20 then return false end
     local best
     for index = 1, #menu.plants do
@@ -1887,12 +1899,15 @@ function more.place_big(builder, record)
 end
 
 function more.try_fusion(builder, menu)
-    if me.tick < more.fusion_after or metal_income() < 35 or crowded(0.9) then return false end
+    if me.tick < more.fusion_after or crowded(0.9) then return false end
     local n = 0
     for id, plant in pairs(more.fusion) do
         if alive(plant) then n = n + 1 else more.fusion[id] = nil end
     end
-    if n >= math.min(3, math.floor(metal_income() / 35)) then return false end
+    -- The first one is what the advanced builder is for. More follow the income.
+    local first = n == 0 and metal_income() >= 18
+    if not first and n >= math.min(3, math.floor(metal_income() / 35)) then return false end
+    local wait = first and 240 or 120
     for _, unit in ipairs(rising) do
         if more.fusions[more.name(unit.type)] then return false end
     end
@@ -1900,8 +1915,8 @@ function more.try_fusion(builder, menu)
     for _, record in ipairs(menu.energy) do
         if more.fusions[more.name(record)] and (best == nil or field(record, "buildcostmetal") < field(best, "buildcostmetal")) then best = record end
     end
-    if best == nil or num(me.metal) + metal_income() * 120 < field(best, "buildcostmetal")
-        or num(me.energy) + energy_income() * 120 < field(best, "buildcostenergy") then return false end
+    if best == nil or num(me.metal) + metal_income() * wait < field(best, "buildcostmetal")
+        or num(me.energy) + energy_income() * wait < field(best, "buildcostenergy") then return false end
     local placed = more.place_big(builder, best)
     more.fusion_after = me.tick + (placed and 90 or 10) * SECOND
     if placed and DEBUG then print("fusion order " .. tostring(best.unitname)) end
@@ -2023,6 +2038,30 @@ function more.mind_silo()
     end
 end
 
+-- Two more builders put the first advanced factory and the first fusion plant
+-- up together: alone either takes minutes.
+more.hands = {}
+function more.help_big(builder)
+    local big
+    for _, unit in ipairs(rising) do
+        if alive(unit) and unit.finished == false and unit.type ~= nil then
+            local name = more.name(unit.type)
+            if more.fusions[name] and not more.has_fusion() then big = unit
+            elseif big == nil and is_plant(unit.type) and field(unit.type, "buildcostmetal") > 1500 then big = unit end
+        end
+    end
+    if big == nil then return false end
+    local n = 0
+    for id, till in pairs(more.hands) do
+        if till < me.tick then more.hands[id] = nil elseif id ~= builder.id then n = n + 1 end
+    end
+    local x, z = at(builder)
+    local bx, bz = at(big)
+    if n >= 2 or distance2(x, z, bx, bz) > 1000 * 1000 or builder:help(big) ~= true then return false end
+    more.hands[builder.id] = me.tick + 16 * SECOND
+    return true
+end
+
 local function task(builder, is_commander)
     local id = builder.id
     if (busy_until[id] or 0) > me.tick then return end
@@ -2060,10 +2099,15 @@ local function task(builder, is_commander)
     if counts.energy < 2 and try_energy(builder, menu) then return end
     if working_plants() + plant_orders_now() == 0 and try_plant(builder, menu) then return end
     -- Early on the commander sees to power while the first builders claim metal.
-    if not is_commander and menu.silo and more.nukes and hard()
-        and (more.try_fusion(builder, menu) or more.try_silo(builder, menu.silo)) then return end
+    if not is_commander and hard() and more.try_fusion(builder, menu) then return end
+    if not is_commander and menu.silo and more.nukes and hard() and more.try_silo(builder, menu.silo) then return end
     if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.3
         and try_mex(builder, menu, 3000) then return end
+    if not is_commander and hard() and more.help_big(builder) then
+        helping[id] = true
+        busy_until[id] = me.tick + 15 * SECOND
+        return
+    end
     -- After that a third of the builders go on until the metal at home is taken.
     if not is_commander and hard() and counts.mex >= 9 and not metal_map() then
         local open, going = more.home_metal()
