@@ -64,6 +64,23 @@ What it does:
 - on Hard, keeps its builders on its own side of the map, away from armed
   enemies, and calls back one that is shot at. A third of them go on claiming
   metal until all of it near home is taken;
+- surveys the land round its base at the start, so that its own buildings never
+  count as narrow passes, and goes through the free places in order from the
+  back of the base. On Hard two large plots there are kept for a fusion plant
+  and a silo;
+- on Hard, leaves room round factories only. Behind the middle of the base the
+  rest may stand wall to wall;
+- on Hard, makes a fusion plant the first big job of its first advanced
+  builder, and sends two more builders to help with it and with the first
+  advanced factory;
+- on Hard, builds a vehicle plant and a kbot lab in turn until it has two of
+  each, then a third vehicle plant. Only then, and only when it is not being
+  shot at, comes one advanced factory. The first factory of each kind makes two
+  builders before anything else;
+- on Hard, sends its first builder to the nearest start position that nobody
+  plays from, for the metal there;
+- on Hard, turns more power into metal when metal is rare, and puts a cheap gun
+  up again when one is lost;
 - on Hard, has its commander build where it stands. Jobs that do not fit nearby
   are left to the other builders;
 - on Hard, puts one to three missile towers at each post along the front as its
