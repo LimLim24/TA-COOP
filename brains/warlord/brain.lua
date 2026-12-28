@@ -791,7 +791,8 @@ end
 more.lots, more.points, more.cursor = {}, nil, {}
 
 function more.is_big(record)
-    return math.max(field(record, "footprintx"), field(record, "footprintz")) >= 5 and not is_plant(record)
+    return field(record, "buildcostmetal") > 900 and not is_plant(record)
+        and math.max(field(record, "footprintx"), field(record, "footprintz")) >= 5
 end
 
 -- Only what makes units needs room round it. Behind the middle of the base
@@ -875,6 +876,7 @@ function more.scan(builder, record, gap)
         local point = more.points[index]
         from.index = index + 1
         if not near_yard(point.x, point.z, gap) and not more.on_lot(record, point.x, point.z)
+            and not more.on_line(record, point.x, point.z)
             and not is_bad_site(point.x, point.z) then
             local _, _, px, pz = brain.place(record, { x = point.x, z = point.z }, 32, 0)
             px, pz = math.floor(num(px)), math.floor(num(pz))
@@ -917,6 +919,7 @@ local function place(builder, record, x, z, radius, gap, anywhere, compact)
         if px ~= nil and (not compact or distance2(x, z, num(px), num(pz)) <= radius * radius)
             and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or more.packed(record, num(px), num(pz)) or not on_street(num(px), num(pz)))
             and not is_bad_site(num(px), num(pz)) and not more.on_lot(record, num(px), num(pz))
+            and (is_mex(record) or not more.on_line(record, num(px), num(pz)))
             and (is_mex(record) or not (covers_metal(record, num(px), num(pz)) or in_a_pass(num(px), num(pz)))) and (not plant or desperate or door_open(record, num(px), num(pz), try > 14, probe)) then
             if builder:build(record, { x = px, z = pz }, facing) == true then
                 return true, num(px), num(pz)
@@ -1103,22 +1106,93 @@ end
 
 -- Power, converters and stores go up near the builder when it is at home, which
 -- saves it the walk; otherwise behind the base, away from the enemy.
--- Puts a building right up against the last ones put down near the builder.
-more.stack = {}
-function more.pack(builder, record)
+-- Solar plants and other small buildings stand in straight lines, side by side,
+-- with a lane between one line and the next, so that nobody is walled in.
+more.lines = {}
+more.lane = 56
+
+function more.spot_fits(record, x, z)
+    local _, _, px, pz = brain.place(record, { x = math.floor(x), z = math.floor(z) }, 0, 0)
+    if px == nil then return false end
+    px, pz = math.floor(num(px)), math.floor(num(pz))
+    if near_yard(px, pz, 150) or is_bad_site(px, pz) or more.on_lot(record, px, pz)
+        or covers_metal(record, px, pz) or in_a_pass(px, pz) then return false end
+    return true, px, pz
+end
+
+-- Whether a building of this size would stand on a line or in its lanes.
+function more.on_line(record, x, z, own)
+    local hx, hz = field(record, "footprintx") * 8 + more.lane - 8, field(record, "footprintz") * 8 + more.lane - 8
+    for index = 1, #more.lines do
+        local line = more.lines[index]
+        if line ~= own and x > line.left - hx and x < line.right + hx and z > line.top - hz and z < line.bottom + hz then
+            return true
+        end
+    end
+    return false
+end
+
+-- A new line from here to the right, as long as the ground allows, up to eight.
+function more.try_line(record, x, z, least)
+    local wide, deep = field(record, "footprintx") * 16, field(record, "footprintz") * 16
+    local fits, px, pz = more.spot_fits(record, x, z)
+    if not fits or more.on_line(record, px, pz) then return nil end
+    local n = 1
+    while n < 8 and more.spot_fits(record, px + n * wide, pz) and not more.on_line(record, px + n * wide, pz) do n = n + 1 end
+    if n < least then return nil end
+    return { name = more.name(record), x = px, z = pz, wide = wide, n = n, next = 0,
+        left = px - wide / 2, right = px + (n - 0.5) * wide, top = pz - deep / 2, bottom = pz + deep / 2 }
+end
+
+function more.new_line(builder, record)
     local x, z = at(builder)
-    for index = #more.stack, math.max(1, #more.stack - 7), -1 do
-        local last = more.stack[index]
-        if distance2(x, z, last.x, last.z) < 450 * 450 then
-            local _, _, px, pz = brain.place(record, { x = last.x, z = last.z }, 112, 0)
-            if px ~= nil then
-                px, pz = math.floor(num(px)), math.floor(num(pz))
-                if more.packed(record, px, pz) and not near_yard(px, pz, 150) and not is_bad_site(px, pz)
-                    and not more.on_lot(record, px, pz) and not covers_metal(record, px, pz) and not in_a_pass(px, pz)
-                    and builder:build(record, { x = px, z = pz }, 0) == true then
-                    more.stack[#more.stack + 1] = { x = px, z = pz }
-                    return true, px, pz
-                end
+    local wide = field(record, "footprintx") * 16
+    if builder == commander then
+        -- Beside the commander, wherever the most fit in a row.
+        local best
+        for dz = -128, 128, 64 do
+            for dx = -3, 0 do
+                local line = more.try_line(record, x + (dx + 0.5) * wide, z + dz, 2)
+                if line ~= nil and (best == nil or math.min(line.n, 5) > math.min(best.n, 5)) then best = line end
+            end
+        end
+        return best
+    end
+    if more.points == nil or me.tick < (more.line_after or 0) then return nil end
+    for least = 5, 2, -3 do
+        local from = more.line_from or 1
+        for index = from, math.min(#more.points, from + 39) do
+            local point = more.points[index]
+            if more.packed(record, point.x, point.z) or not on_street(point.x, point.z) then
+                local line = more.try_line(record, point.x, point.z, least)
+                if line ~= nil then return line end
+            end
+        end
+    end
+    more.line_from = (more.line_from or 1) + 40
+    if more.line_from > #more.points then
+        more.line_from, more.line_after = 1, me.tick + 60 * SECOND
+    end
+    return nil
+end
+
+function more.in_line(builder, record)
+    local x, z = at(builder)
+    local name = more.name(record)
+    local reach = builder == commander and 420 or 1400
+    for index = 1, #more.lines + 1 do
+        local line = more.lines[index]
+        if line == nil then
+            line = more.new_line(builder, record)
+            if line == nil then return false end
+            more.lines[#more.lines + 1] = line
+            if DEBUG then print(string.format("line of %d %s at %d,%d", line.n, name, line.x, line.z)) end
+        end
+        if line.name == name and distance2(x, z, line.x + line.next * line.wide, line.z) < reach * reach then
+            while line.next < line.n do
+                local fits, px, pz = more.spot_fits(record, line.x + line.next * line.wide, line.z)
+                line.next = line.next + 1
+                if fits and builder:build(record, { x = px, z = pz }, 0) == true then return true, px, pz end
             end
         end
     end
@@ -1127,14 +1201,7 @@ end
 
 local place_loose
 local function place_behind(builder, record)
-    if hard() and not is_plant(record) then
-        if more.pack(builder, record) then return true end
-        local ok, px, pz = place_loose(builder, record)
-        if ok and px ~= nil and more.packed(record, px, pz) then
-            more.stack[#more.stack + 1] = { x = math.floor(px), z = math.floor(pz) }
-        end
-        return ok
-    end
+    if hard() and not is_plant(record) and not more.is_big(record) and more.in_line(builder, record) then return true end
     return (place_loose(builder, record))
 end
 
@@ -1896,9 +1963,67 @@ end
 -- A builder that stands still with nothing going up beside it is stuck on an
 -- order it cannot carry out. It is stopped, so that it gets another.
 local still = {}
+-- Whether the ground a unit can reach from here is only a small pocket.
+function more.walled_in(x, z, record)
+    -- Right beside a building its own cell counts as taken: start from any free
+    -- one within a step or two.
+    local seen, queue, n = {}, {}, 0
+    for dx = -2, 2 do
+        for dz = -2, 2 do
+            local cx, cz = math.floor(x / 16) + dx, math.floor(z / 16) + dz
+            if (game.map:passable(record, cx, cz) or 0) ~= 0 then
+                queue[#queue + 1] = { cx, cz }
+                seen[cx * 4096 + cz] = true
+            end
+        end
+    end
+    while n < #queue do
+        n = n + 1
+        if n > 90 then return false end
+        local cx, cz = queue[n][1], queue[n][2]
+        for _, step in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+            local nx, nz = cx + step[1], cz + step[2]
+            local key = nx * 4096 + nz
+            if not seen[key] then
+                seen[key] = true
+                if (game.map:passable(record, nx, nz) or 0) ~= 0 then queue[#queue + 1] = { nx, nz } end
+            end
+        end
+    end
+    return true
+end
+
+-- It takes down the cheapest building beside it and gets its metal back.
+function more.break_out(builder, x, z)
+    local best, price
+    me:each_unit(function(unit)
+        local record = unit.type
+        if record ~= nil and structure(record) and unit.finished ~= false and not is_plant(record) and not is_mex(record)
+            and record.canattack ~= true and field(record, "buildcostmetal") <= 400 then
+            local ux, uz = at(unit)
+            if distance2(x, z, ux, uz) < 110 * 110 and (best == nil or field(record, "buildcostmetal") < price) then
+                best, price = unit, field(record, "buildcostmetal")
+            end
+        end
+    end)
+    if best == nil or builder:reclaim(best) ~= true then return false end
+    busy_until[builder.id] = me.tick + 25 * SECOND
+    if DEBUG then print("walled in, taking down " .. more.name(best.type)) end
+    return true
+end
+
+more.stay = {}
 local function unstick(builder)
     local id = builder.id
     local x, z = at(builder)
+    if hard() and builder ~= commander and builder.type.canfly ~= true then
+        local stay = more.stay[id]
+        if stay == nil or distance2(x, z, stay.x, stay.z) > 40 * 40 then more.stay[id] = { x = x, z = z, tick = me.tick }
+        elseif me.tick - stay.tick > 40 * SECOND then
+            stay.tick = me.tick
+            if more.walled_in(x, z, builder.type) and more.break_out(builder, x, z) then return end
+        end
+    end
     local entry = still[id]
     if entry == nil or distance2(x, z, entry.x, entry.z) > 24 * 24 or free(builder) then
         still[id] = { x = x, z = z, tick = me.tick }
@@ -2595,6 +2720,32 @@ end
 -- The guards walk up and down the front line instead of standing about.
 -- Units on patrol go for whatever comes into sight. Those waiting for the
 -- next wave gather in one place, or the wave would set out in dribs and drabs.
+-- On Hard the next wave waits among the guns of the front line, where it is of
+-- use while it waits.
+function more.muster_at(unit)
+    if not hard() or air_war or #front == 0 then return rally end
+    local post = front[unit.id % #front + 1]
+    return { x = math.floor(post.x + (base.x - post.x) * 0.12), z = math.floor(post.z + (base.z - post.z) * 0.12) }
+end
+
+function more.muster(unit)
+    local place_to_be = more.muster_at(unit)
+    if place_to_be ~= nil then unit:move(place_to_be) end
+end
+
+-- Those left standing somewhere else after a fight go back to it.
+function more.regroup()
+    if not hard() or air_war or me.tick < (more.regroup_after or 0) then return end
+    more.regroup_after = me.tick + 10 * SECOND
+    for _, unit in pairs(reserve) do
+        if alive(unit) and free(unit) then
+            local x, z = at(unit)
+            local to = more.muster_at(unit)
+            if to ~= nil and distance2(x, z, to.x, to.z) > 350 * 350 then unit:move(to) end
+        end
+    end
+end
+
 local patrol_from = 0
 local function patrol(unit)
     if #front == 0 then
@@ -3061,6 +3212,7 @@ end
 local function step()
     if not prepare() then return end
     look_at_rising()
+    more.regroup()
     more.survey()
     more.plan()
     if hard() then look_at_enemies() end
@@ -3262,7 +3414,7 @@ function hooks.onUnitFinished(unit, maker)
             reserve[id] = unit
         end
         if guards[id] ~= nil then patrol(unit)
-        elseif rally ~= nil then unit:move(rally) end
+        else more.muster(unit) end
     elseif not air_war and record.canfly == true and record.canattack == true and role_of(record) ~= nil then
         kinds[id], roles[id] = "plane", role_of(record)
         planes[id] = unit
