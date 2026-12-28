@@ -390,8 +390,8 @@ local function find_spots()
 end
 
 -- The first four start positions of a map are the real ones, one to a corner as
--- a rule. The free ones among them are taken as our own, those on our side of
--- the map first. The map's further positions only count when those have no metal.
+-- a rule. A free one next door is taken as our own. The map's further positions
+-- only count when there is none.
 function more.find_outpost(rows)
     if not hard() then return end
     local starts = game.map:starts() or {}
@@ -414,7 +414,8 @@ function more.pick_sites(rows, starts, from, to)
         for index = 1, #spots do
             if distance2(spots[index].x, spots[index].z, x, z) < 750 * 750 then site.spots[#site.spots + 1] = spots[index] end
         end
-        if not taken and #site.spots > 1 and (from == 1 or not site.far) then list[#list + 1] = site end
+        -- Only what lies next door: across the map it is too far to walk and to hold.
+        if not taken and #site.spots > 1 and not site.far and site.d < 2500 * 2500 then list[#list + 1] = site end
     end
     table.sort(list, function(a, b)
         if a.d ~= b.d then return a.d < b.d end
@@ -423,7 +424,7 @@ function more.pick_sites(rows, starts, from, to)
     for index = 1, math.min(#list, 2) do
         local site = list[index]
         more.sites[index] = site
-        if DEBUG then print(string.format("site %d at %d,%d with %d spots, %.0f away%s", index, site.x, site.z, #site.spots, math.sqrt(site.d), site.far and ", on their side" or "")) end
+        if DEBUG then print(string.format("site %d at %d,%d with %d spots, %.0f away%s", index, site.x, site.z, #site.spots, math.sqrt(site.d), "")) end
     end
 end
 
@@ -499,8 +500,8 @@ local function prepare()
     -- The front line: a place straight ahead of the base and one on each side.
     if length > 1 then
         local ux, uz = (ex - bx) / length, (ez - bz) / length
-        local ahead = math.min(hard() and 1250 or 430, length * (hard() and 0.36 or 1 / 3))
-        local wing = hard() and 450 or 260
+        local ahead = math.min(hard() and 900 or 430, length * (hard() and 0.28 or 1 / 3))
+        local wing = hard() and 380 or 260
         for _, side in ipairs({ 0, -wing, wing }) do
             local x, z = bx + ux * ahead - uz * side, bz + uz * ahead + ux * side
             front[#front + 1] = {
@@ -779,9 +780,7 @@ function more.site_of(builder)
     if more.settlers[id] ~= nil then return more.settlers[id] end
     for index = 1, #more.sites do
         local site = more.sites[index]
-        -- One on their side of the map has to wait for an army.
-        local need = (index > 1 or site.d > 3000 * 3000) and 5 or 1
-        if counts.builder < need or (site.far and waves < 2) then return nil end
+        if counts.builder < (index > 1 and 5 or 1) then return nil end
         if (site.owner == nil or not alive(site.owner)) and site.tries < 4 and me.tick >= site.after then
             if site.owner ~= nil then
                 -- The last one was killed there: not again at once.
@@ -1948,6 +1947,62 @@ function more.try_rear(builder, menu)
     return true
 end
 
+-- The line moves up as it holds and back when it is losing. All posts go together;
+-- the guns left behind by a step forward are a second line to fall back on.
+more.front_after, more.front_steps = 0, 0
+function more.shift_front(way)
+    local length = math.sqrt(distance2(base.x, base.z, enemy_base.x, enemy_base.z))
+    local out = math.sqrt(distance2(base.x, base.z, front[1].x, front[1].z)) + way * 250
+    if out > math.min(length * 0.5, 2600) or out < 400 then return false end
+    local ux, uz = (enemy_base.x - base.x) / length, (enemy_base.z - base.z) / length
+    for index = 1, #front do
+        local side = (index == 1 and 0 or (index == 2 and -60 or 60)) * way
+        local x = front[index].x + ux * 250 * way - uz * side
+        local z = front[index].z + uz * 250 * way + ux * side
+        front[index].x = math.floor(math.max(64, math.min(num(game.map.world_width) - 64, x)))
+        front[index].z = math.floor(math.max(64, math.min(num(game.map.world_height) - 64, z)))
+        front[index].shut = 0
+    end
+    more.front_steps = more.front_steps + way
+    if DEBUG then print("front " .. (way > 0 and "forward" or "back") .. ", now " .. math.floor(out) .. " out") end
+    return true
+end
+
+function more.mind_front()
+    if not hard() or air_war or #front == 0 or me.tick < more.front_after then return end
+    more.front_after = me.tick + 5 * SECOND
+    -- Losing: two guns of the line gone within a minute and a half, or fighting
+    -- in the middle of the base.
+    local lost = 0
+    for index = 1, #lost_guns do
+        local gun = lost_guns[index]
+        if gun.till - me.tick > 150 * SECOND then
+            for post = 1, #front do
+                if distance2(gun.x, gun.z, front[post].x, front[post].z) < 420 * 420 then
+                    lost = lost + 1
+                    break
+                end
+            end
+        end
+    end
+    if lost >= 2 or more.hits_at_home() > 8 then
+        if more.shift_front(-1) then
+            for _, unit in pairs(reserve) do
+                if alive(unit) then more.muster(unit) end
+            end
+        end
+        more.front_after = me.tick + 60 * SECOND
+        return
+    end
+    if waves < 1 or lost > 0 or more.hits_at_home() > 2
+        or count_of(reserve) + count_of(guards) + count_of(army) < 10 + math.max(0, more.front_steps) * 3 then return end
+    for index = 1, #front do
+        local post = front[index]
+        if guns_near(post.x, post.z, 280, "air") + guns_near(post.x, post.z, 280, "ground") == 0 and post.shut <= me.tick then return end
+    end
+    if more.shift_front(1) then more.front_after = me.tick + 60 * SECOND end
+end
+
 local function try_front(builder, menu, reach)
     local bx, bz = at(builder)
     local places = easy() and 1 or #front
@@ -2739,6 +2794,8 @@ function more.start_builders(plant, menu)
         entry = { plant = plant, left = entry and entry.left or 2 }
         more.starters[name] = entry
     end
+    -- With two about already the next kind of factory makes its own after the first attack.
+    if waves == 0 and counts.builder >= 2 and not rich_start and me.tick < 600 * SECOND then return false end
     if entry.plant.id ~= plant.id or entry.left <= 0 or plant:queue(record) ~= true then return false end
     entry.left = entry.left - 1
     counts.builder = counts.builder + 1
@@ -2769,7 +2826,9 @@ local function produce(plant)
             return
         end
     end
-    if #menu.constructors > 0 and not crowded(0.85) and counts.builder < constructors_wanted() then
+    -- Fighters only, once the first two builders are out, until the first attack.
+    local early = hard() and not rich_start and waves == 0 and counts.builder >= 2 and me.tick < 600 * SECOND
+    if #menu.constructors > 0 and not early and not crowded(0.85) and counts.builder < constructors_wanted() then
         local fighting = count_of(reserve) + count_of(army)
         local first = (hard() and 3 or 2) + (rich_start and 2 or 0)
         if counts.builder < first or (metal_floating() and not rich_start) or fighting >= 3 * (counts.builder - first + 1) then
@@ -3498,6 +3557,7 @@ end
 local function step()
     if not prepare() then return end
     look_at_rising()
+    more.mind_front()
     more.regroup()
     more.survey()
     more.plan()
