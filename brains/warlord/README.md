@@ -5,10 +5,17 @@ other brain was chosen for it. Easy and Medium stay the built-in player.
 
 What it does:
 
-- claims metal straight away. An extractor only ever goes on a deposit, one
+- On Hard land starts with ordinary resources the commander tries two solar collectors, the two
+  nearest deposits and a vehicle plant. It skips deposits over 320 units away
+  or more than 384 from spawn. It looks within 192 units for a clear factory
+  exit before falling back to normal placement. Distant deposits wait until
+  after the opening unless the factory cannot be funded or placed.
+- An extractor only ever goes on a deposit, one
   cell to the side at most, and nothing else is built on a deposit it could
   still use. On metal worlds extractors go round the base;
-- opens with extractor, power, power, factory, power, extractor, since energy is
+- with plenty in store the factory comes first, and on metal worlds or lower
+  levels it opens with extractor, power,
+  power, factory, power, extractor, since energy is
   what runs out first. The commander then helps the factory with the first
   builders. Rich deposits are claimed before poor ones. Its builders claim no
   more metal while stored energy is under 30%: without power every extractor
@@ -20,11 +27,11 @@ What it does:
 - builds an advanced factory late: at 30 metal a second, with three factories
   and twenty soldiers. Done at half that income it lost most of its matches. The
   advanced builders then replace the richest extractors with better ones;
-- opens differently when there is more in store. From 1800 of each resource the
+- on other starts with more in store, changes the order. From 1800 of each resource the
   factory comes first, then power and metal. From 4000 it is factories first,
   with more builders, and power early enough to run them all. Below that the
   economy comes first;
-- stands its factories at the back of the base and its guns in front. Where the
+- stands later factories at the back of the base and its guns in front. Where the
   back has no room (the edge of the map, a cliff) they go beside the middle;
 - builds no guns until it makes 12 metal a second (8 on Easy), unless it is
   shot at or started rich. Then a front line goes up first, a missile tower and
@@ -34,13 +41,33 @@ What it does:
 - keeps a few soldiers home once the first wave has left, walking up and down
   the front line (up to 6 on Hard);
 - picks its soldiers by what they are worth in a fight for the metal they cost
-  (health, firepower, reach and price), the best the most often. A few watch
+  (health, firepower, reach and price), the best the most often. CORE
+  keeps to its best ones more strictly, since its cheap units are weaker than
+  ARM's. A few watch
   the sky;
-- on Medium and Hard, builds an aircraft factory once the economy carries it.
-  Its aircraft fly round the base, so that whatever comes is seen early, until
-  there are six bombers. Those then go out together, one more each time, at what
-  the enemy has least cover over and at what soldiers cannot reach, and come home
-  when a third are left. Fighters meet enemy aircraft;
+- builds aircraft once the economy carries them. On Hard, standard aircraft
+  launch strikes in groups of three to six and park between sorties. The
+  first construction aircraft unlocks the advanced aircraft plant. At 45
+  metal per second a second advanced plant can follow;
+- on Hard, builds up to 24 Hawks or Vamps (36 at higher income) and up to
+  six Brawlers or Rapiers. The advanced wing patrols the base. Three or
+  more gunships can raid an outlying extractor or builder when the closest
+  candidate has no nearby anti-air cover. A home threat recalls the wing;
+- at 10 advanced fighters, holds two back and attacks priority structures
+  together with the rest. Only ground-capable fighters receive ground
+  orders. A push ends after 90 seconds, a home alarm, loss of targets or
+  heavy losses. The wing regroups for at least 45 seconds;
+- directs completed Big Berthas, Intimidators, Annihilators and Doomsday
+  Machines at reachable structures near the enemy start. Power, factories
+  and heavy guns take priority. A target taking no damage for 30 seconds
+  is passed over for a minute. Construction priorities for guns are unchanged;
+- on Hard, keeps its builders on its own side of the map, away from armed
+  enemies, and calls back one that is shot at. A third of them go on claiming
+  metal until all of it near home is taken;
+- on Hard, has its commander build where it stands. Jobs that do not fit nearby
+  are left to the other builders;
+- on Hard, puts one to three missile towers at each post along the front as its
+  income grows. Ground guns over 500 metal wait for the first fusion plant;
 - stops adding buildings when most of the unit limit is used, so that there is
   room for soldiers;
 - keeps streets and factory exits clear so its own base never walls it in,
@@ -65,7 +92,8 @@ What it does:
 - makes aircraft and hovercraft its whole army when the enemy cannot be walked to.
 
 It reads unit records by what they do, so it plays ARM, CORE and mods alike.
-The one exception is the geothermal plant, known by the GEO in its name. It sees the whole map, as the built-in player does.
+The geothermal plant, advanced wing and heavy guns use the stock unit
+names. It sees the whole map, as the built-in player does.
 
 ## Where it comes from
 
@@ -85,6 +113,36 @@ The code here is written from scratch.
 Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
+
+## Testing it against 3.1
+
+On Hard, an advanced builder can place one strategic silo after a fusion
+plant finishes. Both the silo and each missile require at least 30 metal and
+1000 energy per second, stores at least 50% and 65% full respectively, and
+enough projected surplus and reserves to cover the cost. The silo holds its
+missile until at least three useful enemy buildings fit in range of one blast.
+It favours the highest count, then the value and proximity of those buildings
+to the aim point. Friendly units near the aim point veto the shot at launch.
+
+Run `lua5.4 tools/coop/tests/warlord_35.lua`
+from the repository root for isolated order checks. For actual games use
+the native engine and an installed game with both factions and advanced units.
+
+```sh
+mkdir -p /tmp/warlord-base
+git archive 36c326ec6 brains/warlord | tar -x -C /tmp/warlord-base
+python3 tools/coop/tests/warlord_matches.py ./build/open-annihilation \
+  "/path/to/Total Annihilation" /tmp/warlord-base/brains/warlord results-35 \
+  --variants air siege nukes combined --ticks 108000
+```
+
+The example plays 96 matches across Comet Catcher, Metal Heck and Painted
+Desert, swapping seats and factions for each seed. Add `--maps "Comet Catcher"
+--seeds 11` for a 16-game smoke test. Use a fresh output directory per run.
+Check actual factory queues, the number of fighters at launch and the first
+siege target in Brain Lab. In long matches check fusion completion, missile
+production and the cluster hit by each launch. Compare wins within complete blocks and report
+timeouts separately. Use `--variants control` to disable all three changes.
 
 ## Trying it against the built-in player
 
