@@ -87,6 +87,8 @@ What it does:
 - on Hard, sends its commander against a few raiders near the base while it is
   healthy and has the energy for the D-gun, and away from the enemy when it is
   hurt. Converters stop while the enemy is near and energy is short;
+- as CORE on Hard, builds the Krogoth Gantry and a Krogoth once it has a fusion
+  plant, 38 metal and 800 energy a second, and peace at home;
 - on Hard, puts missile towers here and there behind the base once an advanced
   factory stands;
 - on Hard, turns more power into metal when metal is rare, and puts a cheap gun

@@ -90,6 +90,24 @@ local function land(record)
     return field(record, "minwaterdepth") <= 0
 end
 
+-- Has a builder help a factory. Ordered again, it walks to a new place and starts
+-- over, so one that is already at it is left alone.
+more.aided = {}
+function more.at_it(builder)
+    local aid = more.aided[builder.id]
+    if aid == nil or aid.target.alive ~= true then return false end
+    local order = builder:head_order()
+    return order == "HelpBuild" or order == "Follow_Ground"
+end
+
+function more.assist(builder, target)
+    local aid = more.aided[builder.id]
+    if aid ~= nil and aid.target.id == target.id and more.at_it(builder) then return true end
+    if builder:guard(target) ~= true then return false end
+    more.aided[builder.id] = { target = target }
+    return true
+end
+
 local function structure(record)
     return record.bmcode == 0
 end
@@ -847,6 +865,7 @@ end
 more.lots, more.points, more.cursor = {}, nil, {}
 
 function more.is_big(record)
+    if more.name(record) == "CORGANT" then return true end
     return field(record, "buildcostmetal") > 900 and not is_plant(record)
         and math.max(field(record, "footprintx"), field(record, "footprintz")) >= 5
 end
@@ -2015,7 +2034,7 @@ local function help_a_plant(builder)
             if best_distance == nil or d < best_distance then best, best_distance = plant, d end
         end
     end
-    if best ~= nil then return builder:guard(best) == true end
+    if best ~= nil then return more.assist(builder, best) == true end
     return false
 end
 
@@ -2031,7 +2050,7 @@ local function help_aircraft(builder)
     if n >= 2 or counts.builder < 5 or energy_short() then return false end
     for id, plant in pairs(air_plants) do
         if alive(plant) and not free(plant) then
-            if builder:guard(plant) ~= true then return false end
+            if more.assist(builder, plant) ~= true then return false end
             air_help[builder.id] = me.tick + 25 * SECOND
             return true
         end
@@ -2064,7 +2083,7 @@ function more.expand_air()
         if not free(builder) then return end
         for _, plant in pairs(plants) do
             if alive(plant) and plant_menu(plant.type).fighter then
-                more.assisting = builder:guard(plant) == true
+                more.assisting = more.assist(builder, plant) == true
                 return
             end
         end
@@ -2172,6 +2191,8 @@ local function unstick(builder)
     end
     if me.tick - entry.tick < 20 * SECOND then return end
     entry.tick = me.tick
+    -- Standing still is what helping a factory looks like.
+    if hard() and more.at_it(builder) then return end
     -- Close to something that is going up it may well be at work on it. One that
     -- is only walking is not: its way is blocked.
     if builder:head_order() == "Move_Ground" then
@@ -2451,6 +2472,46 @@ end
 -- Two more builders put the first advanced factory and the first fusion plant
 -- up together: alone either takes minutes.
 more.hands = {}
+-- The Krogoth: CORE's last word. Its factory comes once there is a fusion plant and
+-- an income that can feed it, and the builders help it along.
+more.gantry_after, more.gantry_hands = 0, {}
+function more.try_gantry(builder, menu)
+    if me.tick < more.gantry_after or alive(more.gantry) or crowded(0.9) or not more.has_fusion()
+        or metal_income() < 38 or energy_income() < 800 or more.hits_at_home() > 2 then return false end
+    local record
+    for index = 1, #menu.plants do
+        if more.name(menu.plants[index]) == "CORGANT" then record = menu.plants[index] end
+    end
+    if record == nil then return false end
+    for _, unit in ipairs(rising) do
+        if more.name(unit.type) == "CORGANT" then return false end
+    end
+    if num(me.metal) + metal_income() * 150 < field(record, "buildcostmetal") then return false end
+    local placed = more.place_big(builder, record)
+    more.gantry_after = me.tick + (placed and 90 or 10) * SECOND
+    if placed and DEBUG then print("gantry order") end
+    return placed
+end
+
+function more.feed_gantry(plant)
+    if metal_income() < 35 or crowded(0.95) then return end
+    local record = plant_menu(plant.type).combat[1]
+    if record ~= nil and plant:queue(record) == true and DEBUG then print("krogoth started") end
+end
+
+function more.help_gantry(builder)
+    if not alive(more.gantry) or free(more.gantry) or num(me.energy) < num(me.energy_storage) * 0.2 then return false end
+    local n = 0
+    for id, till in pairs(more.gantry_hands) do
+        if till <= me.tick or id == builder.id then more.gantry_hands[id] = nil else n = n + 1 end
+    end
+    -- More than these only get in each other's way.
+    if n >= 4 or more.assist(builder, more.gantry) ~= true then return false end
+    more.gantry_hands[builder.id] = me.tick + 25 * SECOND
+    if DEBUG and me.tick % 900 < STEP then print("hands on the gantry: " .. n + 1) end
+    return true
+end
+
 function more.help_big(builder)
     local big
     for _, unit in ipairs(rising) do
@@ -2505,6 +2566,11 @@ local function task(builder, is_commander)
     if rich_start and num(me.metal) > 1000 and (is_commander or id % 2 == 0)
         and energy_income() < 60 * (counts.plant + 1) and num(me.energy) < num(me.energy_storage) * 0.7
         and try_energy(builder, menu) then return end
+    if not is_commander and hard() and more.help_gantry(builder) then
+        helping[id] = true
+        busy_until[id] = me.tick + 20 * SECOND
+        return
+    end
     if not is_commander and hard() and num(me.energy) > num(me.energy_storage) * 0.15
         and more.settle(builder, menu) then return end
     if counts.mex < 3 and try_mex(builder, menu, reach) then return end
@@ -2512,6 +2578,7 @@ local function task(builder, is_commander)
     if working_plants() + plant_orders_now() == 0 and try_plant(builder, menu) then return end
     -- Early on the commander sees to power while the first builders claim metal.
     if not is_commander and hard() and more.try_fusion(builder, menu) then return end
+    if not is_commander and hard() and more.try_gantry(builder, menu) then return end
     if not is_commander and menu.silo and more.nukes and hard() and more.try_silo(builder, menu.silo) then return end
     if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.3
         and try_mex(builder, menu, 3000) then return end
@@ -2682,6 +2749,10 @@ end
 local function produce(plant)
     if not free(plant) then return end
     local menu = plant_menu(plant.type)
+    if hard() and more.name(plant.type) == "CORGANT" then
+        more.gantry = plant
+        return more.feed_gantry(plant)
+    end
     if hard() and more.start_builders(plant, menu) then return end
     if more.air and hard() and more.build_wing(plant, menu) then return end
     if more.air and hard() and air_war and menu.air_builder and #menu.combat > 0
@@ -3621,6 +3692,7 @@ function hooks.onUnitFinished(unit, maker)
             busy_until[id] = me.tick + 5 * SECOND
         end
     elseif is_combat(record) then
+        if DEBUG and more.name(record) == "CORKROG" then print("krogoth ready") end
         kinds[id], roles[id] = "combat", role_of(record)
         if record.canfly ~= true and count_of(guards) < guards_wanted()
             and (count_of(guards) < 2 or brain.random(3) == 1) then
