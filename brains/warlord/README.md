@@ -64,6 +64,10 @@ What it does:
 - on Hard, keeps its builders on its own side of the map, away from armed
   enemies, and calls back one that is shot at. A third of them go on claiming
   metal until all of it near home is taken;
+- surveys the land round its base at the start, so that its own buildings never
+  count as narrow passes, and goes through the free places in order from the
+  back of the base. On Hard two large plots there are kept for a fusion plant
+  and a silo;
 - on Hard, has its commander build where it stands. Jobs that do not fit nearby
   are left to the other builders;
 - on Hard, puts one to three missile towers at each post along the front as its

@@ -509,7 +509,7 @@ local function energy_short()
     if stored < room * 0.3 then return true end
     -- A full store means there is enough, whatever the wind is doing.
     if stored > room * 0.85 then return false end
-    return energy_income() < 25 + 18 * metal_income() + 30 * counts.plant
+    return energy_income() < 25 + (hard() and 13 or 18) * metal_income() + 30 * counts.plant
 end
 
 -- Whether so many of the seat's units are in use that another building would
@@ -668,20 +668,57 @@ end
 
 -- Whether the way past this place is narrow. A building put there, be it one
 -- windmill, shuts the army in.
+-- The land round the base as it was at the start. The game's own answer counts
+-- buildings as walls, so a growing base would take every gap between its own
+-- buildings for a pass and find no room for more.
+more.land = { cells = {}, half = 110, row = nil, ready = false }
+
+function more.survey()
+    local land = more.land
+    if land.ready or walker == nil or base == nil then return end
+    if land.row == nil then
+        land.cx, land.cz = math.floor(base.x / 16), math.floor(base.z / 16)
+        land.row, land.wide = -land.half, land.half * 2 + 1
+    end
+    for _ = 1, 40 do
+        if land.row > land.half then
+            land.ready = true
+            return
+        end
+        for dx = -land.half, land.half do
+            land.cells[(land.row + land.half) * land.wide + dx + land.half + 1] =
+                game.map:passable(walker, land.cx + dx, land.cz + land.row) or 0
+        end
+        land.row = land.row + 1
+    end
+end
+
+function more.passable(cx, cz)
+    local land = more.land
+    if land.ready then
+        local dx, dz = cx - land.cx, cz - land.cz
+        if dx >= -land.half and dx <= land.half and dz >= -land.half and dz <= land.half then
+            return land.cells[(dz + land.half) * land.wide + dx + land.half + 1]
+        end
+    end
+    return game.map:passable(walker, cx, cz)
+end
+
 local function in_a_pass(x, z)
     if walker == nil then return false end
-    local map = game.map
+    -- Inside the base a gap has to be really narrow to matter.
+    local narrow = more.land.ready and distance2(x, z, base.x, base.z) < 900 * 900 and 10 or 16
     local cx, cz = math.floor(x / 16), math.floor(z / 16)
     for _, step in ipairs({ { 1, 0 }, { 0, 1 }, { 1, 1 }, { 1, -1 } }) do
         local open = 1
         for way = -1, 1, 2 do
-            for far = 1, 16 do
-                local state = map:passable(walker, cx + step[1] * way * far, cz + step[2] * way * far)
+            for far = 1, narrow do
+                local state = more.passable(cx + step[1] * way * far, cz + step[2] * way * far)
                 if state == 0 or state == nil then break end
                 open = open + 1
             end
         end
-        if open < 16 then return true end
+        if open < narrow then return true end
     end
     return false
 end
@@ -692,6 +729,99 @@ local function covers_metal(record, x, z)
     for index = 1, #spots do
         local spot = spots[index]
         if spot.held == nil and math.abs(spot.x - x) < wide and math.abs(spot.z - z) < deep then return true end
+    end
+    return false
+end
+
+-- Plots kept free at the back for the buildings that need the most room.
+more.lots, more.points, more.cursor = {}, nil, {}
+
+function more.is_big(record)
+    return math.max(field(record, "footprintx"), field(record, "footprintz")) >= 5 and not is_plant(record)
+end
+
+function more.on_lot(record, x, z)
+    if is_mex(record) or more.is_big(record) then return false end
+    local wide = 72 + field(record, "footprintx") * 8
+    for index = 1, #more.lots do
+        local lot = more.lots[index]
+        if math.abs(lot.x - x) < wide and math.abs(lot.z - z) < wide then return true end
+    end
+    return false
+end
+
+-- The places to build, nearest to the back of the base first. They lie in the
+-- blocks between the streets, two by two.
+function more.plan()
+    if more.points ~= nil or not more.land.ready or rally == nil then return end
+    local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
+    local bx = base.x - (rally.x - base.x) / far * 250
+    local bz = base.z - (rally.z - base.z) / far * 250
+    local points, blocks = {}, {}
+    for i = math.floor((bx - 1400) / 288), math.floor((bx + 1400) / 288) do
+        for j = math.floor((bz - 1400) / 288), math.floor((bz + 1400) / 288) do
+            local x, z = i * 288 + 192, j * 288 + 192
+            if more.ours(x, z, 0.8) then
+                blocks[#blocks + 1] = { x = x, z = z, d = distance2(x, z, bx, bz) }
+                for _, ox in ipairs({ -48, 48 }) do
+                    for _, oz in ipairs({ -48, 48 }) do
+                        points[#points + 1] = { x = x + ox, z = z + oz, d = distance2(x + ox, z + oz, bx, bz) }
+                    end
+                end
+            end
+        end
+    end
+    local function nearer(a, b)
+        if a.d ~= b.d then return a.d < b.d end
+        if a.x ~= b.x then return a.x < b.x end
+        return a.z < b.z
+    end
+    table.sort(points, nearer)
+    table.sort(blocks, nearer)
+    more.points = points
+    for index = 1, #blocks do
+        local block = blocks[index]
+        local clear = hard() and #more.lots < 2 and distance2(block.x, block.z, base.x, base.z) > 300 * 300
+            and not near_yard(block.x, block.z, 190) and not in_a_pass(block.x, block.z)
+        if clear then
+            local cx, cz = math.floor(block.x / 16), math.floor(block.z / 16)
+            for dx = -4, 4 do
+                for dz = -4, 4 do
+                    if more.passable(cx + dx, cz + dz) == 0 then clear = false end
+                end
+            end
+            for at_spot = 1, #spots do
+                if math.abs(spots[at_spot].x - block.x) < 90 and math.abs(spots[at_spot].z - block.z) < 90 then clear = false end
+            end
+        end
+        if clear then more.lots[#more.lots + 1] = { x = block.x, z = block.z } end
+    end
+    if DEBUG then print("base plan: " .. #points .. " points, " .. #more.lots .. " lots") end
+end
+
+-- Goes through those places in order, a few at a time, and carries on from
+-- there next time.
+function more.scan(builder, record, gap)
+    if more.points == nil then return false end
+    local key = more.name(record)
+    local from = more.cursor[key]
+    if from == nil or me.tick > from.till then
+        from = { index = 1, till = me.tick + 60 * SECOND }
+        more.cursor[key] = from
+    end
+    for index = from.index, math.min(#more.points, from.index + 59) do
+        local point = more.points[index]
+        from.index = index + 1
+        if not near_yard(point.x, point.z, gap) and not more.on_lot(record, point.x, point.z)
+            and not is_bad_site(point.x, point.z) then
+            local _, _, px, pz = brain.place(record, { x = point.x, z = point.z }, 32, 0)
+            px, pz = math.floor(num(px)), math.floor(num(pz))
+            if px ~= 0 and not on_street(px, pz) and not covers_metal(record, px, pz) and not in_a_pass(px, pz)
+                and builder:build(record, { x = px, z = pz }, 0) == true then
+                from.index = index
+                return true, px, pz
+            end
+        end
     end
     return false
 end
@@ -724,7 +854,7 @@ local function place(builder, record, x, z, radius, gap, anywhere, compact)
         local room = plant and try > 10 and 215 or gap
         if px ~= nil and (not compact or distance2(x, z, num(px), num(pz)) <= radius * radius)
             and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or not on_street(num(px), num(pz)))
-            and not is_bad_site(num(px), num(pz))
+            and not is_bad_site(num(px), num(pz)) and not more.on_lot(record, num(px), num(pz))
             and (is_mex(record) or not (covers_metal(record, num(px), num(pz)) or in_a_pass(num(px), num(pz)))) and (not plant or desperate or door_open(record, num(px), num(pz), try > 14, probe)) then
             if builder:build(record, { x = px, z = pz }, facing) == true then
                 return true, num(px), num(pz)
@@ -924,13 +1054,27 @@ local function place_behind(builder, record)
     local far = math.max(math.sqrt(distance2(base.x, base.z, rally.x, rally.z)), 1)
     local bx = base.x - (rally.x - base.x) / far * 200
     local bz = base.z - (rally.z - base.z) / far * 200
-    return place(builder, record, bx, bz, 420) or place(builder, record, base.x, base.z, 700)
+    return place(builder, record, bx, bz, 420) or more.scan(builder, record, 150)
+        or place(builder, record, base.x, base.z, 700)
 end
 
+more.power = {}
 local function try_energy(builder, menu)
+    -- What is already ordered or going up counts too. Without that every free
+    -- builder answers the same shortage with a plant of its own.
+    if hard() and counts.energy >= 3 then
+        local going = 0
+        for id, till in pairs(more.power) do
+            if till < me.tick or (busy_until[id] or 0) < me.tick then more.power[id] = nil else going = going + 1 end
+        end
+        if going >= 1 + math.floor(metal_income() / 20) then return false end
+    end
     local list = energy_choices(menu)
     for index = 1, math.min(#list, 3) do
-        if place_behind(builder, list[index].record) then return true end
+        if place_behind(builder, list[index].record) then
+            more.power[builder.id] = me.tick + 45 * SECOND
+            return true
+        end
     end
     return false
 end
@@ -1317,6 +1461,8 @@ local enemy_aircraft = 0
 local function mind_guns()
     local share = hard() and 0.08 or (easy() and 0.05 or 0.07)
     if counts.plant > 0 then
+        -- There is always room for a gun now, so the budget has to say no.
+        if hard() then share = share * 0.65 end
         gun_metal = math.min(gun_metal + metal_income() * share * STEP / SECOND, 300 + metal_income() * 60)
     end
     for index = #hits, 1, -1 do
@@ -1722,6 +1868,17 @@ more.fusion_after = 0
 -- These are far bigger than anything else behind the factories, so the search
 -- goes on past the crowded middle of the base.
 function more.place_big(builder, record)
+    for index = 1, #more.lots do
+        local lot = more.lots[index]
+        if not lot.used then
+            local _, _, px, pz = brain.place(record, { x = lot.x, z = lot.z }, 48, 0)
+            if px ~= nil and builder:build(record, { x = px, z = pz }, 0) == true then
+                lot.used = true
+                if DEBUG then print("lot taken by " .. more.name(record)) end
+                return true
+            end
+        end
+    end
     if place_behind(builder, record) then return true end
     for radius = 700, 1500, 400 do
         if place(builder, record, base.x, base.z, radius, 150) then return true end
@@ -2694,6 +2851,8 @@ end
 local function step()
     if not prepare() then return end
     look_at_rising()
+    more.survey()
+    more.plan()
     if hard() then look_at_enemies() end
     if DEBUG and me.tick % 300 < STEP then
         local away, open = 0, more.home_metal()
