@@ -2003,6 +2003,156 @@ function more.mind_front()
     if more.shift_front(1) then more.front_after = me.tick + 60 * SECOND end
 end
 
+-- One builder belongs to the front line. It repairs the guns and the waiting wave
+-- and clears up the wrecks there, goes in behind an attack to take the metal of
+-- what falls, and comes back when the attack fades or something armed gets close.
+more.medic = { after = 0, flee = 0, till = 0, sent = 0, wave = 0, barred = {} }
+function more.is_medic(id)
+    local unit = more.medic.unit
+    return unit ~= nil and unit.id == id and alive(unit)
+end
+
+function more.pick_medic()
+    local medic = more.medic
+    if not hard() or air_war or #front == 0 or alive(medic.unit) then return end
+    if medic.unit ~= nil then medic.unit, medic.after = nil, me.tick + 45 * SECOND end
+    -- Before twelve minutes every builder is worth more at home.
+    if me.tick < 720 * SECOND or me.tick < medic.after or waves < 1 or counts.builder < 4 then return end
+    -- A vehicle if there is one, a cheap one before a dear one, then the nearest.
+    local function walks(unit) return string.find(string.upper(tostring(unit.type.movementclass)), "KBOT", 1, true) ~= nil end
+    local wheels = false
+    for id, unit in pairs(builders) do
+        if alive(unit) and unit.type.canfly ~= true and unit.type.canreclamate == true and not walks(unit)
+            and (medic.barred[id] or 0) <= me.tick then wheels = true end
+    end
+    local best, best_score
+    for id, unit in pairs(builders) do
+        if alive(unit) and unit.type.canfly ~= true and unit.type.canreclamate == true
+            and not (wheels and walks(unit)) and more.settlers[id] == nil and (medic.barred[id] or 0) <= me.tick and free(unit) then
+            local x, z = at(unit)
+            local score = math.sqrt(distance2(x, z, front[1].x, front[1].z)) + field(unit.type, "buildcostmetal") * 5
+            if best == nil or score < best_score then best, best_score = unit, score end
+        end
+    end
+    if best == nil then return end
+    medic.unit, medic.flee, medic.till, medic.wreck, medic.walks = best, 0, 0, nil, nil
+    -- It is no longer lending a hand: left marked so, it would count as free always.
+    helping[best.id], busy_until[best.id], medic.seen = nil, nil, nil
+    if DEBUG then print("medic " .. tostring(best.type_name) .. " " .. tostring(best.type.movementclass)) end
+end
+
+-- Where it belongs just now: behind the soldiers of an attack that is going
+-- well, or else a little behind the front line. True in the first case.
+function more.medic_post()
+    local medic = more.medic
+    if medic.wave ~= waves then medic.wave, medic.sent = waves, count_of(army) end
+    if me.tick - last_wave < 120 * SECOND and count_of(army) >= math.max(3, medic.sent * 0.4) then
+        local n, sx, sz = 0, 0, 0
+        for _, unit in pairs(army) do
+            if alive(unit) then
+                local x, z = at(unit)
+                n, sx, sz = n + 1, sx + x, sz + z
+            end
+        end
+        local near, near_d
+        for _, unit in pairs(army) do
+            if alive(unit) then
+                local x, z = at(unit)
+                local d = distance2(x, z, sx / n, sz / n)
+                if near == nil or d < near_d then near, near_d = unit, d end
+            end
+        end
+        if near ~= nil then
+            local x, z = at(near)
+            local far = math.max(math.sqrt(distance2(x, z, base.x, base.z)), 1)
+            local back = math.min(300 / far, 1)
+            return math.floor(x + (base.x - x) * back), math.floor(z + (base.z - z) * back), true
+        end
+    end
+    return math.floor(front[1].x + (base.x - front[1].x) * 0.15), math.floor(front[1].z + (base.z - front[1].z) * 0.15), false
+end
+
+function more.work_medic(unit)
+    local medic = more.medic
+    if me.tick < medic.flee or #front == 0 then return end
+    local x, z = at(unit)
+    local px, pz, out = more.medic_post()
+    -- One that is far from its post and gets nowhere is shut in: another takes over.
+    local seen = medic.seen
+    if seen == nil or distance2(x, z, seen.x, seen.z) > 60 * 60 or medic.wreck ~= nil
+        or distance2(x, z, px, pz) < 600 * 600 then medic.seen = { x = x, z = z, tick = me.tick }
+    elseif me.tick - seen.tick > 40 * SECOND then
+        medic.barred[unit.id] = me.tick + 300 * SECOND
+        medic.unit, medic.seen = nil, nil
+        if DEBUG then print("medic shut in") end
+        unit:stop()
+        return
+    end
+    -- More of them than of us close by: back behind the guns, or on to the base.
+    local foes, near, d = more.threat(x, z, 600)
+    if foes > 0 and (d < 280 or foes > more.friends(x, z, 500)) then
+        local hx = math.floor(front[1].x + (base.x - front[1].x) * 0.3)
+        local hz = math.floor(front[1].z + (base.z - front[1].z) * 0.3)
+        if distance2(x, z, base.x, base.z) < distance2(hx, hz, base.x, base.z) then hx, hz = math.floor(base.x), math.floor(base.z) end
+        unit:move({ x = hx, z = hz })
+        medic.flee, medic.wreck, medic.till, medic.walks = me.tick + 6 * SECOND, nil, 0, nil
+        return
+    end
+    -- At work on a wreck: until it is done, or takes too long.
+    if medic.wreck ~= nil then
+        if not free(unit) and me.tick < medic.till then return end
+        if free(unit) and me.tick - medic.began > 2 * SECOND then medic.done = (medic.done or 0) + 1 end
+        if DEBUG then print("medic wreck over, free " .. tostring(free(unit)) .. " after " .. me.tick - medic.began .. " " .. tostring(medic.result) .. " metal " .. math.floor(num(me.metal))) end
+        medic.wreck.till, medic.wreck, medic.result = 0, nil, nil
+    end
+    if num(me.metal) < num(me.metal_storage) * 0.9 then
+        local best, best_score
+        for index = #wrecks, 1, -1 do
+            local wreck = wrecks[index]
+            if wreck.till <= me.tick then table.remove(wrecks, index)
+            elseif wreck.retry <= me.tick
+                and math.min(distance2(px, pz, wreck.x, wreck.z), distance2(x, z, wreck.x, wreck.z)) < 800 * 800
+                and distance2(x, z, wreck.x, wreck.z) < 1800 * 1800
+                and more.threat(wreck.x, wreck.z, 450) == 0 and not more.danger(wreck.x, wreck.z) then
+                local score = wreck.metal / (math.sqrt(distance2(x, z, wreck.x, wreck.z)) + 150)
+                if best == nil or score > best_score then best, best_score = wreck, score end
+            end
+        end
+        if DEBUG and best == nil and #wrecks > 0 and me.tick % 300 < STEP then
+            local far, hot = 0, 0
+            for index = 1, #wrecks do
+                local wreck = wrecks[index]
+                if math.min(distance2(px, pz, wreck.x, wreck.z), distance2(x, z, wreck.x, wreck.z)) >= 800 * 800 then far = far + 1
+                elseif more.danger(wreck.x, wreck.z) or more.threat(wreck.x, wreck.z, 450) > 0 then hot = hot + 1 end
+            end
+            print("medic leaves " .. #wrecks .. " wrecks, far " .. far .. " hot " .. hot)
+        end
+        if best ~= nil and unit:reclaim({ x = math.floor(best.x), z = math.floor(best.z) }) == true then
+            best.retry = me.tick + 60 * SECOND
+            medic.wreck, medic.began, medic.till, medic.walks = best, me.tick, me.tick + 20 * SECOND + math.floor(math.sqrt(distance2(x, z, best.x, best.z))), nil
+            if DEBUG then print(string.format("medic goes for %d at %.0f,%.0f from %.0f,%.0f", best.metal, best.x, best.z, x, z)) end
+            return
+        end
+    end
+    -- Nothing to clear up. On patrol a builder repairs what it passes. It is only
+    -- ordered again when its post has moved.
+    local walks = medic.walks
+    if walks ~= nil and not free(unit) and me.tick - walks.tick < 60 * SECOND
+        and distance2(px, pz, walks.x, walks.z) < 250 * 250 then return end
+    if out then
+        unit:move({ x = px, z = pz })
+    else
+        local a, b = front[2] or front[1], front[3] or front[1]
+        local function behind(post)
+            return { x = math.floor(post.x + (base.x - post.x) * 0.1), z = math.floor(post.z + (base.z - post.z) * 0.1) }
+        end
+        unit:patrol({ x = px, z = pz })
+        unit:patrol(behind(a), true)
+        unit:patrol(behind(b), true)
+    end
+    medic.walks = { x = px, z = pz, tick = me.tick }
+end
+
 local function try_front(builder, menu, reach)
     local bx, bz = at(builder)
     local places = easy() and 1 or #front
@@ -2712,7 +2862,7 @@ end
 
 local function constructors_wanted()
     if easy() then return 2 end
-    return math.min(hard() and 10 or 6, 2 + (rich_start and 2 or 0) + counts.plant + math.floor(metal_income() / 6))
+    return (alive(more.medic.unit) and 1 or 0) + math.min(hard() and 10 or 6, 2 + (rich_start and 2 or 0) + counts.plant + math.floor(metal_income() / 6))
 end
 
 -- Fighters to meet the aircraft the enemy has, and bombers for the rest.
@@ -3570,14 +3720,22 @@ local function step()
                 if not more.ours(x, z, 1.2) then away = away + 1 end
             end
         end
+        if alive(more.medic.unit) then
+            local x, z = at(more.medic.unit)
+            local px, pz, out = more.medic_post()
+            print(string.format("medic %.0f,%.0f post %d,%d %s order %s done %d wrecks %d", x, z, px, pz, out and "out" or "home", tostring(more.medic.unit:head_order()), more.medic.done or 0, #wrecks))
+        end
         print("CHK away " .. away .. " open " .. open .. " builders " .. count_of(builders))
     end
     if alive(commander) then
         unstick(commander)
         task(commander, true)
     end
+    more.pick_medic()
     for id, builder in pairs(builders) do
-        if alive(builder) then
+        if more.is_medic(id) then
+            more.work_medic(builder)
+        elseif alive(builder) then
             unstick(builder)
             task(builder, false)
         else
@@ -3770,6 +3928,7 @@ function hooks.onUnitFinished(unit, maker)
 end
 
 function hooks.onUnitDestroyed(unit, _, wreck)
+    if wreck ~= nil and hard() and #wrecks >= 80 then table.remove(wrecks, 1) end
     if wreck ~= nil and #wrecks < 80 then
         -- The unit is gone and has no record any more; its wreck is named after it.
         local name = string.match(tostring(wreck.name), "^(.-)_") or ""
@@ -3865,7 +4024,12 @@ function hooks.onUnitDamaged(unit, attacker, _, kind)
     -- A builder shot at away from home drops what it is doing and comes back.
     if part == "builder" and builders[unit.id] ~= nil and rally ~= nil then
         local x, z = at(unit)
-        if not more.ours(x, z, 0.7) then
+        if more.is_medic(unit.id) then
+            if me.tick >= more.medic.flee and #front > 0 then
+                unit:move({ x = math.floor(front[1].x + (base.x - front[1].x) * 0.3), z = math.floor(front[1].z + (base.z - front[1].z) * 0.3) })
+                more.medic.flee, more.medic.wreck, more.medic.walks = me.tick + 6 * SECOND, nil, nil
+            end
+        elseif not more.ours(x, z, 0.7) then
             unit:move(rally)
             busy_until[unit.id] = me.tick + 8 * SECOND
         end
@@ -3891,6 +4055,7 @@ end
 
 -- A mine that could not be built is tried again later, not over and over.
 function hooks.onCommandDone(unit, _, result)
+    if more.is_medic(unit.id) then more.medic.result = result end
     if result ~= "failed" or (kinds[unit.id] ~= "builder" and unit ~= commander) then return end
     no_help[unit.id] = me.tick + 60 * SECOND
     for index = 1, #spots do

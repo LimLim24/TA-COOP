@@ -85,6 +85,9 @@ What it does:
   solar plants and missile towers. It leaves those across the map alone;
 - on Hard, makes only fighters after its first two builders until the first
   attack has gone out;
+- on Hard, from twelve minutes on, gives one builder to the front line, a vehicle
+  if it has one: it repairs the guns and the waiting wave, goes in behind an
+  attack to reclaim the wrecks, and comes back when the attack fades;
 - on Hard, moves its front line, with the guns and the waiting wave, towards the
   enemy a step at a time while it holds, up to half way, and back a step when it
   loses guns there or is attacked at home;
