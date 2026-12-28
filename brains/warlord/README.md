@@ -80,8 +80,21 @@ What it does:
   each, then a third vehicle plant. Only then, and only when it is not being
   shot at, comes one advanced factory. The first factory of each kind makes two
   builders before anything else;
-- on Hard, sends its first builder to the nearest start position that nobody
-  plays from, for the metal there;
+- on Hard, takes a free start position next door as its own, one of the map's
+  first four if it can: metal first, and once four factories stand at home also
+  solar plants and missile towers. It leaves those across the map alone;
+- on Hard, makes only fighters after its first two builders until the first
+  attack has gone out;
+- on Hard, moves its front line, with the guns and the waiting wave, towards the
+  enemy a step at a time while it holds, up to half way, and back a step when it
+  loses guns there or is attacked at home;
+- on Hard, sends its commander against a few raiders near the base while it is
+  healthy and has the energy for the D-gun, and away from the enemy when it is
+  hurt. Converters stop while the enemy is near and energy is short;
+- as CORE on Hard, builds the Krogoth Gantry and a Krogoth once it has a fusion
+  plant, 38 metal and 800 energy a second, and peace at home;
+- on Hard, puts missile towers here and there behind the base once an advanced
+  factory stands;
 - on Hard, turns more power into metal when metal is rare, and puts a cheap gun
   up again when one is lost;
 - on Hard, has its commander build where it stands. Jobs that do not fit nearby
