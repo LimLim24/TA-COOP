@@ -80,8 +80,15 @@ What it does:
   each, then a third vehicle plant. Only then, and only when it is not being
   shot at, comes one advanced factory. The first factory of each kind makes two
   builders before anything else;
-- on Hard, sends its first builder to the nearest start position that nobody
-  plays from, for the metal there;
+- on Hard, takes up to two of the map's first four start positions that nobody
+  plays from as its own: metal first, and once four factories stand at home
+  also solar plants and missile towers. One on the enemy's side waits until two
+  waves have gone out;
+- on Hard, sends its commander against a few raiders near the base while it is
+  healthy and has the energy for the D-gun, and away from the enemy when it is
+  hurt. Converters stop while the enemy is near and energy is short;
+- on Hard, puts missile towers here and there behind the base once an advanced
+  factory stands;
 - on Hard, turns more power into metal when metal is rare, and puts a cheap gun
   up again when one is lost;
 - on Hard, has its commander build where it stands. Jobs that do not fit nearby
