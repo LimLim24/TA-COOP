@@ -114,7 +114,7 @@ Vents, radar, wrecks and the late advanced factory come from Warlord 2.0
 (v0.1.28), each tried on its own in matches against the version before. Its map
 of dangerous ground was tried too and left out, since it lost more than it won.
 
-## Testing the 3.10 trial
+## Testing it against 3.1
 
 On Hard, an advanced builder can place one strategic silo after a fusion
 plant finishes. Both the silo and each missile require at least 30 metal and
@@ -124,7 +124,7 @@ missile until at least three useful enemy buildings fit in range of one blast.
 It favours the highest count, then the value and proximity of those buildings
 to the aim point. Friendly units near the aim point veto the shot at launch.
 
-This trial branches from 3.1. Run `lua5.4 tools/coop/tests/warlord_35.lua`
+Run `lua5.4 tools/coop/tests/warlord_35.lua`
 from the repository root for isolated order checks. For actual games use
 the native engine and an installed game with both factions and advanced units.
 
