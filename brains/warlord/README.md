@@ -69,7 +69,7 @@ What it does:
   back of the base. On Hard two large plots there are kept for a fusion plant
   and a silo;
 - on Hard, leaves room round factories only. Behind the middle of the base the
-  rest stands wall to wall;
+  rest may stand wall to wall;
 - on Hard, makes a fusion plant the first big job of its first advanced
   builder, and sends two more builders to help with it and with the first
   advanced factory;
