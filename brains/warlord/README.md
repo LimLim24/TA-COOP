@@ -46,7 +46,7 @@ What it does:
   ARM's. A few watch
   the sky;
 - builds aircraft once the economy carries them. On Hard, standard aircraft
-  launch strikes in groups of three to six and park between sorties. The
+  launch strikes in groups of three to six and patrol the base between sorties. The
   first construction aircraft unlocks the advanced aircraft plant. At 45
   metal per second a second advanced plant can follow;
 - on Hard, builds up to 24 Hawks or Vamps (36 at higher income) and up to
