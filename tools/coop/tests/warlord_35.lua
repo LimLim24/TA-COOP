@@ -68,13 +68,10 @@ local function test(name, body)
     run()()
     print("PASS",name)
 end
-test("basic planes park while advanced planes patrol", [[
+test("basic and advanced planes both patrol", [[
 local basic=mock(33,1000,{unitname="ARMFIG",canfly=true})
 more.fly_round(basic)
-assert(basic.patrols==0 and basic.order==nil)
-basic.x=3000
-more.fly_round(basic)
-assert(basic.destination.x==1000 and basic.patrols==0)
+assert(basic.patrols==6)
 fleet(1,hawk)
 assert(more.wing[1].unit.patrols==6)
 ]])
@@ -149,23 +146,23 @@ me.tick=1560
 more.fire_batteries()
 assert(more.batteries[1].unit.target==contacts[2] and not more.batteries[4].unit.target)
 ]])
-test("ordinary aircraft attack in small groups without patrolling", [[
+test("ordinary aircraft patrol, attack in small groups and patrol again", [[
 local basic={unitname="ARMTHUND",canfly=true,canattack=true,weapon1="bomb"}
 weapons.bomb={dropped=true}
 fleet(2,basic)
 mind_planes()
-assert(planes[1].attacks==0)
+assert(planes[1].attacks==0 and planes[1].patrols>0)
 fleet(10,basic)
 mind_planes()
 local n=0
 for _,p in pairs(planes) do
     n=n+p.attacks
-    assert(p.patrols==0)
+    p.before=p.patrols
 end
 assert(n==6)
 me.tick=2460
 mind_planes()
-for _,p in pairs(planes) do assert(p.patrols==0 and p.order=="move") end
+for _,p in pairs(planes) do assert(p.attacks==0 or p.patrols>p.before) end
 ]])
 test("standard factory keeps raiding after tech and respects cap", [[
 weapons.bomb={dropped=true}

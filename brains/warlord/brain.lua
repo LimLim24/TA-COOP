@@ -295,6 +295,8 @@ local function free(unit)
     local kind, _, idle = unit:head_order()
     if kind == nil or idle == true or kind == "Park" then return true end
     if helping[unit.id] == true then return true end
+    -- A flying builder with nothing to do circles the base: it can be called on.
+    if unit.type.canfly == true and unit.type.builder == true and string.find(kind, "Patrol", 1, true) then return true end
     -- A builder still "moving" long after it was told to step aside is stuck.
     return kind == "Move_Ground" and kinds[unit.id] == "builder"
 end
@@ -539,6 +541,8 @@ local function builder_menu(record)
                 elseif more.nukes and hard() and more.fusions[more.name(built)] then
                     -- Fusion may also provide storage. Keep it in the power build list.
                     menu.energy[#menu.energy + 1] = built
+                elseif built.isairbase == true then
+                    if menu.pad == nil or field(built, "buildcostmetal") < field(menu.pad, "buildcostmetal") then menu.pad = built end
                 elseif is_mex(built) then
                     if menu.mex == nil or field(built, "extractsmetal") > field(menu.mex, "extractsmetal") then
                         menu.mex = built
@@ -3043,6 +3047,7 @@ local function task(builder, is_commander)
     if working_plants() + plant_orders_now() == 0 and try_plant(builder, menu) then return end
     -- Early on the commander sees to power while the first builders claim metal.
     if not is_commander and hard() and more.try_fusion(builder, menu) then return end
+    if not is_commander and hard() and more.try_pad(builder, menu) then return end
     if not is_commander and hard() and more.try_gantry(builder, menu) then return end
     if not is_commander and menu.silo and more.nukes and hard() and more.try_silo(builder, menu.silo) then return end
     if not is_commander and counts.mex < 9 and num(me.energy) > num(me.energy_storage) * 0.3
@@ -3521,22 +3526,110 @@ end
 
 -- Aircraft at home fly round the base, well out, so that whatever comes is
 -- seen early, and go for it.
+-- On patrol one that is hurt flies to a repair pad by itself, and back.
 function more.fly_round(plane)
-    -- Basic aircraft return once after combat. Leave parked aircraft alone.
-    if more.air and not more.wing[plane.id] then
-        local x, z = at(plane)
-        if not free(plane) or distance2(x, z, base.x, base.z) > 400 * 400 then
-            plane:move({ x = math.floor(base.x), z = math.floor(base.z) })
-        end
-        return
-    end
     patrol_from = patrol_from % 6 + 1
+    local wide = plane.type.builder == true and 350 or 850
     for step_on = 0, 5 do
         local turn = (patrol_from + step_on) * math.pi / 3
-        local x = math.max(96, math.min(num(game.map.world_width) - 96, base.x + math.cos(turn) * 850))
-        local z = math.max(96, math.min(num(game.map.world_height) - 96, base.z + math.sin(turn) * 850))
+        local x = math.max(96, math.min(num(game.map.world_width) - 96, base.x + math.cos(turn) * wide))
+        local z = math.max(96, math.min(num(game.map.world_height) - 96, base.z + math.sin(turn) * wide))
         plane:patrol({ x = math.floor(x), z = math.floor(z) }, step_on > 0)
     end
+end
+
+-- No aircraft sits on the ground. The one that may is badly hurt, has no pad to
+-- go to, and is down in the base for a builder to mend. It goes up again when it
+-- is whole, when there is a pad, or when nobody comes.
+more.pads, more.hurt, more.unhelped = {}, {}, {}
+function more.pad_count()
+    local n = 0
+    for id, pad in pairs(more.pads) do
+        if alive(pad) then n = n + 1 else more.pads[id] = nil end
+    end
+    return n
+end
+
+function more.mend(plane)
+    local x, z = at(plane)
+    local best, best_d
+    for id, builder in pairs(builders) do
+        if alive(builder) and builder.type.canfly ~= true and not more.is_medic(id) and more.settlers[id] == nil then
+            local bx, bz = at(builder)
+            local d = distance2(x, z, bx, bz)
+            if d < 1000 * 1000 and (best == nil or d < best_d) then best, best_d = builder, d end
+        end
+    end
+    if best == nil or best:repair(plane) ~= true then return nil end
+    helping[best.id], busy_until[best.id] = nil, me.tick + 20 * SECOND
+    return best
+end
+
+function more.mind_the_ground()
+    if base == nil or not hard() then return end
+    local pads = more.pad_count()
+    local up, down = 0, 0
+    me:each_unit(function(unit)
+        local record = unit.type
+        if record == nil or record.canfly ~= true or unit.finished == false or not alive(unit) then return end
+        local id, health = unit.id, num(unit.health_percent)
+        local hurt = more.hurt[id]
+        if hurt ~= nil then
+            if pads > 0 or health >= 95 or me.tick > hurt.till then
+                more.hurt[id] = nil
+                more.unhelped[id] = health < 95 and me.tick + 120 * SECOND or nil
+                if DEBUG then print(string.format("MENDED %s from %.0f to %.0f by %s pads %d", tostring(unit.type_name), hurt.first, health, tostring(hurt.by and hurt.by.type_name), pads)) end
+                more.fly_round(unit)
+            else
+                down = down + 1
+                if health > hurt.health + 1 then hurt.health, hurt.till = health, me.tick + 40 * SECOND end
+                -- Only once it is down: one in the air cannot be mended.
+                if unit:head_order() == "VTOL_Standby" then
+                    if hurt.landed == nil then hurt.landed, hurt.till = true, me.tick + 50 * SECOND end
+                    if not alive(hurt.by) or free(hurt.by) then hurt.by = more.mend(unit) end
+                end
+            end
+            return
+        end
+        if pads == 0 and health < 50 and record.builder ~= true and (more.unhelped[id] or 0) <= me.tick
+            and me.tick > (more.mended or 0) then
+            more.mended = me.tick + 3 * SECOND
+            local x, z = math.floor(base.x + (id % 5 - 2) * 60), math.floor(base.z + (id % 3 - 1) * 60)
+            more.hurt[id] = { x = x, z = z, health = health, first = health, till = me.tick + 120 * SECOND }
+            unit:move({ x = x, z = z })
+            down = down + 1
+            return
+        end
+        local kind, _, idle = unit:head_order()
+        if DEBUG and kind == "VTOL_Landing" then print("ONPAD " .. tostring(unit.type_name) .. " " .. id .. " health " .. math.floor(health)) end
+        if kind == nil or idle == true or kind == "Park" then
+            down = down + 1
+            if DEBUG then local x, z = at(unit) print(string.format("SAT %s %s kind %s idle %s at %.0f,%.0f", tostring(unit.type_name), id, tostring(kind), tostring(idle), x, z)) end
+            more.fly_round(unit)
+        else up = up + 1 end
+    end)
+    if DEBUG and up + down > 0 and me.tick % (10 * SECOND) < STEP then
+        print("AIR up " .. up .. " down " .. down .. " hurt " .. (next(more.hurt) and 1 or 0) .. " pads " .. pads)
+    end
+end
+
+-- A pad to mend them on, once there are a few, and a second for many.
+function more.try_pad(builder, menu)
+    if menu.pad == nil or not hard() or crowded(0.9) or me.tick < (more.pad_after or 0) then return false end
+    local n = count_of(planes)
+    for _, member in pairs(more.wing) do if alive(member.unit) then n = n + 1 end end
+    if DEBUG and me.tick % 900 < STEP then print("PADWANT planes " .. n .. " have " .. more.pad_count() .. " metal " .. math.floor(num(me.metal)) .. " short " .. tostring(energy_short())) end
+    if more.pad_count() >= (n >= 14 and 2 or ((n >= 3 or next(more.hurt) ~= nil) and 1 or 0)) then return false end
+    if num(me.metal) < field(menu.pad, "buildcostmetal") * 0.6 or energy_short() then return false end
+    for _, unit in ipairs(more.going_up()) do
+        if alive(unit) and unit.type ~= nil and unit.type.isairbase == true then return false end
+    end
+    if not place_loose(builder, menu.pad) then
+        more.pad_after = me.tick + 10 * SECOND
+        return false
+    end
+    more.pad_after = me.tick + 60 * SECOND
+    return true
 end
 
 local function mind_planes()
@@ -3696,7 +3789,7 @@ function more.small_sortie()
             planes[id], more.light[id] = nil, nil
         else
             more.light[id] = more.light[id] or { unit = plane }
-            if more.can_strafe(plane) then available[#available + 1] = id end
+            if more.can_strafe(plane) and more.hurt[id] == nil then available[#available + 1] = id end
         end
     end
     local sortie = more.sortie
@@ -3721,7 +3814,7 @@ function more.small_sortie()
     for id, member in pairs(more.light) do
         local target = sortie and sortie.roster[id] and sortie.target or nil
         if roles[id] == "fighter" and enemy_plane then target = enemy_plane end
-        if target or member.target then more.assign(member, target) end
+        if more.hurt[id] == nil then more.assign(member, target) else member.target = nil end
     end
 end
 
@@ -3730,6 +3823,7 @@ function more.fly_wing()
     local fighters, ships = {}, {}
     for id, member in pairs(more.wing) do
         if not alive(member.unit) then more.wing[id] = nil
+        elseif more.hurt[id] ~= nil then member.target = nil
         elseif member.role == "fighter" then fighters[#fighters + 1] = member
         else ships[#ships + 1] = member end
     end
@@ -4060,6 +4154,7 @@ local function step()
     mind_guards()
     mind_planes()
     if hard() and more.air then more.expand_air() end
+    if me.tick % (2 * SECOND) < STEP then more.mind_the_ground() end
     if hard() and me.tick % (2 * SECOND) < STEP then
         if more.air and next(more.wing) then more.fly_wing() end
         if more.nukes then more.mind_silo() end
@@ -4126,6 +4221,7 @@ function hooks.onUnitFinished(unit, maker)
         return
     end
     local id = unit.id
+    if record.isairbase == true and structure(record) then more.pads[id] = unit end
     if more.air and hard() and record.canfly == true and more.aircraft[more.name(record)] then
         kinds[id] = "plane"
         more.wing[id] = { unit = unit, role = more.aircraft[more.name(record)] }
@@ -4141,7 +4237,7 @@ function hooks.onUnitFinished(unit, maker)
     if more.air and hard() and record.canfly == true and record.canattack == true
         and not record.builder and role_of(record) then
         kinds[id], roles[id], planes[id] = "plane", role_of(record), unit
-        if base then unit:move({ x = math.floor(base.x), z = math.floor(base.z) }) end
+        if base then more.fly_round(unit) end
         return
     end
     if more.nukes and hard() then
@@ -4253,6 +4349,7 @@ function hooks.onUnitDestroyed(unit, _, wreck)
     kinds[id] = nil
     more.wing[id], more.batteries[id], more.light[id] = nil, nil, nil
     if more.sortie then more.sortie.roster[id] = nil end
+    more.hurt[id], more.pads[id] = nil, nil
     if kind == "air engineer" then
         more.engineer, more.engineer_after, more.assisting = nil, 0, false
         return

@@ -91,6 +91,9 @@ What it does:
   it, and builds from spare metal. When metal is short it speeds up the factory.
   From ten minutes on it also helps with the dearest buildings, from twenty with
   anything of some size. Shut in by its own base, it takes a building down;
+- on Hard, keeps every aircraft in the air: between attacks they circle the base.
+  It builds repair pads, which hurt aircraft fly to by themselves. Without one a
+  badly hurt aircraft lands in the base for a builder to mend;
 - on Hard, clears the trees out of the doorway of each factory it orders, cuts a
   builder free that is held up by one, and does not set out for a site that is
   close by but a long way round;
