@@ -965,13 +965,27 @@ function more.scan(builder, record, gap)
 end
 
 -- Whether a builder can walk to the ground before a factory's door.
+-- What lies close by may be a long way round: across a river of lava, say. Only a
+-- route that was found counts; the map's plain no is too often a wrong one.
+function more.long_way(builder, x, z)
+    if not hard() or air_war or builder.type.canfly == true then return false end
+    local bx, bz = at(builder)
+    local ok, route = pcall(function()
+        return game.map:route({ x = math.floor(bx), z = math.floor(bz) }, { x = math.floor(x), z = math.floor(z) }, builder.type)
+    end)
+    if DEBUG and me.tick < 3000 then print(string.format("ROUTE %s from %.0f,%.0f to %.0f,%.0f straight %.0f", ok and route and tostring(route.length) or "none", bx, bz, x, z, math.sqrt(distance2(bx, bz, x, z)))) end
+    if not ok or route == nil then return false end
+    return num(route.length) > math.sqrt(distance2(bx, bz, x, z)) * 2 + 400
+end
+
 function more.can_walk(builder, x, z)
     if not hard() or air_war or builder.type.canfly == true then return true end
     local bx, bz = at(builder)
-    local ok, result = pcall(function()
-        return game.map:reachable({ x = math.floor(bx), z = math.floor(bz) }, { x = math.floor(x), z = math.floor(z + 112) }, builder.type)
-    end)
-    return (not ok) or result ~= false
+    local from = { x = math.floor(bx), z = math.floor(bz) }
+    local to = { x = math.floor(x), z = math.floor(z + 112) }
+    local ok, result = pcall(function() return game.map:reachable(from, to, builder.type) end)
+    if ok and result == false then return false end
+    return not more.long_way(builder, to.x, to.z)
 end
 
 local function place(builder, record, x, z, radius, gap, anywhere, compact)
@@ -1182,7 +1196,9 @@ local function try_mex(builder, menu, reach, compact)
             spot = nearest_spot(x, z, reach, builder, builder == commander, compact)
         end
         if spot == nil then return false end
-        if build_on(builder, menu.mex, spot) then
+        if builder == commander and more.long_way(builder, spot.x, spot.z) then
+            spot.retry = me.tick + 20 * SECOND
+        elseif build_on(builder, menu.mex, spot) then
             spot.retry = me.tick + 60 * SECOND
             -- Ordered three times and still nothing there: it cannot be got at.
             spot.asked = (spot.asked or 0) + 1
@@ -1190,7 +1206,7 @@ local function try_mex(builder, menu, reach, compact)
             spot.by = builder.id
             return true
         end
-        spot.retry = me.tick + 45 * SECOND
+        if spot.retry <= me.tick then spot.retry = me.tick + 45 * SECOND end
         if DEBUG and distance2(spot.x, spot.z, base.x, base.z) < 900 * 900 then
             local px, pz = select(3, brain.place(menu.mex, { x = spot.x, z = spot.z }, 0, 0))
             print(string.format("NOMEX %.0f,%.0f placed %s yard %s", spot.x, spot.z, tostring(px ~= nil), tostring(near_yard(spot.x, spot.z, 90))))
@@ -1605,6 +1621,7 @@ local function mind_plants()
         if alive(plant) and plenty and air_plants[id] == nil then
             stalled[id] = (stalled[id] or 0) + 5
             if stalled[id] % 40 == 0 then
+                if hard() and alive(commander) then more.clear_door(commander, at(plant)) end
                 -- Everybody off the floor and out of the doorway.
                 no_guard[id] = me.tick + 40 * SECOND
                 local px, pz = at(plant)
@@ -1676,7 +1693,7 @@ function more.go_on_searching()
                     -- A deposit in its lane is lost for the whole game.
                     local clear, wide = more.clear_of_metal(px, pz), door_open(search.record, px, pz, false, search.probe)
                     local list = clear and wide and search.good or search.poor
-                    list[#list + 1] = { x = px, z = pz, d = search.ring + (clear and 0 or 600) + (wide and 0 or 200) }
+                    list[#list + 1] = { x = px, z = pz, d = search.ring + (clear and 0 or 350) + (wide and 0 or 200) }
                 end
             end
         end
@@ -1795,6 +1812,7 @@ local function try_plant(builder, menu)
     if ok then
         if DEBUG then print(string.format("plant order %s by %s at %.0f,%.0f metal %.0f", tostring(best.unitname), tostring(builder.type_name), px, pz, num(me.metal))) end
         yards[#yards + 1] = { x = px, z = pz, tick = me.tick, by = builder.id }
+        if hard() then more.clear_door(builder, px, pz) end
         return true
     end
     return false
@@ -2491,6 +2509,57 @@ function more.walled_in(x, z, record)
 end
 
 -- It takes down the cheapest building beside it and gets its metal back.
+-- Trees and rocks. A unit does not see them coming: they are not on the map that
+-- paths are looked for on, so a tree in a factory's doorway shuts it for good.
+-- The grid says roughly where some stand; each cell there is then told to be
+-- reclaimed, and those with nothing on them are over at once.
+function more.look_at_trees()
+    if more.tree_grid ~= nil and me.tick - more.tree_tick < 20 * SECOND then return more.tree_grid end
+    local ok, grid = pcall(brain.grid, { "reclaim_energy", "reclaim_metal" }, 128)
+    more.tree_grid, more.tree_tick = ok and grid or false, me.tick
+    return more.tree_grid
+end
+
+function more.tree_near(x, z)
+    local grid = more.look_at_trees()
+    if not grid then return false end
+    local col = math.floor(x * 128 / num(game.map.world_width)) + 1
+    local row = math.floor(z * 128 / num(game.map.world_height)) + 1
+    if col < 1 or row < 1 or col > 128 or row > 128 then return false end
+    local index = (row - 1) * 128 + col
+    return num(grid:get(index)) > 0 or num(grid:get(16384 + index)) > 0
+end
+
+-- Clears a rectangle, `most` cells of it at the outside. Returns how many cells
+-- were ordered. They are queued behind what the builder is doing.
+function more.clear_trees(builder, x1, z1, x2, z2, most)
+    if builder.type.canreclamate ~= true or builder.type.canfly == true then return 0 end
+    local bx, bz = at(builder)
+    local cells = {}
+    for cz = math.floor(z1 / 16), math.floor(z2 / 16) do
+        for cx = math.floor(x1 / 16), math.floor(x2 / 16) do
+            local x, z = cx * 16 + 8, cz * 16 + 8
+            if more.tree_near(x, z) then cells[#cells + 1] = { x = x, z = z, d = distance2(bx, bz, x, z) } end
+        end
+    end
+    table.sort(cells, function(a, b)
+        if a.d ~= b.d then return a.d < b.d end
+        if a.x ~= b.x then return a.x < b.x end
+        return a.z < b.z
+    end)
+    local n = 0
+    for index = 1, math.min(#cells, most) do
+        if builder:reclaim({ x = cells[index].x, z = cells[index].z }, true) == true then n = n + 1 end
+    end
+    return n
+end
+
+function more.clear_door(builder, x, z)
+    local n = more.clear_trees(builder, x - 40, z + 24, x + 40, z + 150, 48)
+    if DEBUG and n > 0 then print("clears a doorway, " .. n .. " cells, at " .. math.floor(x) .. "," .. math.floor(z)) end
+    return n
+end
+
 more.broke = {}
 function more.break_out(builder, x, z)
     local best, price
@@ -2526,7 +2595,7 @@ function more.break_out(builder, x, z)
     return true
 end
 
-more.stay = {}
+more.stay, more.cut = {}, {}
 local function unstick(builder)
     local id = builder.id
     local x, z = at(builder)
@@ -2556,7 +2625,20 @@ local function unstick(builder)
     if hard() and more.at_it(builder) then return end
     -- Close to something that is going up it may well be at work on it. One that
     -- is only walking is not: its way is blocked.
+    local function through_the_trees()
+        if not hard() or (more.cut[id] or 0) > me.tick or not more.tree_near(x, z)
+            and not more.tree_near(x + 32, z) and not more.tree_near(x - 32, z) and not more.tree_near(x, z + 32)
+            and not more.tree_near(x, z - 32) then return false end
+        more.cut[id] = me.tick + 60 * SECOND
+        builder:stop()
+        local n = more.clear_trees(builder, x - 56, z - 56, x + 56, z + 72, 49)
+        if n == 0 then return false end
+        if DEBUG then print("cuts its way out, " .. n .. " cells, at " .. math.floor(x) .. "," .. math.floor(z)) end
+        busy_until[id] = me.tick + 6 * SECOND
+        return true
+    end
     if builder:head_order() == "Move_Ground" then
+        if through_the_trees() then return end
         builder:stop()
         busy_until[id] = me.tick + SECOND
         return
@@ -2568,6 +2650,7 @@ local function unstick(builder)
             if distance2(x, z, ux, uz) < 220 * 220 then return end
         end
     end
+    if through_the_trees() then return end
     builder:stop()
     busy_until[id] = me.tick + SECOND
 end
@@ -4278,7 +4361,12 @@ function hooks.onUnitDamaged(unit, attacker, _, kind)
 end
 
 -- A mine that could not be built is tried again later, not over and over.
-function hooks.onCommandDone(unit, _, result)
+function hooks.onCommandDone(unit, what, result)
+    -- A cell with no tree on it: nothing is wrong with the builder.
+    if result == "failed" and what == "Reclaim" then
+        if more.is_medic(unit.id) then more.medic.result = result end
+        return
+    end
     if more.is_medic(unit.id) then more.medic.result = result end
     if result ~= "failed" or (kinds[unit.id] ~= "builder" and unit ~= commander) then return end
     no_help[unit.id] = me.tick + 60 * SECOND

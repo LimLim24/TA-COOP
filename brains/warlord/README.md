@@ -91,6 +91,9 @@ What it does:
   it, and builds from spare metal. When metal is short it speeds up the factory.
   From ten minutes on it also helps with the dearest buildings, from twenty with
   anything of some size. Shut in by its own base, it takes a building down;
+- on Hard, clears the trees out of the doorway of each factory it orders, cuts a
+  builder free that is held up by one, and does not set out for a site that is
+  close by but a long way round;
 - on Hard, from twelve minutes on, gives one builder to the front line, a vehicle
   if it has one: it repairs the guns and the waiting wave, goes in behind an
   attack to reclaim the wrecks, and comes back when the attack fades;
