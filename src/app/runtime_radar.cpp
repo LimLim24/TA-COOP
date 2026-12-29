@@ -188,8 +188,7 @@ uint16_t Runtime::allied_mapped_bits() const {
     );
 }
 
-void Runtime::compose_radar_final() {
-    auto& radar = radar_state_;
+oa::present::world_renderer::RadarContactHost Runtime::radar_contact_host() {
     oa::present::world_renderer::RadarContactHost host{};
     host.user = this;
     host.point_visible = [](void* user, const oa::FixedVec3& position) {
@@ -215,8 +214,13 @@ void Runtime::compose_radar_final() {
                );
     };
     host.allied_units_shown = ui_rules().allied_unit_display.enabled;
+    return host;
+}
+
+void Runtime::compose_radar_final() {
+    auto& radar = radar_state_;
     radar.hot_unit_count = oa::present::world_renderer::radar_compose_final(
-        match_->state(), radar.surfaces, radar.sprites, host, radar.hot_units
+        match_->state(), radar.surfaces, radar.sprites, radar_contact_host(), radar.hot_units
     );
 }
 

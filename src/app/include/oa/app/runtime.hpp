@@ -16418,6 +16418,12 @@ class Runtime final : public menu::Host,
     /// @param op a noted picture, sprite or lettering
     /// @return the larger picture, alive until the next call; null when the game holds none
     [[nodiscard]] const renderer::LargeArt* large_art_of(const renderer::DrawOp& op);
+    /// Drops larger pictures kept past their limit. Pointers large_art_of
+    /// returned before no longer hold, so it is called between drawings.
+    void trim_large_art();
+    /// Reads every build picture's larger picture into memory, once, so that
+    /// opening a unit's build page in a match reads none.
+    void read_build_pictures();
 
     /// Draws the menu's larger frame over the scaled picture, in the
     /// window's own pixels. The menu's noted drawing (menu_drawing_) is
@@ -24243,6 +24249,9 @@ class Runtime final : public menu::Host,
     /// @return a bit for each such player, as the sight grid's mapped words hold them
     [[nodiscard]] uint16_t allied_mapped_bits() const;
 
+    /// Returns what the radar asks of the match: the viewer's sight, and which shots stay off it.
+    [[nodiscard]] oa::present::world_renderer::RadarContactHost radar_contact_host();
+
     /// Composes the final radar image over the match, with the viewer's sight answering for shots.
     void compose_radar_final();
 
@@ -24899,6 +24908,9 @@ class Runtime final : public menu::Host,
     bool menu_drawing_noted_ = false;
     /// Larger pictures by their art's key; empty for art the game holds none of.
     std::unordered_map<uint64_t, std::optional<renderer::LargeArt>> large_art_;
+    /// The key in large_art_ of the art a renderer::quick_art_key names.
+    std::unordered_map<uint64_t, uint64_t> large_art_keys_;
+    bool build_pictures_read_ = false; ///< read_build_pictures has run
     std::size_t large_art_bytes_ = 0; ///< the pixels large_art_ holds, in bytes
     /// The mark of the drawing large_frame_check_ and large_frame_ were made from.
     std::optional<uint64_t> large_frame_mark_;

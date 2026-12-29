@@ -175,6 +175,13 @@ class DrawNotesHeld {
 /// @return the key
 [[nodiscard]] uint64_t art_key(const DrawOp& op) noexcept;
 
+/// Reckons a number for a picture's or a sprite's art as art_key does, much
+/// faster and with another result: only for finding what is kept in memory.
+///
+/// @param op a picture or a sprite
+/// @return the number
+[[nodiscard]] uint64_t quick_art_key(const DrawOp& op) noexcept;
+
 /// Names the file a key's larger picture is in: large_art_folder, the key
 /// as sixteen hexadecimal digits in lower case, and ".png".
 [[nodiscard]] std::string art_file(uint64_t key);
@@ -189,15 +196,6 @@ struct DrawPart {
     uint32_t width = 0;
     uint32_t height = 0;
 };
-
-/// Finds the parts in which two drawings can differ: the places of the ops
-/// that are not the same in both.
-///
-/// @param before the drawing a frame was made from
-/// @param after the drawing it is to show
-/// @return no part for the same drawing; the whole of after where the sizes
-///     or the number of ops differ; parts never overlap
-[[nodiscard]] std::vector<DrawPart> changed_parts(const DrawList& before, const DrawList& after);
 
 /// A larger picture, read.
 struct LargeArt {
@@ -267,6 +265,22 @@ golden_lettering(std::span<const uint8_t> rgba, uint32_t width, uint32_t height,
 /// Finds an op's larger picture; returns null when there is none. The
 /// picture must stay alive until replay_large returns.
 using LargeArtSource = std::function<const LargeArt*(const DrawOp& op)>;
+
+/// Finds the parts in which two drawings can differ: the places of the ops
+/// that are not the same in both. Ops the two lists begin with alike, and
+/// ops they end with alike, are paired; those between them are changed.
+///
+/// A picture that stays in its place with other pixels changes only where
+/// its pixels differ, when `art` says that its larger picture is the same.
+///
+/// @param before the drawing a frame was made from
+/// @param after the drawing it is to show
+/// @param art finds larger pictures, two of which are the same when their
+///     addresses are; empty makes a changed picture's whole place a part
+/// @return no part for the same drawing; the whole of after where the sizes
+///     differ; parts never overlap
+[[nodiscard]] std::vector<DrawPart>
+changed_parts(const DrawList& before, const DrawList& after, const LargeArtSource& art = {});
 
 /// Draws a list at the menu's own size.
 ///

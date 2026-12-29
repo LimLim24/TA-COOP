@@ -479,11 +479,62 @@ void draws_changed_parts() {
     expect(large.rgb == whole_large.rgb, "the parts drawn again larger give the whole drawing");
     expect(asked == 4, "larger pictures are asked for only where an op reaches a part");
 
-    after.ops.pop_back();
-    const auto all = renderer::changed_parts(before, after);
+    // Draws the changed parts over the frames made from one drawing, and
+    // compares them with another drawing drawn whole.
+    renderer::LargeArt plate;
+    plate.width = width * 3;
+    plate.height = height * 3;
+    plate.channels = 3;
+    plate.pixels = made_picture(plate.width, plate.height);
+    const renderer::LargeArtSource plated = [&](const renderer::DrawOp& op) {
+        return op.kind == renderer::DrawKind::picture ? &plate : nullptr;
+    };
+    const auto follows = [&](const renderer::DrawList& from,
+                             const renderer::DrawList& to,
+                             const renderer::LargeArtSource& larger) {
+        renderer::Surface part_small;
+        renderer::Surface part_large;
+        renderer::replay_small(from, part_small);
+        renderer::replay_large(from, 3, larger, part_large);
+        uint32_t area = 0;
+        for (const renderer::DrawPart& part : renderer::changed_parts(from, to, larger)) {
+            renderer::replay_small(to, part, part_small);
+            renderer::replay_large(to, part, 3, larger, part_large);
+            area += part.width * part.height;
+        }
+        renderer::replay_small(to, whole_small);
+        renderer::replay_large(to, 3, larger, whole_large);
+        expect(part_small.rgb == whole_small.rgb, "the parts give the whole of another drawing");
+        expect(part_large.rgb == whole_large.rgb, "and the whole of it larger");
+        return area;
+    };
+    constexpr uint32_t whole_area = width * height;
+    renderer::DrawList fewer = before;
+    fewer.ops.erase(fewer.ops.begin() + 1);
+    expect(follows(before, fewer, {}) == 9 * 5, "an op taken out changes its place alone");
+    expect(follows(fewer, before, {}) == 9 * 5, "and so does an op put in");
+    renderer::DrawList another = before;
+    another.ops.insert(another.ops.begin() + 2, {lettering(20, 20, 12), lettering(50, 2, 90)});
+    another.ops[1] = lettering(6, 4, 210);
+    expect(follows(before, another, {}) < whole_area, "a panel with more on it is no whole drawing");
+
+    // The picture under it all, with a few of its pixels another colour.
+    renderer::DrawList repainted = another;
+    for (uint32_t y = 12; y < 15; ++y)
+        for (uint32_t x = 30; x < 34; ++x)
+            repainted.ops[0].pixels[(y * width + x) * 3U] ^= 0x55U;
     expect(
-        all.size() == 1 && all[0].width == width && all[0].height == height,
-        "another number of ops changes the whole drawing"
+        follows(another, repainted, {}) == whole_area,
+        "a changed picture changes its whole place without its larger picture"
+    );
+    expect(
+        follows(another, repainted, plated) == 4 * 3,
+        "and where it differs alone with the same larger picture"
+    );
+    expect(
+        renderer::quick_art_key(another.ops[0]) != renderer::quick_art_key(repainted.ops[0]) &&
+            renderer::quick_art_key(before.ops[0]) == renderer::quick_art_key(another.ops[0]),
+        "the quick key follows the pixels"
     );
 }
 

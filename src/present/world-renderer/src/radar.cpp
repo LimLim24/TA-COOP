@@ -101,40 +101,34 @@ void draw_projectiles(
     const RadarSprites& sprites,
     const RadarContactHost& host
 ) noexcept {
-    const Game& game = world.game;
-    if (world.projectiles == nullptr)
-        return;
-    const auto viewer = game.viewpoint_player;
-    const auto projectile_count = game.projectile_count;
-    const auto count =
-        std::min(projectile_count, static_cast<int32_t>(world_projectile_capacity(&world)));
-    for (int32_t index = 0; index < count; ++index) {
-        const Projectile& shot = world.projectiles[index];
-        const WeaponDef* weapon = world_weapon_def(&world, shot.def);
-        if (weapon == nullptr ||
-            (host.projectile_hidden != nullptr && host.projectile_hidden(host.user, shot)))
-            continue;
-        const auto x = radar_column(game, shot.position);
-        const auto y = radar_row(game, shot.position);
-        const bool seen =
-            host.point_visible != nullptr && host.point_visible(host.user, shot.position);
-        if ((weapon->flags & radar_icon_weapon_flags) == 0) {
-            if ((weapon->flags & OA_WEAPON_FLAG_NO_RADAR) == 0 &&
-                (seen || shot.owner_index == viewer))
-                ::oa::present::draw_point(&target, x, y, game_ui_color(game, ui_color_radar_marks));
-            continue;
-        }
-        const Unit* source = world_unit(&world, shot.source);
-        if (seen || (source != nullptr && source->owner_index == viewer))
+    struct Drawing {
+        const World& world;
+        ::oa::Surface& target;
+        const RadarSprites& sprites;
+    } drawing{world, target, sprites};
+    radar_each_shot(
+        world,
+        host,
+        [](void* user, const Projectile& shot, bool icon) {
+            const auto& [shown, onto, art] = *static_cast<Drawing*>(user);
+            const Game& game = shown.game;
+            const auto x = radar_column(game, shot.position);
+            const auto y = radar_row(game, shot.position);
+            if (!icon) {
+                ::oa::present::draw_point(&onto, x, y, game_ui_color(game, ui_color_radar_marks));
+                return;
+            }
             ::oa::present::draw_sprite(
-                &target,
+                &onto,
                 ::oa::present::gaf_frame(
-                    sprites.weapon_logos, player_color(world, shot.owner_index)
+                    art.weapon_logos, player_color(shown, shot.owner_index)
                 ),
                 x,
                 y
             );
-    }
+        },
+        &drawing
+    );
 }
 
 /// Tells whether a unit's blip shows as the viewer's own: its owner is the
@@ -147,6 +141,39 @@ bool shown_as_own(const World& world, const Unit& unit, uint8_t viewer, bool all
 }
 
 } // namespace
+
+void radar_each_shot(
+    const World& world,
+    const RadarContactHost& host,
+    void (*visit)(void* user, const Projectile& shot, bool icon),
+    void* user
+) noexcept {
+    const Game& game = world.game;
+    if (world.projectiles == nullptr || visit == nullptr)
+        return;
+    const auto viewer = game.viewpoint_player;
+    const auto projectile_count = game.projectile_count;
+    const auto count =
+        std::min(projectile_count, static_cast<int32_t>(world_projectile_capacity(&world)));
+    for (int32_t index = 0; index < count; ++index) {
+        const Projectile& shot = world.projectiles[index];
+        const WeaponDef* weapon = world_weapon_def(&world, shot.def);
+        if (weapon == nullptr ||
+            (host.projectile_hidden != nullptr && host.projectile_hidden(host.user, shot)))
+            continue;
+        const bool seen =
+            host.point_visible != nullptr && host.point_visible(host.user, shot.position);
+        if ((weapon->flags & radar_icon_weapon_flags) == 0) {
+            if ((weapon->flags & OA_WEAPON_FLAG_NO_RADAR) == 0 &&
+                (seen || shot.owner_index == viewer))
+                visit(user, shot, false);
+            continue;
+        }
+        const Unit* source = world_unit(&world, shot.source);
+        if (seen || (source != nullptr && source->owner_index == viewer))
+            visit(user, shot, true);
+    }
+}
 
 void radar_init_surfaces(
     Game& game, RadarSurfaces& surfaces, const RadarSurfaceHost& host

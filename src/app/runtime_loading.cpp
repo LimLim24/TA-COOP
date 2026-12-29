@@ -579,6 +579,7 @@ void Runtime::enter_match_view() {
         append_gaf_file(match_fx_, "anims/FX.GAF");
     if (match_fog_.sequences.empty())
         append_gaf_file(match_fog_, "anims/FOG.GAF");
+    read_build_pictures();
     load_side_hud();
     load_match_chrome();
     screen_ = Screen::match;
