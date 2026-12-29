@@ -46,7 +46,7 @@ What it does:
   ARM's. A few watch
   the sky;
 - builds aircraft once the economy carries them. On Hard, standard aircraft
-  launch strikes in groups of three to six and park between sorties. The
+  launch strikes in groups of three to six and patrol the base between sorties. The
   first construction aircraft unlocks the advanced aircraft plant. At 45
   metal per second a second advanced plant can follow;
 - on Hard, builds up to 24 Hawks or Vamps (36 at higher income) and up to
@@ -85,6 +85,18 @@ What it does:
   solar plants and missile towers. It leaves those across the map alone;
 - on Hard, makes only fighters after its first two builders until the first
   attack has gone out;
+- on Hard, looks for the site of each factory ahead of time, near the start, with
+  a clear way out and no deposit in its lane;
+- on Hard, its commander takes the metal near home first, keeps power in step with
+  it, and builds from spare metal. When metal is short it speeds up the factory.
+  From ten minutes on it also helps with the dearest buildings, from twenty with
+  anything of some size. Shut in by its own base, it takes a building down;
+- on Hard, keeps every aircraft in the air: between attacks they circle the base.
+  It builds repair pads, which hurt aircraft fly to by themselves. Without one a
+  badly hurt aircraft lands in the base for a builder to mend;
+- on Hard, clears the trees out of the doorway of each factory it orders, cuts a
+  builder free that is held up by one, and does not set out for a site that is
+  close by but a long way round;
 - on Hard, from twelve minutes on, gives one builder to the front line, a vehicle
   if it has one: it repairs the guns and the waiting wave, goes in behind an
   attack to reclaim the wrecks, and comes back when the attack fades;
