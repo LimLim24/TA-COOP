@@ -85,6 +85,12 @@ What it does:
   solar plants and missile towers. It leaves those across the map alone;
 - on Hard, makes only fighters after its first two builders until the first
   attack has gone out;
+- on Hard, looks for the site of each factory ahead of time, near the start, with
+  a clear way out and no deposit in its lane;
+- on Hard, its commander takes the metal near home first, keeps power in step with
+  it, and builds from spare metal. When metal is short it speeds up the factory.
+  From ten minutes on it also helps with the dearest buildings, from twenty with
+  anything of some size. Shut in by its own base, it takes a building down;
 - on Hard, from twelve minutes on, gives one builder to the front line, a vehicle
   if it has one: it repairs the guns and the waiting wave, goes in behind an
   attack to reclaim the wrecks, and comes back when the attack fades;
