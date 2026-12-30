@@ -285,6 +285,14 @@ class SpritePages {
     /// @return the record, or not_held
     FrameResult find(uint64_t frame_id, DrawMode mode);
 
+    /// Returns a held frame in a mode without counting a use, so that
+    /// several threads may look while nothing changes the pages.
+    ///
+    /// @param frame_id the caller's number for the frame
+    /// @param mode how the frame is drawn
+    /// @return the record, or not_held
+    [[nodiscard]] FrameResult peek(uint64_t frame_id, DrawMode mode) const;
+
     /// Reports whether a page holds the frame in a mode, without counting a use.
     ///
     /// @param frame_id the caller's number for the frame

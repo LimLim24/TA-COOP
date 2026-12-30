@@ -277,6 +277,13 @@ FrameResult SpritePages::find(uint64_t frame_id, DrawMode mode) {
     return FrameResult{FrameStatus::ok, entries_[entry].record};
 }
 
+FrameResult SpritePages::peek(uint64_t frame_id, DrawMode mode) const {
+    const auto found = index_.find(frame_id);
+    if (found == index_.end() || found->second[mode_index(mode)] == none)
+        return FrameResult{FrameStatus::not_held, FrameRecord{}};
+    return FrameResult{FrameStatus::ok, entries_[found->second[mode_index(mode)]].record};
+}
+
 bool SpritePages::holds(uint64_t frame_id, DrawMode mode) const noexcept {
     const auto found = index_.find(frame_id);
     return found != index_.end() && found->second[mode_index(mode)] != none;

@@ -2569,6 +2569,71 @@ void test_prepared_draws() {
     }
 }
 
+// Bodies whose pose lasts are drawn from the geometry kept of them, and all
+// others from what the drawing threads emitted: over many frames in which
+// units stand, move, turn, change sides and are finished, and the view moves
+// and zooms, a stage that keeps its state draws what a stage made for the
+// frame alone draws, with the threads and without.
+void test_kept_emissions() {
+    TextureFixture textures;
+    Scene scene(gray_palette(), std::move(textures.library));
+    scene.renderer.light_scale = 30;
+    constexpr uint16_t unit_count = 12;
+    for (uint16_t slot = 1; slot <= unit_count; ++slot) {
+        const auto model = slot % 5 == 0   ? square_model()
+                           : slot % 5 == 1 ? resting_model()
+                           : slot % 5 == 2 ? lit_model()
+                           : slot % 5 == 3 ? stacked_model()
+                                           : cleared_model();
+        SceneUnit& added = scene.add_unit(
+            model, slot, unit_x - 48 + (slot % 4) * 24, unit_z - 36 + (slot / 4) * 24
+        );
+        added.unit->flags2 |= OA_UNIT_FLAG2_Z_BUFFER;
+        if (slot % 5 == 2 || slot % 5 == 4)
+            added.unit->flags |= OA_UNIT_FLAG_BUILDING;
+        if (slot % 6 == 0)
+            added.unit->build_remaining = 0.5F;
+    }
+    oa::platform::job_pool::Pool pool(4);
+    Card kept(scene);
+    Card threaded(scene);
+    ProcessorPicture processor;
+    for (int frame = 0; frame < 16; ++frame) {
+        for (std::size_t at = 0; at < scene.units.size(); ++at) {
+            oa::Unit& unit = *scene.units[at].unit;
+            if (frame >= 3 && at % 3 == 1)
+                unit.position.x += 3 << 16;
+            if (frame >= 6 && at % 4 == 2)
+                unit.heading = static_cast<uint16_t>(unit.heading + 0x0900);
+            if (frame == 9 && at % 6 == 5)
+                unit.build_remaining = 0.0F;
+            if (frame == 11 && at % 2 == 0)
+                unit.position.z -= 5 << 16;
+        }
+        scene.tick = 7 + static_cast<uint32_t>(frame);
+        scene.begin_frame(processor, draw::graphics_shading);
+        for (int repeat = 0; repeat < 6; ++repeat)
+            for (SceneUnit& added : scene.units)
+                scene.plan_unit(added);
+        Card fresh(scene);
+        // The pages fill in the order the frames before filled them in, so
+        // the pictures are held, not the places on the pages.
+        fresh.stage.begin_frame();
+        kept.stage.begin_frame();
+        threaded.stage.begin_frame();
+        const CardPicture by_fresh = fresh.raster(scene);
+        const CardPicture by_kept = kept.raster(scene);
+        const CardPicture by_threads = threaded.raster(scene, 1.0F, true, 0, 0, false, &pool);
+        OA_CHECK(by_fresh.rgba == by_kept.rgba);
+        OA_CHECK(by_fresh.rgba == by_threads.rgba);
+        OA_CHECK(fresh.frame.vertices.size() == kept.frame.vertices.size());
+        OA_CHECK(fresh.frame.vertices.size() == threaded.frame.vertices.size());
+        OA_CHECK(fresh.frame.indices.size() == threaded.frame.indices.size());
+        OA_CHECK(!fresh.frame.indices.empty());
+        OA_CHECK(kept.stage.error().empty() && threaded.stage.error().empty());
+    }
+}
+
 // Units with a depth plane whose polygons no order shows: a panel through a
 // square, which shows over it on one side of the line they cross along and
 // under it on the other, and four bands round a square each over the next.
@@ -5669,6 +5734,7 @@ int main(int argc, char** argv) {
         test_resting_on_depth_plane();
         test_shared_depth_plane_geometry();
         test_prepared_draws();
+        test_kept_emissions();
         test_prepared_lit_buildings();
         test_no_order_shows();
         test_authored_texture_shading();

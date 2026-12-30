@@ -1,0 +1,301 @@
+OpenGL ES 2: draw geometry by its indices in a browser
+
+SDL's OpenGL ES 2 renderer copies a vertex for every index of the geometry
+it is given and draws the copies with glDrawArrays. In a browser each copy
+then crosses into the page's WebGL and on to the graphics process. A battle
+of several hundred units sends each of its vertices about two and a half
+times over that way.
+
+With this change the browser build, where the renderer keeps vertex
+buffers and the context is WebGL 2, queues each vertex once with the
+indices beside it and draws them with glDrawElements. Geometry queued in a
+row with the same texture and blending is still drawn at once. What is
+drawn, and in which order, does not change. Every other platform, and
+WebGL 1, draws as before.
+
+The change is written for SDL under SDL's own licence (zlib), the terms of
+the files it changes, and is to be offered upstream.
+
+--- a/src/render/SDL_sysrender.h
++++ b/src/render/SDL_sysrender.h
+@@ -194,6 +194,7 @@
+             SDL_TextureAddressMode texture_address_mode_u;
+             SDL_TextureAddressMode texture_address_mode_v;
+             SDL_GPURenderState *gpu_render_state;
++            size_t first_index; // renderers that draw geometry by its indices: the first of them
+         } draw;
+         struct
+         {
+--- a/src/render/opengles2/SDL_gles2funcs.h
++++ b/src/render/opengles2/SDL_gles2funcs.h
+@@ -36,6 +36,7 @@
+ SDL_PROC(void, glDisable, (GLenum))
+ SDL_PROC(void, glDisableVertexAttribArray, (GLuint))
+ SDL_PROC(void, glDrawArrays, (GLenum, GLint, GLsizei))
++SDL_PROC(void, glDrawElements, (GLenum, GLsizei, GLenum, const GLvoid *))
+ SDL_PROC(void, glEnable, (GLenum))
+ SDL_PROC(void, glEnableVertexAttribArray, (GLuint))
+ SDL_PROC(void, glFinish, (void))
+--- a/src/render/opengles2/SDL_render_gles2.c
++++ b/src/render/opengles2/SDL_render_gles2.c
+@@ -195,6 +195,17 @@
+     GLuint vertex_buffers[8];
+     size_t vertex_buffer_size[8];
+     int current_vertex_buffer;
++
++    // Geometry drawn by its indices, where the context takes 32-bit ones (WebGL 2).
++    bool draws_indices;
++    GLuint index_buffers[8];
++    size_t index_buffer_size[8];
++    Uint32 *index_data;
++    size_t index_data_used;       // in indices
++    size_t index_data_allocation; // in indices
++    size_t index_run_first;       // the vertex data's offset the run's indices count from
++    size_t index_run_end;         // where the run's vertex data ends
++    size_t index_run_stride;
+ #endif
+ 
+     GLES2_DrawStateCache drawstate;
+@@ -910,6 +921,124 @@
+     return true;
+ }
+ 
++#if USE_VERTEX_BUFFER_OBJECTS
++/* Queues geometry as its vertices, each once, and its indices. Geometry that
++   follows on from the last keeps counting from the same vertex, so that the
++   two can still be drawn at once. Returns false with *handled false for
++   geometry better drawn vertex by vertex. */
++static bool GLES2_QueueIndexedGeometry(SDL_Renderer *renderer, SDL_RenderCommand *cmd, SDL_Texture *texture,
++                                       const float *xy, int xy_stride, const SDL_FColor *color, int color_stride, const float *uv, int uv_stride,
++                                       int num_vertices, const void *indices, int num_indices, int size_indices,
++                                       float scale_x, float scale_y, bool colorswap, bool *handled)
++{
++    GLES2_RenderData *data = (GLES2_RenderData *)renderer->internal;
++    const float color_scale = cmd->data.draw.color_scale;
++    const size_t stride = texture ? sizeof(SDL_Vertex) : sizeof(SDL_VertexSolid);
++    const int count = indices ? num_indices : num_vertices;
++    Uint32 low = 0;
++    Uint32 high = (Uint32)SDL_max(num_vertices - 1, 0);
++    size_t used;
++    size_t first;
++    Uint32 base;
++    Uint8 *out;
++    Uint32 *out_index;
++    int i;
++
++    *handled = false;
++    if (count <= 0 || (indices && size_indices != 4)) {
++        return true;
++    }
++    if (indices) {
++        const Uint32 *from = (const Uint32 *)indices;
++        low = high = from[0];
++        for (i = 1; i < count; i++) {
++            low = SDL_min(low, from[i]);
++            high = SDL_max(high, from[i]);
++        }
++    }
++    used = (size_t)(high - low) + 1;
++    if (used > (size_t)count) {
++        return true;
++    }
++
++    if (data->index_data_allocation < data->index_data_used + count) {
++        size_t wanted = SDL_max(data->index_data_allocation * 2, (size_t)4096);
++        Uint32 *grown;
++        while (wanted < data->index_data_used + count) {
++            wanted *= 2;
++        }
++        grown = (Uint32 *)SDL_realloc(data->index_data, wanted * sizeof(*grown));
++        if (!grown) {
++            return false;
++        }
++        data->index_data = grown;
++        data->index_data_allocation = wanted;
++    }
++
++    out = (Uint8 *)SDL_AllocateRenderVertices(renderer, used * stride, 0, &first);
++    if (!out) {
++        return false;
++    }
++    *handled = true;
++
++    if (first == 0 || first != data->index_run_end || stride != data->index_run_stride) {
++        data->index_run_first = first;
++        data->index_run_stride = stride;
++    }
++    data->index_run_end = first + used * stride;
++    base = (Uint32)((first - data->index_run_first) / stride);
++
++    cmd->data.draw.count = count;
++    cmd->data.draw.first = data->index_run_first;
++    cmd->data.draw.first_index = data->index_data_used;
++
++    out_index = data->index_data + data->index_data_used;
++    data->index_data_used += count;
++    if (indices) {
++        const Uint32 *from = (const Uint32 *)indices;
++        const Uint32 shift = base - low;
++        for (i = 0; i < count; i++) {
++            out_index[i] = from[i] + shift;
++        }
++    } else {
++        for (i = 0; i < count; i++) {
++            out_index[i] = base + (Uint32)i;
++        }
++    }
++
++    if (texture && xy_stride == (int)sizeof(SDL_Vertex) && color_stride == xy_stride && uv_stride == xy_stride &&
++        (const float *)color == xy + 2 && uv == xy + 6 &&
++        scale_x == 1.0f && scale_y == 1.0f && color_scale == 1.0f && !colorswap) {
++        SDL_memcpy(out, (const Uint8 *)xy + (size_t)low * xy_stride, used * stride);
++        return true;
++    }
++    for (i = 0; i < (int)used; i++) {
++        const size_t j = (size_t)low + i;
++        const float *xy_ = (const float *)((const char *)xy + j * xy_stride);
++        SDL_FColor col_ = *(const SDL_FColor *)((const char *)color + j * color_stride);
++        SDL_VertexSolid *vertex = (SDL_VertexSolid *)(out + (size_t)i * stride);
++
++        vertex->position.x = xy_[0] * scale_x;
++        vertex->position.y = xy_[1] * scale_y;
++        col_.r *= color_scale;
++        col_.g *= color_scale;
++        col_.b *= color_scale;
++        if (colorswap) {
++            float r = col_.r;
++            col_.r = col_.b;
++            col_.b = r;
++        }
++        vertex->color = col_;
++        if (texture) {
++            const float *uv_ = (const float *)((const char *)uv + j * uv_stride);
++            ((SDL_Vertex *)vertex)->tex_coord.x = uv_[0];
++            ((SDL_Vertex *)vertex)->tex_coord.y = uv_[1];
++        }
++    }
++    return true;
++}
++#endif
++
+ static bool GLES2_QueueGeometry(SDL_Renderer *renderer, SDL_RenderCommand *cmd, SDL_Texture *texture,
+                                const float *xy, int xy_stride, const SDL_FColor *color, int color_stride, const float *uv, int uv_stride,
+                                int num_vertices, const void *indices, int num_indices, int size_indices,
+@@ -920,6 +1049,21 @@
+     int count = indices ? num_indices : num_vertices;
+     const float color_scale = cmd->data.draw.color_scale;
+ 
++#if USE_VERTEX_BUFFER_OBJECTS
++    GLES2_RenderData *data = (GLES2_RenderData *)renderer->internal;
++    if (data->draws_indices) {
++        bool handled;
++        if (!GLES2_QueueIndexedGeometry(renderer, cmd, texture, xy, xy_stride, color, color_stride, uv, uv_stride,
++                                        num_vertices, indices, num_indices, size_indices, scale_x, scale_y, colorswap, &handled)) {
++            return false;
++        }
++        if (handled) {
++            return true;
++        }
++        cmd->data.draw.first_index = SDL_SIZE_MAX;
++    }
++#endif
++
+     cmd->data.draw.count = count;
+     size_indices = indices ? size_indices : 0;
+ 
+@@ -1447,11 +1591,22 @@
+     // upload the new VBO data for this set of commands.
+     data->glBindBuffer(GL_ARRAY_BUFFER, vbo);
+     if (data->vertex_buffer_size[vboidx] < vertsize) {
+-        data->glBufferData(GL_ARRAY_BUFFER, vertsize, vertices, GL_STREAM_DRAW);
+-        data->vertex_buffer_size[vboidx] = vertsize;
+-    } else {
+-        data->glBufferSubData(GL_ARRAY_BUFFER, 0, vertsize, vertices);
++        // with room to spare, so that a scene that grows makes few new buffers.
++        data->vertex_buffer_size[vboidx] = vertsize + vertsize / 2;
++        data->glBufferData(GL_ARRAY_BUFFER, data->vertex_buffer_size[vboidx], NULL, GL_STREAM_DRAW);
++    }
++    data->glBufferSubData(GL_ARRAY_BUFFER, 0, vertsize, vertices);
++    if (data->index_data_used > 0) {
++        const size_t indexsize = data->index_data_used * sizeof(*data->index_data);
++        data->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data->index_buffers[vboidx]);
++        if (data->index_buffer_size[vboidx] < indexsize) {
++            data->index_buffer_size[vboidx] = indexsize + indexsize / 2;
++            data->glBufferData(GL_ELEMENT_ARRAY_BUFFER, data->index_buffer_size[vboidx], NULL, GL_STREAM_DRAW);
++        }
++        data->glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, indexsize, data->index_data);
++        data->index_data_used = 0;
+     }
++    data->index_run_end = 0;
+ 
+     // cycle through a few VBOs so the GL has some time with the data before we replace it.
+     data->current_vertex_buffer++;
+@@ -1582,6 +1737,9 @@
+             SDL_RenderCommand *nextcmd = cmd->next;
+             size_t count = cmd->data.draw.count;
+             int ret;
++#if USE_VERTEX_BUFFER_OBJECTS
++            const bool indexed = data->draws_indices && thiscmdtype == SDL_RENDERCMD_GEOMETRY && cmd->data.draw.first_index != SDL_SIZE_MAX;
++#endif
+             while (nextcmd) {
+                 const SDL_RenderCommandType nextcmdtype = nextcmd->command;
+                 if (nextcmdtype != thiscmdtype) {
+@@ -1592,6 +1750,12 @@
+                            nextcmd->data.draw.texture_address_mode_v != thisaddressmode_v ||
+                            nextcmd->data.draw.blend != thisblend) {
+                     break; // can't go any further on this draw call, different texture/blendmode copy up next.
++#if USE_VERTEX_BUFFER_OBJECTS
++                } else if (data->draws_indices && thiscmdtype == SDL_RENDERCMD_GEOMETRY &&
++                           (indexed != (nextcmd->data.draw.first_index != SDL_SIZE_MAX) ||
++                            (indexed && nextcmd->data.draw.first != cmd->data.draw.first))) {
++                    break; // its indices count from another vertex, or it has none.
++#endif
+                 } else {
+                     finalcmd = nextcmd; // we can combine copy operations here. Mark this one as the furthest okay command.
+                     count += nextcmd->data.draw.count;
+@@ -1610,6 +1774,11 @@
+                 if (thiscmdtype == SDL_RENDERCMD_DRAW_POINTS) {
+                     op = GL_POINTS;
+                 }
++#if USE_VERTEX_BUFFER_OBJECTS
++                if (indexed) {
++                    data->glDrawElements(op, (GLsizei)count, GL_UNSIGNED_INT, (const GLvoid *)(uintptr_t)(cmd->data.draw.first_index * sizeof(Uint32)));
++                } else
++#endif
+                 data->glDrawArrays(op, 0, (GLsizei)count);
+             }
+ 
+@@ -1660,12 +1829,18 @@
+         if (data->context) {
+ #if USE_VERTEX_BUFFER_OBJECTS
+             data->glDeleteBuffers(SDL_arraysize(data->vertex_buffers), data->vertex_buffers);
++            if (data->draws_indices) {
++                data->glDeleteBuffers(SDL_arraysize(data->index_buffers), data->index_buffers);
++            }
+             GL_CheckError("", renderer);
+ #endif
+ 
+             SDL_GL_DestroyContext(data->context);
+         }
+ 
++#if USE_VERTEX_BUFFER_OBJECTS
++        SDL_free(data->index_data);
++#endif
+         SDL_free(data);
+     }
+ }
+@@ -2399,6 +2574,14 @@
+ #if USE_VERTEX_BUFFER_OBJECTS
+     // we keep a few of these and cycle through them, so data can live for a few frames.
+     data->glGenBuffers(SDL_arraysize(data->vertex_buffers), data->vertex_buffers);
++    {
++        // 32-bit indices are part of WebGL 2, and an extension of WebGL 1.
++        const char *version = (const char *)data->glGetString(GL_VERSION);
++        data->draws_indices = version && SDL_strstr(version, "WebGL 2") != NULL;
++        if (data->draws_indices) {
++            data->glGenBuffers(SDL_arraysize(data->index_buffers), data->index_buffers);
++        }
++    }
+ #endif
+ 
+     data->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &window_framebuffer);

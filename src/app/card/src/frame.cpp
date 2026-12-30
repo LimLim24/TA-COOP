@@ -4,6 +4,7 @@
 // Building and checking card command lists.
 #include "oa/app/card.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -58,6 +59,23 @@ bool within_reach(float value) noexcept {
     return magnitude_bits(value) <= std::bit_cast<uint32_t>(largest_coordinate);
 }
 
+/// Says whether a vertex lies within reach and is all finite numbers.
+///
+/// @param vertex the vertex
+/// @return true when it is
+bool sound_vertex(const Vertex& vertex) noexcept {
+    const uint32_t place = std::max(magnitude_bits(vertex.x), magnitude_bits(vertex.y));
+    const uint32_t rest = std::max(
+        {magnitude_bits(vertex.colour.red),
+         magnitude_bits(vertex.colour.green),
+         magnitude_bits(vertex.colour.blue),
+         magnitude_bits(vertex.colour.alpha),
+         magnitude_bits(vertex.u),
+         magnitude_bits(vertex.v)}
+    );
+    return (place <= std::bit_cast<uint32_t>(largest_coordinate)) & (rest < infinity_bits);
+}
+
 /// Names a batch in a fault.
 ///
 /// @param batch the batch's position in the frame
@@ -89,6 +107,13 @@ std::string check_draw(const CardFrame& frame, const Batch& batch, std::size_t p
     if (batch.scissored && (batch.scissor.width <= 0 || batch.scissor.height <= 0))
         return batch_name(position) + "an empty scissor";
     const std::size_t vertex_count = frame.vertices.size();
+    // The furthest index first, which the compiler finds several at a time;
+    // the one at fault is looked for only when there is one.
+    Index furthest = 0;
+    for (std::size_t at = batch.first_index; at < end; ++at)
+        furthest = std::max(furthest, frame.indices[at]);
+    if (batch.index_count == 0 || furthest < vertex_count)
+        return {};
     for (std::size_t at = batch.first_index; at < end; ++at)
         if (frame.indices[at] >= vertex_count)
             return batch_name(position) + "index " + std::to_string(at) + " names vertex " +
@@ -186,7 +211,12 @@ std::string check_frame(const CardFrame& frame) {
     if (frame.batches.size() > most_frame_batches)
         return std::to_string(frame.batches.size()) + " batches, more than the " +
                std::to_string(most_frame_batches) + " a frame may hold";
-    for (std::size_t at = 0; at < frame.vertices.size(); ++at) {
+    // Every vertex is tested without a branch, and the one at fault looked for
+    // only when there is one: a frame holds hundreds of thousands.
+    bool sound = true;
+    for (const Vertex& vertex : frame.vertices)
+        sound &= sound_vertex(vertex);
+    for (std::size_t at = 0; !sound && at < frame.vertices.size(); ++at) {
         const Vertex& vertex = frame.vertices[at];
         if (!within_reach(vertex.x) || !within_reach(vertex.y))
             return "vertex " + std::to_string(at) + " lies beyond reach or is not a number";

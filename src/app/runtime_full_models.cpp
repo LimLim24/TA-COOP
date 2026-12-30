@@ -54,6 +54,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -1832,6 +1833,10 @@ struct ModelDrawScratch {
     std::vector<uint8_t> outline_depth;
     std::vector<uint8_t> outline_marks;
     std::vector<gw::VertexNormal> normals;
+    /// The buffers the draw's polygons are emitted in.
+    ModelEmissionBuffers emission;
+    /// A drawing thread's frame, which holds one draw's geometry at a time.
+    card::CardFrame frame;
 };
 
 /// What the emission reads of a draw's gathering (Emitter::gather_model):
@@ -1926,6 +1931,56 @@ class FoundPlaneOrders {
     std::array<Shard, shard_count> shards_{};
 };
 
+/// The geometry a unit's body took the last time it was emitted, kept while
+/// the unit holds its pose. A corner is a whole map pixel, so a unit that
+/// stands, or only moves, has the same corners a whole number of pixels on:
+/// its geometry is copied to its new place instead of being made again.
+struct KeptEmission {
+    /// A frame of a page set the geometry draws from, and where it lay.
+    struct PageFrame {
+        gw::SpritePages* pages{};
+        std::vector<PageSlot>* slots{};
+        uint64_t frame_id{};
+        PlacedFrame placed{};
+    };
+
+    /// Indices that follow one another on one page.
+    struct Run {
+        card::PageHandle page{};
+        uint32_t index_count{};
+    };
+
+    uint64_t digest{};     ///< the pose last seen
+    uint64_t used_frame{}; ///< the stage's frame it was last looked up in
+    uint32_t sightings{};  ///< emissions in a row the pose was seen in
+    bool held{};           ///< what follows is the pose's
+    bool past_strips{};    ///< made past the frame's budget of strips
+    float scale{};
+    int32_t anchor_x{}; ///< the first corner's map pixel
+    int32_t anchor_y{};
+    float origin_x{}; ///< the surface's origin
+    float origin_y{};
+    uint64_t polygon_count{}; ///< what the emission added to the stage's counts
+    uint64_t culled{};
+    uint64_t strip_quads{};
+    uint64_t shade_fallbacks{};
+    double widest_twist{};
+    std::vector<Corner> corners;
+    std::vector<Polygon> polygons;
+    std::vector<card::Vertex> vertices;
+    std::vector<card::Index> indices; ///< from the first of `vertices`
+    std::vector<Run> runs;
+    std::vector<PageFrame> frames;
+
+    /// Returns the bytes its lists hold.
+    [[nodiscard]] size_t bytes() const noexcept {
+        return corners.capacity() * sizeof(Corner) + polygons.capacity() * sizeof(Polygon) +
+               vertices.capacity() * sizeof(card::Vertex) +
+               indices.capacity() * sizeof(card::Index) + runs.capacity() * sizeof(Run) +
+               frames.capacity() * sizeof(PageFrame);
+    }
+};
+
 /// One model draw's polygons gathered, ordered and cut on a drawing thread
 /// ahead of the frame's emission (ModelStage::prepare_draws), which the
 /// draw then emits in the list's order as though it had gathered them
@@ -1939,6 +1994,8 @@ struct PreparedModelDraw {
     const gw::ModelMesh* mesh{}; ///< the mesh they were gathered from
     bool gathered{};             ///< `polygons` are the draw's
     GatheredPolygons polygons{}; ///< what the draw's gathering left
+    bool emitted{};              ///< `emission` is the draw's geometry
+    KeptEmission emission{};     ///< its geometry, without its corners and polygons
     uint64_t units{};            ///< ModelStageCounts::units the gathering added
     uint64_t carried{};          ///< ModelStageCounts::carried it added
     uint64_t cleared_regions{};  ///< ModelStageCounts::cleared_regions it added
@@ -1953,6 +2010,14 @@ struct PreparedModelDraw {
     std::vector<int64_t> order_shape{};
     KeptPlaneOrder order{};
 };
+
+/// The most bytes of kept emissions; past it they are all dropped.
+constexpr size_t most_kept_emission_bytes = size_t{96} * 1024 * 1024;
+/// The emissions in a row a pose is seen in before it is kept: a unit whose
+/// pose changes with every frame would only be copied for nothing.
+constexpr uint32_t kept_emission_sightings = 2;
+/// A kept emission no draw looked up for this many frames is dropped.
+constexpr uint64_t kept_emission_frames = 240;
 
 struct ModelStage::Impl {
     Palette palette{};
@@ -2029,6 +2094,9 @@ struct ModelStage::Impl {
     /// The orders prepare_draws's threads found for shapes the kept orders
     /// lacked.
     FoundPlaneOrders found_plane_orders;
+    /// The bodies' geometry kept from frame to frame, by the unit's model instance.
+    std::unordered_map<const void*, KeptEmission> kept_emissions;
+    size_t kept_emission_bytes{};
     /// Each drawing thread's scratch for prepare_draws.
     std::vector<ModelDrawScratch> thread_scratch;
     /// The places in the list's models of the draws prepare_draws gathers.
@@ -2036,7 +2104,6 @@ struct ModelStage::Impl {
     std::vector<FixedVector3> points;
     std::vector<gw::PixelPoint> projected;
     oa::formats::gaf::RenderedFrame rendered;
-    ModelEmissionBuffers emission;
 
     /// Forgets the pages' and meshes' state, keeping the executor's handles
     /// for close or upload to free.
@@ -2047,6 +2114,8 @@ struct ModelStage::Impl {
         next_number = first_texture_number;
         keyed_texels.clear();
         meshes.clear();
+        kept_emissions.clear();
+        kept_emission_bytes = 0;
         body_image_records.clear();
         body_image_batch.reset();
         body_mesh_bytes = 0;
@@ -2175,7 +2244,7 @@ class Emitter {
         // and leaves the stage's own state alone: the pages and the shade
         // table the row textures were made from are the stage's.
         if (prepared_ == nullptr) {
-            impl_.emission.clear();
+            s_.emission.clear();
             // The table changes with the game's data alone: once a frame is
             // enough, and keeps its 8 KiB from being compared at every draw.
             if (inputs.display != nullptr &&
@@ -2239,7 +2308,7 @@ class Emitter {
     ~Emitter() {
         if (prepared_ != nullptr)
             return;
-        impl_.emission.trim();
+        s_.emission.trim();
         impl_.kept_plane_orders.trim_scratch();
     }
 
@@ -2339,6 +2408,22 @@ class Emitter {
         bool flat,
         const oa::formats::gaf::RenderedFrame* rendered,
         PlacedFrame& out
+    );
+    /// Places a frame a page holds, without making or changing any page.
+    ///
+    /// @return false when it is not held or its page is not the executor's yet
+    [[nodiscard]] bool take_held(
+        const gw::FrameResult& held,
+        const gw::SpritePages& pages,
+        const std::vector<PageSlot>& slots,
+        PlacedFrame& out
+    ) const;
+    /// Notes a placed frame in the emission being kept, when one is.
+    void note_frame(
+        gw::SpritePages& pages,
+        std::vector<PageSlot>& slots,
+        uint64_t frame_id,
+        const PlacedFrame& placed
     );
     [[nodiscard]] bool
     place_texture(const Sprite& sprite, bool flat, bool bright, PlacedFrame& out);
@@ -2462,6 +2547,32 @@ class Emitter {
         std::optional<card::Sampling> sampling = std::nullopt
     );
     void emit_polygons(const Canvas& surface);
+    /// Emits the gathered body from the geometry kept of the same pose, or
+    /// makes it, and keeps it once the pose has lasted (KeptEmission).
+    ///
+    /// @param surface the canvas the body is drawn on
+    /// @param key the unit's model instance
+    void emit_kept_polygons(const Canvas& surface, const void* key);
+    /// Copies kept geometry to where the gathered body stands.
+    ///
+    /// @return false, with nothing emitted, when a frame it draws from is no
+    ///     longer where it was
+    [[nodiscard]] bool replay_emission(const Canvas& surface, const KeptEmission& kept);
+    /// Tells whether the gathered body's geometry follows from its corners
+    /// and polygons alone.
+    [[nodiscard]] bool steady_body() const;
+    /// Tells whether a kept emission is of the gathered body's pose.
+    [[nodiscard]] bool same_pose(const KeptEmission& kept) const;
+    /// Tells whether the frame has room for an emission as it was made: with
+    /// strips, before their budget is spent, or past it.
+    [[nodiscard]] bool within_budget(const KeptEmission& kept) const noexcept;
+    /// Emits the gathered body and records the geometry it took.
+    ///
+    /// @param[out] kept the record, without the corners and polygons
+    /// @return false when the frame holds the body and the record does not
+    [[nodiscard]] bool record_emission(const Canvas& surface, KeptEmission& kept);
+    /// Emits, on a drawing thread, the body just gathered into its record.
+    void emit_prepared(const ModelDraw& drawn, const draw::ModelRef& model);
     void emit_polygon(const Canvas& surface, const Polygon& polygon);
     /// Appends a dry face directly once the frame can no longer use texture strips.
     /// @return true when the face was emitted without intermediate geometry
@@ -2702,6 +2813,13 @@ class Emitter {
         return set == 0 ? impl_.slots : set == 1 ? impl_.bright_slots : impl_.shade_slots;
     }
 
+    /// The record place_frame and place_body_white note their frames in; null
+    /// for none.
+    KeptEmission* noting_{};
+    /// On a drawing thread, the draw needs something the emission alone makes.
+    bool refused_{};
+    /// The prepared draw take_prepared took last; null when the draw was gathered here.
+    PreparedModelDraw* taken_{};
     std::optional<BodyPage> body_page_;
     PlacedFrame body_white_{};
     bool body_white_checked_{};
@@ -2718,41 +2836,45 @@ class Emitter {
     /// page where its brightest corner is a bright row.
     bool shade_fallback_{};
     bool fallback_bright_{};
-    std::vector<card::Vertex>& vertices_{impl_.emission.vertices};
-    std::vector<float>& vertex_shades_{impl_.emission.vertex_shades};
-    std::vector<ShadedVertex>& shaded_vertices_{impl_.emission.shaded_vertices};
-    std::vector<card::Index>& shaded_indices_{impl_.emission.shaded_indices};
-    std::vector<card::Index>& indices_{impl_.emission.indices};
-    std::vector<card::Vertex>& wet_vertices_{impl_.emission.wet_vertices};
-    std::vector<card::Index>& wet_indices_{impl_.emission.wet_indices};
+    std::vector<card::Vertex>& vertices_{s_.emission.vertices};
+    std::vector<float>& vertex_shades_{s_.emission.vertex_shades};
+    std::vector<ShadedVertex>& shaded_vertices_{s_.emission.shaded_vertices};
+    std::vector<card::Index>& shaded_indices_{s_.emission.shaded_indices};
+    std::vector<card::Index>& indices_{s_.emission.indices};
+    std::vector<card::Vertex>& wet_vertices_{s_.emission.wet_vertices};
+    std::vector<card::Index>& wet_indices_{s_.emission.wet_indices};
     /// A textured quad's strips, built beside its corners and triangles.
-    std::vector<card::Vertex>& strip_vertices_{impl_.emission.strip_vertices};
-    std::vector<float>& strip_shades_{impl_.emission.strip_shades};
-    std::vector<card::Index>& strip_indices_{impl_.emission.strip_indices};
+    std::vector<card::Vertex>& strip_vertices_{s_.emission.strip_vertices};
+    std::vector<float>& strip_shades_{s_.emission.strip_shades};
+    std::vector<card::Index>& strip_indices_{s_.emission.strip_indices};
     /// A polygon's shade bands before they are drawn, page by page.
-    std::vector<card::Vertex>& band_corners_{impl_.emission.band_corners};
-    std::vector<BandSpan>& band_spans_{impl_.emission.band_spans};
-    std::vector<uint64_t>& band_shared_{impl_.emission.band_shared};
-    std::vector<ShadedVertex>& band_scratch_{impl_.emission.band_scratch};
+    std::vector<card::Vertex>& band_corners_{s_.emission.band_corners};
+    std::vector<BandSpan>& band_spans_{s_.emission.band_spans};
+    std::vector<uint64_t>& band_shared_{s_.emission.band_shared};
+    std::vector<ShadedVertex>& band_scratch_{s_.emission.band_scratch};
     /// A polygon's triangles with its holes left out, and the scratch the
     /// cutting works in (leave_out_holes).
-    std::vector<card::Vertex>& hole_vertices_{impl_.emission.hole_vertices};
-    std::vector<card::Index>& hole_indices_{impl_.emission.hole_indices};
-    std::vector<card::Vertex>& hole_points_{impl_.emission.hole_points};
-    std::vector<uint32_t>& hole_ends_{impl_.emission.hole_ends};
-    std::vector<card::Vertex>& hole_next_points_{impl_.emission.hole_next_points};
-    std::vector<uint32_t>& hole_next_ends_{impl_.emission.hole_next_ends};
-    std::vector<card::Vertex>& hole_rest_{impl_.emission.hole_rest};
-    std::vector<card::Vertex>& hole_inner_{impl_.emission.hole_inner};
-    std::vector<double>& hole_sides_{impl_.emission.hole_sides};
-    std::vector<HoleEdge>& hole_edges_{impl_.emission.hole_edges};
-    std::vector<HoleBox>& hole_boxes_{impl_.emission.hole_boxes};
+    std::vector<card::Vertex>& hole_vertices_{s_.emission.hole_vertices};
+    std::vector<card::Index>& hole_indices_{s_.emission.hole_indices};
+    std::vector<card::Vertex>& hole_points_{s_.emission.hole_points};
+    std::vector<uint32_t>& hole_ends_{s_.emission.hole_ends};
+    std::vector<card::Vertex>& hole_next_points_{s_.emission.hole_next_points};
+    std::vector<uint32_t>& hole_next_ends_{s_.emission.hole_next_ends};
+    std::vector<card::Vertex>& hole_rest_{s_.emission.hole_rest};
+    std::vector<card::Vertex>& hole_inner_{s_.emission.hole_inner};
+    std::vector<double>& hole_sides_{s_.emission.hole_sides};
+    std::vector<HoleEdge>& hole_edges_{s_.emission.hole_edges};
+    std::vector<HoleBox>& hole_boxes_{s_.emission.hole_boxes};
 };
 
 uint64_t Emitter::frame_number(const void* key) {
     const auto found = impl_.numbers.find(key);
     if (found != impl_.numbers.end())
         return found->second;
+    if (prepared_ != nullptr) {
+        refused_ = true;
+        return 0;
+    }
     const uint64_t number = impl_.next_number++;
     impl_.numbers.emplace(key, number);
     return number;
@@ -2767,6 +2889,17 @@ bool Emitter::place_frame(
     const oa::formats::gaf::RenderedFrame* rendered,
     PlacedFrame& out
 ) {
+    // A drawing thread draws from the frames that are placed already, and
+    // leaves a draw that needs another to the emission.
+    if (prepared_ != nullptr) {
+        if (refused_)
+            return false;
+        const gw::FrameResult held = pages.peek(frame_id, gw::DrawMode::opaque);
+        refused_ = !take_held(held, pages, slots, out);
+        if (!refused_)
+            note_frame(pages, slots, frame_id, out);
+        return !refused_;
+    }
     gw::FrameResult result = pages.find(frame_id, gw::DrawMode::opaque);
     if (result.status == gw::FrameStatus::not_held) {
         if (rendered == nullptr) {
@@ -2783,7 +2916,38 @@ bool Emitter::place_frame(
         return false;
     const PageSlot& slot = slots[result.record.page];
     out = {slot.handle, slot.size, result.record.rect};
+    note_frame(pages, slots, frame_id, out);
     return true;
+}
+
+bool Emitter::take_held(
+    const gw::FrameResult& held,
+    const gw::SpritePages& pages,
+    const std::vector<PageSlot>& slots,
+    PlacedFrame& out
+) const {
+    if (held.status != gw::FrameStatus::ok || held.record.page >= slots.size() ||
+        held.record.page >= pages.pages().size())
+        return false;
+    const PageSlot& slot = slots[held.record.page];
+    if (slot.handle == card::PageHandle{} || slot.size != pages.pages()[held.record.page].size)
+        return false;
+    out = {slot.handle, slot.size, held.record.rect};
+    return true;
+}
+
+void Emitter::note_frame(
+    gw::SpritePages& pages,
+    std::vector<PageSlot>& slots,
+    uint64_t frame_id,
+    const PlacedFrame& placed
+) {
+    if (noting_ == nullptr)
+        return;
+    for (const KeptEmission::PageFrame& frame : noting_->frames)
+        if (frame.pages == &pages && frame.frame_id == frame_id)
+            return;
+    noting_->frames.push_back({&pages, &slots, frame_id, placed});
 }
 
 bool Emitter::place_texture(const Sprite& sprite, bool flat, bool bright, PlacedFrame& out) {
@@ -2800,7 +2964,8 @@ bool Emitter::place_shaded_texture(const Sprite& sprite, bool flat, uint8_t row,
     const uint64_t frame_id = frame_number(&sprite) * variants + first_shade_variant +
                               uint64_t{row} * 2 + (flat ? flat_variant : 0);
     auto& pages = impl_.shade_pages;
-    if (pages.find(frame_id, gw::DrawMode::opaque).status == gw::FrameStatus::not_held) {
+    if (prepared_ == nullptr &&
+        pages.find(frame_id, gw::DrawMode::opaque).status == gw::FrameStatus::not_held) {
         render_texture(sprite, flat, impl_.rendered);
         const auto offset = static_cast<size_t>(row) * OA_PALETTE_COLORS;
         for (auto& index : impl_.rendered.pixels)
@@ -2892,6 +3057,20 @@ bool Emitter::place_body_white(PlacedFrame& out) {
     body_white_checked_ = true;
     auto& pages = page_set(body_page_->set);
     auto& slots = slot_set(body_page_->set);
+    if (prepared_ != nullptr) {
+        const uint64_t frame_id = white_frame_number_mark + body_page_->index;
+        const gw::FrameResult held = pages.peek(frame_id, gw::DrawMode::opaque);
+        if (held.status == gw::FrameStatus::ok && held.record.page != body_page_->index)
+            return false;
+        if (!take_held(held, pages, slots, out)) {
+            // The page may have no room for the white: the emission tells.
+            refused_ = true;
+            return false;
+        }
+        note_frame(pages, slots, frame_id, out);
+        body_white_ = out;
+        return true;
+    }
     const auto result =
         pages.white_frame(white_frame_number_mark + body_page_->index, body_page_->index);
     if (result.status != gw::FrameStatus::ok ||
@@ -2899,6 +3078,7 @@ bool Emitter::place_body_white(PlacedFrame& out) {
         return false;
     const auto& slot = slots[result.record.page];
     out = {slot.handle, slot.size, result.record.rect};
+    note_frame(pages, slots, white_frame_number_mark + body_page_->index, out);
     body_white_ = out;
     return true;
 }
@@ -4345,6 +4525,11 @@ void Emitter::append_batch(
 /// @param sprite the frame
 /// @return true when one of its texels is the image key
 bool Emitter::has_keyed_texels(const Sprite& sprite) {
+    if (prepared_ != nullptr) {
+        const auto known = impl_.keyed_texels.find(&sprite);
+        refused_ = refused_ || known == impl_.keyed_texels.end();
+        return !refused_ && known->second;
+    }
     const auto [found, added] = impl_.keyed_texels.try_emplace(&sprite, false);
     if (added && sprite.data != nullptr) {
         const auto* pixels = static_cast<const uint8_t*>(sprite.data);
@@ -5441,6 +5626,247 @@ void Emitter::emit_polygons(const Canvas& surface) {
         emit_polygon(surface, polygon);
 }
 
+namespace {
+
+/// Tells whether two corners are one, a whole number of map pixels apart.
+[[nodiscard]] bool
+same_corner(const Corner& a, const Corner& b, int32_t shift_x, int32_t shift_y) noexcept {
+    return a.x + shift_x == b.x && a.y + shift_y == b.y && a.u == b.u && a.v == b.v &&
+           a.colour.red == b.colour.red && a.colour.green == b.colour.green &&
+           a.colour.blue == b.colour.blue && a.colour.alpha == b.colour.alpha && a.shade == b.shade;
+}
+
+/// Tells whether two polygons out of the water draw their corners alike.
+/// Their cuts and holes follow from the body's corners and polygons alone.
+[[nodiscard]] bool same_polygon(const Polygon& a, const Polygon& b) noexcept {
+    return a.first_corner == b.first_corner && a.corner_count == b.corner_count &&
+           a.indexed_shading == b.indexed_shading && a.split_rows == b.split_rows &&
+           a.bright == b.bright && a.flat_page == b.flat_page && a.mesh == b.mesh &&
+           a.primitive == b.primitive && a.texture == b.texture && a.clears == b.clears &&
+           a.cut == b.cut && a.piece_count == b.piece_count && a.hole_count == b.hole_count;
+}
+
+} // namespace
+
+bool Emitter::replay_emission(const Canvas& surface, const KeptEmission& kept) {
+    // Every frame is looked up again, which holds it for this frame too.
+    for (const KeptEmission::PageFrame& frame : kept.frames) {
+        const gw::FrameResult found = frame.pages->find(frame.frame_id, gw::DrawMode::opaque);
+        if (found.status != gw::FrameStatus::ok || found.record.page >= frame.slots->size())
+            return false;
+        const PageSlot& slot = (*frame.slots)[found.record.page];
+        const gw::TexelRect& now = found.record.rect;
+        const gw::TexelRect& then = frame.placed.rect;
+        if (slot.handle != frame.placed.page || slot.size != frame.placed.page_size ||
+            now.x != then.x || now.y != then.y || now.width != then.width ||
+            now.height != then.height)
+            return false;
+    }
+    const float shift_x = (surface.origin_x - kept.origin_x) +
+                          static_cast<float>(s_.corners.front().x - kept.anchor_x) * scale_;
+    const float shift_y = (surface.origin_y - kept.origin_y) +
+                          static_cast<float>(s_.corners.front().y - kept.anchor_y) * scale_;
+    const auto base = static_cast<card::Index>(frame_.vertices.size());
+    const size_t first_vertex = frame_.vertices.size();
+    frame_.vertices.insert(frame_.vertices.end(), kept.vertices.begin(), kept.vertices.end());
+    // A body emitted for this frame stands where it was made.
+    if (shift_x != 0.0F || shift_y != 0.0F)
+        for (size_t at = first_vertex; at < frame_.vertices.size(); ++at) {
+            frame_.vertices[at].x += shift_x;
+            frame_.vertices[at].y += shift_y;
+        }
+    const size_t first_index = frame_.indices.size();
+    frame_.indices.resize(first_index + kept.indices.size());
+    for (size_t at = 0; at < kept.indices.size(); ++at)
+        frame_.indices[first_index + at] = base + kept.indices[at];
+    auto first = static_cast<card::Index>(first_index);
+    for (const KeptEmission::Run& run : kept.runs) {
+        append_batch(surface, run.page, card::Blend::alpha, first, run.index_count);
+        first += run.index_count;
+    }
+    counts_.polygons += kept.polygon_count;
+    counts_.culled += kept.culled;
+    counts_.strip_quads += kept.strip_quads;
+    counts_.shade_fallbacks += kept.shade_fallbacks;
+    counts_.widest_twist = std::max(counts_.widest_twist, kept.widest_twist);
+    return true;
+}
+
+bool Emitter::steady_body() const {
+    // Water moves over what stands in it, and an unfinished body's outline
+    // runs up it: those are made each time.
+    return !whole_photo_tile_ && in_.vertex_heights == nullptr && s_.outline_runs.empty() &&
+           !s_.polygons.empty() && !s_.corners.empty() &&
+           std::ranges::none_of(s_.polygons, [](const Polygon& polygon) {
+               return polygon.underwater || polygon.water_geometry;
+           });
+}
+
+bool Emitter::same_pose(const KeptEmission& kept) const {
+    const int32_t shift_x = s_.corners.front().x - kept.anchor_x;
+    const int32_t shift_y = s_.corners.front().y - kept.anchor_y;
+    return kept.held && kept.scale == scale_ && kept.corners.size() == s_.corners.size() &&
+           kept.polygons.size() == s_.polygons.size() &&
+           std::ranges::equal(
+               kept.corners,
+               s_.corners,
+               [shift_x, shift_y](const Corner& a, const Corner& b) {
+                   return same_corner(a, b, shift_x, shift_y);
+               }
+           ) &&
+           std::ranges::equal(kept.polygons, s_.polygons, same_polygon);
+}
+
+bool Emitter::within_budget(const KeptEmission& kept) const noexcept {
+    const auto past = [](size_t vertices, size_t indices) {
+        return vertices >= most_strip_frame_vertices || indices >= most_strip_frame_indices;
+    };
+    return kept.past_strips ? past(frame_.vertices.size(), frame_.indices.size())
+                            : !past(
+                                  frame_.vertices.size() + kept.vertices.size(),
+                                  frame_.indices.size() + kept.indices.size()
+                              );
+}
+
+bool Emitter::record_emission(const Canvas& surface, KeptEmission& kept) {
+    const auto past_strips = [this]() {
+        return frame_.vertices.size() >= most_strip_frame_vertices ||
+               frame_.indices.size() >= most_strip_frame_indices;
+    };
+    // The frames are noted as they are placed, so none is taken from what
+    // an earlier body left placed.
+    row_frames_texture_ = nullptr;
+    row_frames_held_ = 0;
+    const size_t first_vertex = frame_.vertices.size();
+    const size_t first_index = frame_.indices.size();
+    const size_t first_batch = frame_.batches.empty() ? 0 : frame_.batches.size() - 1U;
+    const ModelStageCounts before = counts_;
+    kept.past_strips = past_strips();
+    kept.frames.clear();
+    kept.runs.clear();
+    noting_ = &kept;
+    try {
+        emit_polygons(surface);
+    } catch (...) {
+        noting_ = nullptr;
+        throw;
+    }
+    noting_ = nullptr;
+    if (past_strips() != kept.past_strips)
+        return false;
+    size_t covered = first_index;
+    for (size_t at = first_batch; at < frame_.batches.size(); ++at) {
+        const card::Batch& batch = frame_.batches[at];
+        const size_t begin = std::max<size_t>(batch.first_index, first_index);
+        const size_t end = size_t{batch.first_index} + batch.index_count;
+        if (begin >= end)
+            continue;
+        if (begin != covered)
+            return false;
+        kept.runs.push_back({batch.page, static_cast<uint32_t>(end - begin)});
+        covered = end;
+    }
+    if (covered != frame_.indices.size())
+        return false;
+    kept.vertices.assign(
+        frame_.vertices.begin() + static_cast<std::ptrdiff_t>(first_vertex), frame_.vertices.end()
+    );
+    kept.indices.resize(frame_.indices.size() - first_index);
+    for (size_t at = 0; at < kept.indices.size(); ++at)
+        kept.indices[at] =
+            frame_.indices[first_index + at] - static_cast<card::Index>(first_vertex);
+    kept.scale = scale_;
+    kept.anchor_x = s_.corners.front().x;
+    kept.anchor_y = s_.corners.front().y;
+    kept.origin_x = surface.origin_x;
+    kept.origin_y = surface.origin_y;
+    kept.polygon_count = counts_.polygons - before.polygons;
+    kept.culled = counts_.culled - before.culled;
+    kept.strip_quads = counts_.strip_quads - before.strip_quads;
+    kept.shade_fallbacks = counts_.shade_fallbacks - before.shade_fallbacks;
+    kept.widest_twist = counts_.widest_twist;
+    return true;
+}
+
+void Emitter::emit_prepared(const ModelDraw& drawn, const draw::ModelRef& model) {
+    prepared_->emitted = false;
+    if (impl_.body_lod_enabled || !steady_body())
+        return;
+    // The emission copies a pose that is kept already.
+    if (const auto kept = impl_.kept_emissions.find(model.instance);
+        kept != impl_.kept_emissions.end() && same_pose(kept->second))
+        return;
+    frame_.vertices.clear();
+    frame_.indices.clear();
+    frame_.batches.clear();
+    refused_ = false;
+    body_lod_mesh_ = nullptr;
+    const Canvas canvas = drawn.on_map ? on_map(battlefield()) : battlefield();
+    prepared_->emitted = record_emission(canvas, prepared_->emission) && !refused_;
+}
+
+void Emitter::emit_kept_polygons(const Canvas& surface, const void* key) {
+    if (!steady_body()) {
+        emit_polygons(surface);
+        return;
+    }
+    KeptEmission& kept = impl_.kept_emissions[key];
+    kept.used_frame = impl_.frame;
+    if (same_pose(kept) && within_budget(kept) && replay_emission(surface, kept)) {
+        return;
+    }
+    uint64_t digest = 0xcbf29ce484222325U;
+    const auto mix = [&digest](uint64_t value) {
+        digest = (digest ^ value) * 0x9e3779b97f4a7c15U;
+        digest ^= digest >> 32U;
+    };
+    const int32_t anchor_x = s_.corners.front().x;
+    const int32_t anchor_y = s_.corners.front().y;
+    mix(s_.polygons.size());
+    for (const Corner& corner : s_.corners) {
+        mix(static_cast<uint32_t>(corner.x - anchor_x) |
+            uint64_t{static_cast<uint32_t>(corner.y - anchor_y)} << 32U);
+        mix(std::bit_cast<uint32_t>(corner.shade) |
+            uint64_t{std::bit_cast<uint32_t>(corner.colour.red)} << 32U);
+    }
+    kept.sightings = digest == kept.digest ? kept.sightings + 1U : 1U;
+    kept.digest = digest;
+    const bool keeping = kept.sightings >= kept_emission_sightings;
+    if (kept.held) {
+        impl_.kept_emission_bytes -= std::min(impl_.kept_emission_bytes, kept.bytes());
+        kept.held = false;
+    }
+    if (taken_ != nullptr && taken_->emitted && within_budget(taken_->emission) &&
+        replay_emission(surface, taken_->emission)) {
+        taken_->emitted = false;
+        if (!keeping)
+            return;
+        // The record changes places with the unit's old one, buffers and all.
+        KeptEmission& made = taken_->emission;
+        made.digest = kept.digest;
+        made.used_frame = kept.used_frame;
+        made.sightings = kept.sightings;
+        made.corners.swap(kept.corners);
+        made.polygons.swap(kept.polygons);
+        std::swap(made, kept);
+    } else {
+        if (!keeping) {
+            emit_polygons(surface);
+            return;
+        }
+        if (!record_emission(surface, kept))
+            return;
+    }
+    kept.corners = s_.corners;
+    kept.polygons = s_.polygons;
+    kept.held = true;
+    impl_.kept_emission_bytes += kept.bytes();
+    if (impl_.kept_emission_bytes > most_kept_emission_bytes) {
+        impl_.kept_emissions.clear();
+        impl_.kept_emission_bytes = 0;
+    }
+}
+
 void Emitter::emit_outline(const Canvas& surface) {
     if (s_.outline_runs.empty())
         return;
@@ -5648,7 +6074,7 @@ void Emitter::draw_model(const ModelDraw& drawn) {
     };
     if (!take_prepared(drawn, model, *mesh))
         gather_model(drawn, model, *mesh);
-    emit_polygons(canvas);
+    emit_kept_polygons(canvas, model.instance);
     emit_outline(canvas);
 }
 
@@ -5883,6 +6309,7 @@ PlaneCuts Emitter::depth_plane_cuts() {
 
 bool Emitter::prepare_start(const ModelDraw& drawn, PreparedModelDraw& prepared) {
     prepared.gathered = false;
+    prepared.emitted = false;
     prepared.found = nullptr;
     prepared.order_found = false;
     prepared.draw = nullptr;
@@ -5919,6 +6346,7 @@ void Emitter::gather_prepared(const ModelDraw& drawn) {
     model.unit = prepared.unit;
     const ModelStageCounts before = counts_;
     gather_model(drawn, model, *prepared.mesh);
+    emit_prepared(drawn, model);
     prepared.polygons.swap_with(s_);
     prepared.units = counts_.units - before.units;
     prepared.carried = counts_.carried - before.carried;
@@ -5929,6 +6357,7 @@ void Emitter::gather_prepared(const ModelDraw& drawn) {
 bool Emitter::take_prepared(
     const ModelDraw& drawn, const draw::ModelRef& model, const gw::ModelMesh& mesh
 ) {
+    taken_ = nullptr;
     if (prepared_ != nullptr || in_.draws == nullptr || in_.vertex_heights != nullptr)
         return false;
     const auto& models = in_.draws->models;
@@ -5944,6 +6373,7 @@ bool Emitter::take_prepared(
         prepared.unit != model.unit || prepared.mesh != &mesh)
         return false;
     prepared.gathered = false;
+    taken_ = &prepared;
     // What the emission reads of the gathering, as gather_model leaves it.
     prepared.polygons.swap_with(s_);
     counts_.units += prepared.units;
@@ -6748,11 +7178,20 @@ void ModelStage::close(card::Executor& executor) noexcept {
     impl_->shade_pages.reset_memory_limit();
     impl_->forget_contents();
     impl_->kept_plane_orders.clear();
-    impl_->emission = {};
+    impl_->scratch.emission = {};
 }
 
 void ModelStage::begin_frame() noexcept {
     ++impl_->frame;
+    if (impl_->frame % kept_emission_frames == 0)
+        std::erase_if(impl_->kept_emissions, [this](const auto& entry) {
+            if (entry.second.used_frame + kept_emission_frames > impl_->frame)
+                return false;
+            if (entry.second.held)
+                impl_->kept_emission_bytes -=
+                    std::min(impl_->kept_emission_bytes, entry.second.bytes());
+            return true;
+        });
     pages_.begin_frame();
     bright_pages_.begin_frame();
     impl_->shade_pages.begin_frame();
@@ -6842,7 +7281,6 @@ void ModelStage::prepare_draws(
         oa::base::float_precision::restore_float_control(control);
         ModelStageCounts counts;
         std::string error;
-        card::CardFrame unused;
         for (size_t first = next.fetch_add(prepared_draws_a_run, std::memory_order_relaxed);
              first < jobs.size();
              first = next.fetch_add(prepared_draws_a_run, std::memory_order_relaxed)) {
@@ -6859,7 +7297,7 @@ void ModelStage::prepare_draws(
                         inputs,
                         view,
                         executor,
-                        unused,
+                        impl.thread_scratch[band].frame,
                         &prepared,
                         &impl.thread_scratch[band]
                     );
@@ -6868,6 +7306,7 @@ void ModelStage::prepare_draws(
                     // The draw gathers again as it is emitted, and fails there
                     // as it would have.
                     prepared.gathered = false;
+                    prepared.emitted = false;
                     prepared.found = nullptr;
                     prepared.order_found = false;
                 }
