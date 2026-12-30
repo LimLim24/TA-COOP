@@ -17,7 +17,7 @@ carries it.
 | Release | Patch | What it changes |
 |---|---|---|
 | 3.4.16 | `0001-steam-deck-trackpad-haptics.patch` | The Steam Deck driver accepts `SDL_SendGamepadEffect` with a 65-byte buffer, the report ID byte and the controller's 64-byte feature report, when the report is the trackpad haptic command, and sends it to the controller; any other effect stays unsupported. The game plays its light trackpad ticks this way, and plays the same feels as rumble on an SDL without the change. |
-| 3.4.16 | `0002-gles2-draws-by-indices.patch` | In a browser with WebGL 2, the OpenGL ES 2 renderer sends each vertex of a piece of geometry once, with its indices, and draws it with `glDrawElements`, where it sent a copy of a vertex for every index. The picture and its order do not change, and no other platform does. Large battles send less than half as much to the graphics card. |
+| 3.4.16 | `0002-gles2-draws-by-indices.patch` | In a browser with WebGL 2, the OpenGL ES 2 renderer sends each vertex of a piece of geometry once, with its indices, and draws it with `glDrawElements`, where it sent a copy of a vertex for every index. The picture and its order do not change, and no other platform does. Large battles send less than half as much to the graphics card. Calls that would set what is already set are left out. |
 
 A release with no folder here, such as 3.2.0, the oldest the build
 accepts, is built as SDL published it.

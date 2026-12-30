@@ -4,6 +4,7 @@
 // SDL output textures, viewport sizing and frame presentation.
 #include "mod_install_watch.hpp"
 #include "window_live_size.hpp"
+#include "oa/platform/app_loop.hpp"
 #include "oa/app/frame_coordinates.hpp"
 #include "oa/app/window_surface.hpp"
 #include "oa/app/runtime.hpp"
@@ -1240,7 +1241,16 @@ void Runtime::finish_match_layers(
         throw PresentError("injected present error");
     if (render_fault_due(RenderFaultPoint::float_state))
         std::fesetround(FE_TOWARDZERO);
-    if (!SDL_RenderPresent(sdl_.renderer))
+    // In a browser SDL gives the page a turn inside every present, and the loop
+    // gives it another at the end of its own turn: two waits for the screen in
+    // each frame, which halve the frames a second. The loop's is enough here.
+    // SDL's sleeps wait by the same hint, so it holds for this call alone.
+    if constexpr (oa::platform::loop_returns_between_turns)
+        SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
+    const bool presented = SDL_RenderPresent(sdl_.renderer);
+    if constexpr (oa::platform::loop_returns_between_turns)
+        SDL_ResetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY);
+    if (!presented)
         note_present_refused("SDL_RenderPresent");
     oa::base::float_precision::restore_program_float_control();
     phase_times_.present += elapsed_since(present_start);
