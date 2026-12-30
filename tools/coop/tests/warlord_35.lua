@@ -285,6 +285,7 @@ function commander:build(r,p)
     orders[#orders+1]={r,p.x}
     return true
 end
+function me:each_unit() end
 function me:unit_count_of() return 0 end
 function game.map:passable() return 1 end
 function game.map:reachable() return true end

@@ -94,6 +94,12 @@ What it does:
 - on Hard, keeps every aircraft in the air: between attacks they circle the base.
   It builds repair pads, which hurt aircraft fly to by themselves. Without one a
   badly hurt aircraft lands in the base for a builder to mend;
+- on Hard, walks each new unit out of its factory's front door first. Kbot labs
+  are open at the back too, and a unit that left that way could wedge against a
+  rock while the next one was built behind it;
+- on Hard, holds a factory back while a unit is stuck on its floor, puts no
+  building across a factory's way out, cuts trees there early, and in the end
+  takes down a factory that stays shut for two minutes;
 - on Hard, clears the trees out of the doorway of each factory it orders, cuts a
   builder free that is held up by one, and does not set out for a site that is
   close by but a long way round;
