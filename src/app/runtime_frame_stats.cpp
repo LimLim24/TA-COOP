@@ -588,6 +588,7 @@ FrameStatsNotes Runtime::frame_stats_notes() const {
         notes.model_bytes = models->bridge.pixels.capacity() + models->bridge.baseline.capacity();
         notes.model_budget = models->bridge.byte_budget;
     }
+    notes.card_milliseconds = oa::platform::card_frame_milliseconds();
     notes.units = frame_stats_census_.units;
     notes.units_others = frame_stats_census_.units_others;
     notes.scripted_units = frame_stats_census_.scripted_units;

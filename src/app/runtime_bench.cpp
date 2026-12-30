@@ -23,6 +23,7 @@
 #include "oa/data/enhanced_mode.hpp"
 #include "oa/formats/png.hpp"
 #include "oa/platform/files.hpp"
+#include "oa/platform/app_loop.hpp"
 #include "oa/platform/render_probe.hpp"
 #include "oa/sim/state_hash.hpp"
 #include "oa/ui/console/game_fields.hpp"
@@ -604,6 +605,9 @@ void Runtime::play_bench() {
     point_at_battle();
     const double warmup_end = now() + view.measure_seconds;
     while (match_timing_.tick < view.warmup_ticks) {
+        // A page draws and takes input only between turns, as in play.
+        if constexpr (oa::platform::loop_returns_between_turns)
+            oa::platform::end_loop_turn();
         if (view.require_gameplay && now() >= warmup_end)
             break;
         aim_at_start();
@@ -924,6 +928,8 @@ void Runtime::play_bench() {
     uint32_t seen_tick = first_tick;
     double seen_tick_at = start;
     for (;;) {
+        if constexpr (oa::platform::loop_returns_between_turns)
+            oa::platform::end_loop_turn();
         const double elapsed = now() - start;
         if (elapsed >= view.measure_seconds ||
             (view.measure_frames != 0 && samples.size() >= view.measure_frames) ||

@@ -458,6 +458,9 @@ struct FrameStatsNotes {
     bool units_others{};
     uint32_t scripted_units{}; ///< live units that run a script
     uint32_t script_threads{}; ///< the script threads running in them
+    /// How long the graphics card itself takes over a frame, in milliseconds,
+    /// which the present row notes; 0 where it is not known.
+    double card_milliseconds{};
 };
 
 /// The game mode the "+stats" table names.

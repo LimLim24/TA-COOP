@@ -13,6 +13,11 @@ row with the same texture and blending is still drawn at once. What is
 drawn, and in which order, does not change. Every other platform, and
 WebGL 1, draws as before.
 
+Each of these calls costs a browser about as much as a draw, so two that
+change nothing are left out: pointing the vertex attributes at the vertices
+they already point at, and setting the blending function that is already
+set when blending is only turned off and on again.
+
 The change is written for SDL under SDL's own licence (zlib), the terms of
 the files it changes, and is to be offered upstream.
 
@@ -38,7 +43,15 @@ the files it changes, and is to be offered upstream.
  SDL_PROC(void, glFinish, (void))
 --- a/src/render/opengles2/SDL_render_gles2.c
 +++ b/src/render/opengles2/SDL_render_gles2.c
-@@ -195,6 +195,17 @@
+@@ -157,6 +157,7 @@
+     SDL_Texture *texture;
+     SDL_Texture *target;
+     SDL_BlendMode blend;
++    SDL_BlendMode blend_function; // the last one that blends: it stays set while blending is off
+     bool cliprect_enabled_dirty;
+     bool cliprect_enabled;
+     bool cliprect_dirty;
+@@ -195,6 +196,23 @@
      GLuint vertex_buffers[8];
      size_t vertex_buffer_size[8];
      int current_vertex_buffer;
@@ -53,10 +66,16 @@ the files it changes, and is to be offered upstream.
 +    size_t index_run_first;       // the vertex data's offset the run's indices count from
 +    size_t index_run_end;         // where the run's vertex data ends
 +    size_t index_run_stride;
++
++    // What the vertex attributes point at in the bound buffer, for the queue being run.
++    bool attributes_set;
++    bool attributes_textured;
++    size_t attributes_first;
++    int attributes_stride;
  #endif
  
      GLES2_DrawStateCache drawstate;
-@@ -910,6 +921,124 @@
+@@ -910,6 +928,124 @@
      return true;
  }
  
@@ -181,7 +200,7 @@ the files it changes, and is to be offered upstream.
  static bool GLES2_QueueGeometry(SDL_Renderer *renderer, SDL_RenderCommand *cmd, SDL_Texture *texture,
                                 const float *xy, int xy_stride, const SDL_FColor *color, int color_stride, const float *uv, int uv_stride,
                                 int num_vertices, const void *indices, int num_indices, int size_indices,
-@@ -920,6 +1049,21 @@
+@@ -920,6 +1056,21 @@
      int count = indices ? num_indices : num_vertices;
      const float color_scale = cmd->data.draw.color_scale;
  
@@ -203,8 +222,69 @@ the files it changes, and is to be offered upstream.
      cmd->data.draw.count = count;
      size_indices = indices ? size_indices : 0;
  
-@@ -1447,11 +1591,22 @@
+@@ -1069,7 +1220,19 @@
+         stride = sizeof(SDL_VertexSolid);
+     }
+ 
+-    if (texture) {
++#if USE_VERTEX_BUFFER_OBJECTS
++    // draws in a row often share their first vertex: pointing at it again costs a browser as much as the draw.
++    const bool same_vertices = data->attributes_set && data->attributes_first == cmd->data.draw.first &&
++                               data->attributes_stride == stride && (!texture || data->attributes_textured);
++    data->attributes_set = true;
++    data->attributes_first = cmd->data.draw.first;
++    data->attributes_stride = stride;
++    data->attributes_textured = (texture != NULL);
++#else
++    const bool same_vertices = false;
++#endif
++
++    if (texture && !same_vertices) {
+         uintptr_t base = (uintptr_t)vertices + cmd->data.draw.first; // address of first vertex, or base offset when using VBOs.
+         data->glVertexAttribPointer(GLES2_ATTRIBUTE_TEXCOORD, 2, GL_FLOAT, GL_FALSE, stride, (const GLvoid *)(base + offsetof(SDL_Vertex, tex_coord)));
+     }
+@@ -1093,18 +1256,21 @@
+             data->glDisable(GL_BLEND);
+         } else {
+             data->glEnable(GL_BLEND);
+-            data->glBlendFuncSeparate(GetBlendFunc(SDL_GetBlendModeSrcColorFactor(blend)),
+-                                      GetBlendFunc(SDL_GetBlendModeDstColorFactor(blend)),
+-                                      GetBlendFunc(SDL_GetBlendModeSrcAlphaFactor(blend)),
+-                                      GetBlendFunc(SDL_GetBlendModeDstAlphaFactor(blend)));
+-            data->glBlendEquationSeparate(GetBlendEquation(SDL_GetBlendModeColorOperation(blend)),
+-                                          GetBlendEquation(SDL_GetBlendModeAlphaOperation(blend)));
++            if (blend != data->drawstate.blend_function) {
++                data->glBlendFuncSeparate(GetBlendFunc(SDL_GetBlendModeSrcColorFactor(blend)),
++                                          GetBlendFunc(SDL_GetBlendModeDstColorFactor(blend)),
++                                          GetBlendFunc(SDL_GetBlendModeSrcAlphaFactor(blend)),
++                                          GetBlendFunc(SDL_GetBlendModeDstAlphaFactor(blend)));
++                data->glBlendEquationSeparate(GetBlendEquation(SDL_GetBlendModeColorOperation(blend)),
++                                              GetBlendEquation(SDL_GetBlendModeAlphaOperation(blend)));
++                data->drawstate.blend_function = blend;
++            }
+         }
+         data->drawstate.blend = blend;
+     }
+ 
+     // all drawing commands use this
+-    {
++    if (!same_vertices) {
+         uintptr_t base = (uintptr_t)vertices + cmd->data.draw.first; // address of first vertex, or base offset when using VBOs.
+         data->glVertexAttribPointer(GLES2_ATTRIBUTE_POSITION, 2, GL_FLOAT, GL_FALSE, stride, (const GLvoid *)(base + offsetof(SDL_VertexSolid, position)));
+         data->glVertexAttribPointer(GLES2_ATTRIBUTE_COLOR, 4, GL_FLOAT, GL_TRUE /* Normalized */, stride, (const GLvoid *)(base + offsetof(SDL_VertexSolid, color)));
+@@ -1408,6 +1574,7 @@
+     cache->viewport_dirty = true;
+     cache->texture = NULL;
+     cache->blend = SDL_BLENDMODE_INVALID;
++    cache->blend_function = SDL_BLENDMODE_INVALID;
+     cache->cliprect_enabled_dirty = true;
+     cache->cliprect_dirty = true;
+     cache->texturing_dirty = true;
+@@ -1445,13 +1612,25 @@
+ 
+ #if USE_VERTEX_BUFFER_OBJECTS
      // upload the new VBO data for this set of commands.
++    data->attributes_set = false;
      data->glBindBuffer(GL_ARRAY_BUFFER, vbo);
      if (data->vertex_buffer_size[vboidx] < vertsize) {
 -        data->glBufferData(GL_ARRAY_BUFFER, vertsize, vertices, GL_STREAM_DRAW);
@@ -230,7 +310,7 @@ the files it changes, and is to be offered upstream.
  
      // cycle through a few VBOs so the GL has some time with the data before we replace it.
      data->current_vertex_buffer++;
-@@ -1582,6 +1737,9 @@
+@@ -1582,6 +1761,9 @@
              SDL_RenderCommand *nextcmd = cmd->next;
              size_t count = cmd->data.draw.count;
              int ret;
@@ -240,7 +320,7 @@ the files it changes, and is to be offered upstream.
              while (nextcmd) {
                  const SDL_RenderCommandType nextcmdtype = nextcmd->command;
                  if (nextcmdtype != thiscmdtype) {
-@@ -1592,6 +1750,12 @@
+@@ -1592,6 +1774,12 @@
                             nextcmd->data.draw.texture_address_mode_v != thisaddressmode_v ||
                             nextcmd->data.draw.blend != thisblend) {
                      break; // can't go any further on this draw call, different texture/blendmode copy up next.
@@ -253,7 +333,7 @@ the files it changes, and is to be offered upstream.
                  } else {
                      finalcmd = nextcmd; // we can combine copy operations here. Mark this one as the furthest okay command.
                      count += nextcmd->data.draw.count;
-@@ -1610,6 +1774,11 @@
+@@ -1610,6 +1798,11 @@
                  if (thiscmdtype == SDL_RENDERCMD_DRAW_POINTS) {
                      op = GL_POINTS;
                  }
@@ -265,7 +345,7 @@ the files it changes, and is to be offered upstream.
                  data->glDrawArrays(op, 0, (GLsizei)count);
              }
  
-@@ -1660,12 +1829,18 @@
+@@ -1660,12 +1853,18 @@
          if (data->context) {
  #if USE_VERTEX_BUFFER_OBJECTS
              data->glDeleteBuffers(SDL_arraysize(data->vertex_buffers), data->vertex_buffers);
@@ -284,7 +364,7 @@ the files it changes, and is to be offered upstream.
          SDL_free(data);
      }
  }
-@@ -2399,6 +2574,14 @@
+@@ -2399,6 +2598,14 @@
  #if USE_VERTEX_BUFFER_OBJECTS
      // we keep a few of these and cycle through them, so data can live for a few frames.
      data->glGenBuffers(SDL_arraysize(data->vertex_buffers), data->vertex_buffers);

@@ -887,6 +887,14 @@ FrameStatsTable frame_stats_table(
             );
     }
 
+    if (notes.card_milliseconds > 0) {
+        auto& card = table.rows[at.first_measure + static_cast<std::size_t>(FrameMeasure::present)]
+                         .note.text;
+        std::snprintf(
+            card.data(), card.size(), "card %.1f", std::min(notes.card_milliseconds, 999.9)
+        );
+    }
+
     // The units in the game, and the scripts they run.
     auto& units = table.rows[at.units];
     set_number(units.values[kFrameStatsMeanColumn], notes.units);

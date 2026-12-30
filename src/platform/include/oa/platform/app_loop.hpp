@@ -57,10 +57,19 @@ inline constexpr bool loop_returns_between_turns =
 /// presented and takes its input, and the loop goes on at the page's next
 /// frame. The program's stack is kept while it waits.
 void end_loop_turn();
+
+/// Returns how long the graphics card itself takes over a frame, smoothed
+/// over the last frames, in milliseconds; 0 where the page cannot tell.
+[[nodiscard]] double card_frame_milliseconds();
 #else
 /// Ends one turn of the application loop. A loop that blocks in its own
 /// waits has nothing to give back to the system.
 inline void end_loop_turn() noexcept {
+}
+
+/// Returns 0: only a web page is asked for the card's time.
+[[nodiscard]] inline double card_frame_milliseconds() noexcept {
+    return 0;
 }
 #endif
 
