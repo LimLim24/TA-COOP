@@ -394,7 +394,8 @@ void Runtime::draw_loading_screen() {
             false
         );
         if (noted)
-            lettering.push_back(drawn_words(before, target, kLoadLabelX, bar_y[i], loading_palette_)
+            lettering.push_back(
+                drawn_words(before, target, kLoadLabelX, bar_y[i], loading_palette_)
             );
         const oa::Rect32 chip{
             kLoadChipLeft, bar_y[i], kLoadChipLeft + (percent * 7) / 2, bar_y[i] + kLoadChipHeight

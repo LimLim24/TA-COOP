@@ -24911,7 +24911,7 @@ class Runtime final : public menu::Host,
     /// The key in large_art_ of the art a renderer::quick_art_key names.
     std::unordered_map<uint64_t, uint64_t> large_art_keys_;
     bool build_pictures_read_ = false; ///< read_build_pictures has run
-    std::size_t large_art_bytes_ = 0; ///< the pixels large_art_ holds, in bytes
+    std::size_t large_art_bytes_ = 0;  ///< the pixels large_art_ holds, in bytes
     /// The mark of the drawing large_frame_check_ and large_frame_ were made from.
     std::optional<uint64_t> large_frame_mark_;
     renderer::Surface large_frame_check_; ///< the noted drawing at the menu's own size
@@ -26811,12 +26811,12 @@ class Runtime final : public menu::Host,
     oa::present::SurfaceBuffer loading_background_{}; // Loadgame2bg.pcx
     /// The same picture in red, green and blue; empty without larger pictures.
     std::vector<uint8_t> loading_background_rgb_;
-    oa::present::GafSprites gui_font_{};              // hattfont12.gaf, the GUI context's font
-    oa::present::GafSprites gui_label_font_{};        // hattfont11.gaf, its second font
-    bool gui_fonts_loaded_ = false;                   // ensure_gui_font has run
-    oa::present::GafSprites loading_gui_{};           // commongui.gaf
-    oa::Sprite* loading_lightbar_ = nullptr;          // LIGHTBAR in loading_gui_
-    oa::PaletteBytes loading_palette_{}; // PALETTE.PAL: the display palette while loading
+    oa::present::GafSprites gui_font_{};       // hattfont12.gaf, the GUI context's font
+    oa::present::GafSprites gui_label_font_{}; // hattfont11.gaf, its second font
+    bool gui_fonts_loaded_ = false;            // ensure_gui_font has run
+    oa::present::GafSprites loading_gui_{};    // commongui.gaf
+    oa::Sprite* loading_lightbar_ = nullptr;   // LIGHTBAR in loading_gui_
+    oa::PaletteBytes loading_palette_{};       // PALETTE.PAL: the display palette while loading
     // guipal -> PALETTE.PAL nearest-colour remap (Game UI colour table).
     oa::PaletteMap ui_colors_{};
     bool ui_colors_ready_ = false;

@@ -2590,16 +2590,18 @@ void Runtime::read_build_pictures() {
     if (large_art_scale_ == 0 || build_pictures_read_ || options_.headless_check)
         return;
     build_pictures_read_ = true;
+
     struct Picture {
         uint64_t key = 0;
         std::vector<uint8_t> file;
         std::optional<renderer::LargeArt> art;
     };
+
     std::vector<Picture> pictures;
     try {
-        for (const std::string& name :
-             assets_.list_effective(
-                 renderer::large_art_folder.substr(0, renderer::large_art_folder.size() - 1U), ".png"
+        for (const std::string& name : assets_.list_effective(
+                 renderer::large_art_folder.substr(0, renderer::large_art_folder.size() - 1U),
+                 ".png"
              )) {
             const std::size_t slash = name.find_last_of("/\\");
             const std::string stem =
@@ -3281,6 +3283,7 @@ void Runtime::present_hd_minimap() {
         uint16_t in_a{};  // 0..256
         uint8_t hi{};     // 0 or 34
     };
+
     const auto build_blip_stamp = [](double radius) {
         std::vector<BlipTap> taps;
         const double outer = radius + 1.15;
@@ -3316,52 +3319,47 @@ void Runtime::present_hd_minimap() {
     static const std::vector<BlipTap> kNormalBlipStamp = build_blip_stamp(2.5);
     static const std::vector<BlipTap> kMajorBlipStamp = build_blip_stamp(3.2);
 
-    const auto draw_aa_blip = [&](double cx,
-                                  double cy,
-                                  bool major,
-                                  uint8_t r,
-                                  uint8_t g,
-                                  uint8_t b,
-                                  bool hovered) {
-        const int ix = static_cast<int>(std::floor(cx));
-        const int iy = static_cast<int>(std::floor(cy));
-        const int w_i = static_cast<int>(hd_w);
-        const int h_i = static_cast<int>(hd_h);
-        const auto& stamp = major ? kMajorBlipStamp : kNormalBlipStamp;
-        uint8_t* const rgb = hd_minimap_rgb_.data();
-        for (const BlipTap& tap : stamp) {
-            const int px = ix + tap.dx;
-            const int py = iy + tap.dy;
-            if (static_cast<unsigned>(px) >= static_cast<unsigned>(w_i) ||
-                static_cast<unsigned>(py) >= static_cast<unsigned>(h_i))
-                continue;
-            const std::size_t off =
-                (static_cast<std::size_t>(py) * hd_w + static_cast<std::size_t>(px)) * 3U;
-            uint32_t dr = rgb[off + 0];
-            uint32_t dg = rgb[off + 1];
-            uint32_t db = rgb[off + 2];
-            if (tap.out_a != 0U) {
-                const uint32_t inv = 256U - tap.out_a;
-                dr = (dr * inv + 10U * tap.out_a + 128U) >> 8U;
-                dg = (dg * inv + 13U * tap.out_a + 128U) >> 8U;
-                db = (db * inv + 16U * tap.out_a + 128U) >> 8U;
+    const auto draw_aa_blip =
+        [&](double cx, double cy, bool major, uint8_t r, uint8_t g, uint8_t b, bool hovered) {
+            const int ix = static_cast<int>(std::floor(cx));
+            const int iy = static_cast<int>(std::floor(cy));
+            const int w_i = static_cast<int>(hd_w);
+            const int h_i = static_cast<int>(hd_h);
+            const auto& stamp = major ? kMajorBlipStamp : kNormalBlipStamp;
+            uint8_t* const rgb = hd_minimap_rgb_.data();
+            for (const BlipTap& tap : stamp) {
+                const int px = ix + tap.dx;
+                const int py = iy + tap.dy;
+                if (static_cast<unsigned>(px) >= static_cast<unsigned>(w_i) ||
+                    static_cast<unsigned>(py) >= static_cast<unsigned>(h_i))
+                    continue;
+                const std::size_t off =
+                    (static_cast<std::size_t>(py) * hd_w + static_cast<std::size_t>(px)) * 3U;
+                uint32_t dr = rgb[off + 0];
+                uint32_t dg = rgb[off + 1];
+                uint32_t db = rgb[off + 2];
+                if (tap.out_a != 0U) {
+                    const uint32_t inv = 256U - tap.out_a;
+                    dr = (dr * inv + 10U * tap.out_a + 128U) >> 8U;
+                    dg = (dg * inv + 13U * tap.out_a + 128U) >> 8U;
+                    db = (db * inv + 16U * tap.out_a + 128U) >> 8U;
+                }
+                if (tap.in_a != 0U) {
+                    const uint32_t inv = 256U - tap.in_a;
+                    const uint32_t sr = std::min<uint32_t>(255U, static_cast<uint32_t>(r) + tap.hi);
+                    const uint32_t sg = std::min<uint32_t>(255U, static_cast<uint32_t>(g) + tap.hi);
+                    const uint32_t sb = std::min<uint32_t>(255U, static_cast<uint32_t>(b) + tap.hi);
+                    dr = (dr * inv + sr * tap.in_a + 128U) >> 8U;
+                    dg = (dg * inv + sg * tap.in_a + 128U) >> 8U;
+                    db = (db * inv + sb * tap.in_a + 128U) >> 8U;
+                }
+                rgb[off + 0] = static_cast<uint8_t>(dr);
+                rgb[off + 1] = static_cast<uint8_t>(dg);
+                rgb[off + 2] = static_cast<uint8_t>(db);
             }
-            if (tap.in_a != 0U) {
-                const uint32_t inv = 256U - tap.in_a;
-                const uint32_t sr = std::min<uint32_t>(255U, static_cast<uint32_t>(r) + tap.hi);
-                const uint32_t sg = std::min<uint32_t>(255U, static_cast<uint32_t>(g) + tap.hi);
-                const uint32_t sb = std::min<uint32_t>(255U, static_cast<uint32_t>(b) + tap.hi);
-                dr = (dr * inv + sr * tap.in_a + 128U) >> 8U;
-                dg = (dg * inv + sg * tap.in_a + 128U) >> 8U;
-                db = (db * inv + sb * tap.in_a + 128U) >> 8U;
-            }
-            rgb[off + 0] = static_cast<uint8_t>(dr);
-            rgb[off + 1] = static_cast<uint8_t>(dg);
-            rgb[off + 2] = static_cast<uint8_t>(db);
-        }
-        if (hovered)
-            draw_aa_ring(cx, cy, (major ? 3.2 : 2.5) + 2.6, 255.0, 248.0, 196.0, false, false);
-    };
+            if (hovered)
+                draw_aa_ring(cx, cy, (major ? 3.2 : 2.5) + 2.6, 255.0, 248.0, 196.0, false, false);
+        };
 
     const auto unit_hd_x = [&](const oa::FixedVec3& pos) {
         const double wx =
@@ -3463,15 +3461,17 @@ void Runtime::present_hd_minimap() {
     // 4. Shots over the blips: a bright dot for each, and for a nuclear
     // missile or an interceptor its owner's colour in a light ring.
     if (redraw) {
-        const auto mark = palette_rgb(oa::present::world_renderer::game_ui_color(
-            game, oa::present::world_renderer::ui_color_radar_marks
-        ));
+        const auto mark = palette_rgb(
+            oa::present::world_renderer::game_ui_color(
+                game, oa::present::world_renderer::ui_color_radar_marks
+            )
+        );
         auto draw_shot = [&](const oa::Projectile& shot, bool icon) {
             const double cx = unit_hd_x(shot.position);
             const double cy = unit_hd_y(shot.position);
             if (icon) {
-                const auto ink = shot.owner_index < OA_PLAYER_COUNT ? player_inks[shot.owner_index]
-                                                                    : mark;
+                const auto ink =
+                    shot.owner_index < OA_PLAYER_COUNT ? player_inks[shot.owner_index] : mark;
                 draw_aa_blip(cx, cy, true, ink[0], ink[1], ink[2], false);
                 draw_aa_ring(cx, cy, 5.2, 255.0, 248.0, 196.0, false, false);
                 return;

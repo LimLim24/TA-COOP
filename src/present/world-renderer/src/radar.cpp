@@ -106,6 +106,7 @@ void draw_projectiles(
         ::oa::Surface& target;
         const RadarSprites& sprites;
     } drawing{world, target, sprites};
+
     radar_each_shot(
         world,
         host,
@@ -120,9 +121,7 @@ void draw_projectiles(
             }
             ::oa::present::draw_sprite(
                 &onto,
-                ::oa::present::gaf_frame(
-                    art.weapon_logos, player_color(shown, shot.owner_index)
-                ),
+                ::oa::present::gaf_frame(art.weapon_logos, player_color(shown, shot.owner_index)),
                 x,
                 y
             );

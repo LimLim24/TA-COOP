@@ -516,7 +516,9 @@ void draws_changed_parts() {
     renderer::DrawList another = before;
     another.ops.insert(another.ops.begin() + 2, {lettering(20, 20, 12), lettering(50, 2, 90)});
     another.ops[1] = lettering(6, 4, 210);
-    expect(follows(before, another, {}) < whole_area, "a panel with more on it is no whole drawing");
+    expect(
+        follows(before, another, {}) < whole_area, "a panel with more on it is no whole drawing"
+    );
 
     // The picture under it all, with a few of its pixels another colour.
     renderer::DrawList repainted = another;
