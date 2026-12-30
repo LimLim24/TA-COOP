@@ -717,6 +717,12 @@ local function door_open(record, x, z, tight, probe)
     local ok, result = pcall(function()
         local cx, cz = math.floor(x / 16), math.floor(z / 16)
         local side = tight and 1 or 2
+        -- From where it is built to the door, and the first steps outside.
+        for dz = 0, hard() and 4 or -1 do
+            for dx = -1, 0 do
+                if game.map:passable(unit, cx + dx, cz + dz) == 0 then return false end
+            end
+        end
         for dz = 5, tight and 7 or 12 do
             for dx = -side, side do
                 if game.map:passable(unit, cx + dx, cz + dz) == 0 then return false end
@@ -959,7 +965,7 @@ function more.scan(builder, record, gap)
             local _, _, px, pz = brain.place(record, { x = point.x, z = point.z }, 32, 0)
             px, pz = math.floor(num(px)), math.floor(num(pz))
             if px ~= 0 and (more.packed(record, px, pz) or not on_street(px, pz)) and not covers_metal(record, px, pz) and not in_a_pass(px, pz)
-                and builder:build(record, { x = px, z = pz }, 0) == true then
+                and not more.before_door(record, px, pz) and builder:build(record, { x = px, z = pz }, 0) == true then
                 from.index = index
                 return true, px, pz
             end
@@ -1013,7 +1019,7 @@ local function place(builder, record, x, z, radius, gap, anywhere, compact)
         end
         -- The last tries take any ground at all: a poor factory beats none.
         local desperate = plant and try > 30 and (counts.plant < 2 or metal_floating())
-        local facing = plant and not desperate and 0 or brain.random(4) - 1
+        local facing = plant and (hard() or not desperate) and 0 or brain.random(4) - 1
         local reach = try == 1 and radius or math.max(60, math.floor(radius / 3))
         local _, _, px, pz = brain.place(record, { x = math.floor(tx), z = math.floor(tz) }, reach, facing)
         -- Factories take less elbow room when the roomy tries find nothing.
@@ -1022,7 +1028,9 @@ local function place(builder, record, x, z, radius, gap, anywhere, compact)
             and not near_yard(num(px), num(pz), room) and (anywhere or (plant and try > 10) or more.packed(record, num(px), num(pz)) or not on_street(num(px), num(pz)))
             and not is_bad_site(num(px), num(pz)) and not more.on_lot(record, num(px), num(pz))
             and (is_mex(record) or not more.on_line(record, num(px), num(pz)))
-            and (is_mex(record) or not (covers_metal(record, num(px), num(pz)) or in_a_pass(num(px), num(pz)))) and (not plant or (desperate and (not hard() or counts.plant > 0 or me.tick > 60 * SECOND)) or door_open(record, num(px), num(pz), try > 14, not desperate and probe or nil))
+            and (is_mex(record) or not more.before_door(record, num(px), num(pz)))
+            and (not plant or not hard() or more.doorway_free(num(px), num(pz)))
+            and (is_mex(record) or not (covers_metal(record, num(px), num(pz)) or in_a_pass(num(px), num(pz)))) and (not plant or (desperate and (not hard() or (counts.plant == 0 and me.tick > 60 * SECOND) or (counts.plant > 0 and door_open(record, num(px), num(pz), true, nil)))) or door_open(record, num(px), num(pz), try > 14, not desperate and probe or nil))
             and (not plant or not hard() or try > 14 or more.clear_of_metal(num(px), num(pz)))
             and (not plant or counts.plant > 0 or more.can_walk(builder, num(px), num(pz))) then
             if builder:build(record, { x = px, z = pz }, facing) == true then
@@ -1307,7 +1315,7 @@ function more.in_line(builder, record)
             while line.next < line.n do
                 local fits, px, pz = more.spot_fits(record, line.x + line.next * line.wide, line.z)
                 line.next = line.next + 1
-                if fits and builder:build(record, { x = px, z = pz }, 0) == true then return true, px, pz end
+                if fits and not more.before_door(record, num(px), num(pz)) and builder:build(record, { x = px, z = pz }, 0) == true then return true, px, pz end
             end
         end
     end
@@ -1361,7 +1369,7 @@ function more.site_power(builder, menu, site)
             while line.next < line.n do
                 local fits, px, pz = more.spot_fits(record, line.x + line.next * line.wide, line.z)
                 line.next = line.next + 1
-                if fits and builder:build(record, { x = px, z = pz }, 0) == true then return true end
+                if fits and not more.before_door(record, num(px), num(pz)) and builder:build(record, { x = px, z = pz }, 0) == true then return true end
             end
         end
         line = nil
@@ -1496,7 +1504,8 @@ local function try_better_mine(builder, menu)
         local spot = spots[index]
         local mine = spot.held ~= nil and mines[spot.held] or nil
         if mine ~= nil and alive(mine) and spot.kept_for == nil
-            and field(mine.type, "extractsmetal") < field(menu.mex, "extractsmetal") * 0.7 and spot.metal >= 900 then
+            and field(mine.type, "extractsmetal") < field(menu.mex, "extractsmetal") * 0.7 and spot.metal >= 900
+            and not more.before_door(menu.mex, spot.x, spot.z) then
             local score = spot.metal - math.sqrt(distance2(x, z, spot.x, spot.z)) * 0.4
             if best_score == nil or score > best_score then best, best_score = spot, score end
         end
@@ -1504,6 +1513,21 @@ local function try_better_mine(builder, menu)
     if best == nil or builder:reclaim(mines[best.held]) ~= true then return false end
     best.kept_for = builder.id
     return true
+end
+
+-- Whether a building here would stand across the way out of a factory, one that
+-- stands or one that is going up.
+function more.before_door(record, x, z)
+    if not hard() then return false end
+    local wide, deep = field(record, "footprintx") * 8, field(record, "footprintz") * 8
+    local function across(plant)
+        if not alive(plant) or plant.type == nil or not is_plant(plant.type) or air_plants[plant.id] ~= nil then return false end
+        local px, pz = at(plant)
+        return math.abs(x - px) < 40 + wide and z > pz and z - deep < pz + 160
+    end
+    for _, plant in pairs(plants) do if across(plant) then return true end end
+    for _, plant in ipairs(more.rising or {}) do if across(plant) then return true end end
+    return false
 end
 
 -- Metal is rare: the store is empty and there is nothing left to mine at home.
@@ -1618,14 +1642,119 @@ local function try_store(builder, menu)
     return true
 end
 
+-- A new unit that stands on its factory's floor for a quarter of a minute cannot
+-- get out, whatever the stores say.
+more.floor = {}
+function more.shut_in(id, plant)
+    if not hard() then return false end
+    local px, pz = at(plant)
+    local found, who, back
+    me:each_unit(function(unit)
+        local record = unit.type
+        if (found == nil or not back) and unit.id ~= id and unit.finished ~= false and record ~= nil and record.canmove == true
+            and record.canfly ~= true and not structure(record) and not record.commander then
+            local x, z = at(unit)
+            if math.abs(x - px) < 40 and math.abs(z - pz) < 48 then found, who, back = unit.id, unit, z < pz - 12 end
+        end
+    end)
+    local held = more.floor[id]
+    if found == nil then more.floor[id] = nil return false end
+    if held == nil or held.unit ~= found then more.floor[id] = { unit = found, tick = me.tick, back = back } return false end
+    held.back = back
+    if more.leaving[found] == nil and me.tick > held.tick then
+        more.leaving[found] = { unit = who, x = math.floor(px), z = math.floor(pz), after = 0, till = me.tick + 20 * SECOND }
+    end
+    if DEBUG and me.tick - held.tick >= 15 * SECOND and me.tick % (30 * SECOND) < STEP then
+        local parts = {}
+        for dz = 32, 160, 32 do
+            local row = ""
+            for dx = -48, 48, 16 do
+                local x, z = px + dx, pz + dz
+                local mark = more.passable(math.floor(x / 16), math.floor(z / 16)) == 0 and "#" or (more.tree_near(x, z) and "t" or ".")
+                me:each_unit(function(unit)
+                    if unit.type ~= nil and unit.id ~= id then
+                        local ux, uz = at(unit)
+                        local r = structure(unit.type) and field(unit.type, "footprintx") * 8 or 10
+                        if math.abs(ux - x) < r and math.abs(uz - z) < r then mark = structure(unit.type) and "B" or "u" end
+                    end
+                end)
+                row = row .. mark
+            end
+            parts[#parts + 1] = row
+        end
+        local name, order = "?", "?"
+        me:each_unit(function(unit) if unit.id == found then name = more.name(unit.type) order = tostring((unit:head_order())) end end)
+        print("FLOOR " .. more.name(plant.type) .. " holds " .. name .. " " .. order .. " for " .. math.floor((me.tick - held.tick) / 30) .. " | " .. table.concat(parts, " "))
+    end
+    return me.tick - held.tick >= 15 * SECOND
+end
+
+-- The nearest one that can cut trees, the commander or a builder.
+function more.hand_near(px, pz)
+    local hand, hand_d
+    local function ask(unit)
+        if not alive(unit) or unit.type.canfly == true or unit.type.canreclamate ~= true then return end
+        local x, z = at(unit)
+        local d = distance2(x, z, px, pz)
+        if d > 60 * 60 and d < 1500 * 1500 and (hand == nil or d < hand_d) then hand, hand_d = unit, d end
+    end
+    ask(commander)
+    for _, unit in pairs(builders) do ask(unit) end
+    return hand
+end
+
+-- A tree in a doorway is cut before anything is stuck behind it.
+more.doors = {}
+function more.mind_door(id, plant)
+    if not hard() or me.tick < 300 * SECOND or me.tick < (more.doors[id] or 0) then return end
+    more.door_tries = more.door_tries or {}
+    local tries = more.door_tries[id] or 0
+    more.doors[id] = me.tick + (tries >= 3 and 300 or 30) * SECOND
+    local px, pz = at(plant)
+    for dz = 56, 136, 16 do
+        for dx = -24, 24, 16 do
+            if more.tree_near(px + dx, pz + dz) then
+                local hand = more.hand_near(px, pz)
+                if hand ~= nil and more.clear_trees(hand, px - 32, pz + 48, px + 32, pz + 144, 12) > 0 then
+                    busy_until[hand.id] = me.tick + 12 * SECOND
+                    more.door_tries[id] = tries + 1
+                    if DEBUG then print("keeps a doorway clear") end
+                end
+                return
+            end
+        end
+    end
+end
+
 local function mind_plants()
     if me.tick % (5 * SECOND) >= STEP then return end
     local plenty = num(me.metal) > num(me.metal_storage) * 0.4 and num(me.energy) > num(me.energy_storage) * 0.25
     for id, plant in pairs(plants) do
-        if alive(plant) and plenty and air_plants[id] == nil then
+        if alive(plant) and air_plants[id] == nil then more.mind_door(id, plant) end
+        if alive(plant) and air_plants[id] == nil and (more.shut_in(id, plant)
+            -- A dear unit takes minutes.
+            or (plenty and (not hard() or (more.basic[more.name(plant.type)] ~= nil)))) then
             stalled[id] = (stalled[id] or 0) + 5
             if stalled[id] % 40 == 0 then
-                if hard() and alive(commander) then more.clear_door(commander, at(plant)) end
+                if hard() then
+                    local px, pz = at(plant)
+                    local hand = more.hand_near(px, pz)
+                    -- What we built there ourselves comes down first.
+                    local block = more.in_doorway(px, pz)
+                    local floor = more.floor[id]
+                    if hand ~= nil and floor ~= nil and me.tick - floor.tick > 120 * SECOND
+                        and more.basic[more.name(plant.type)] ~= nil and counts.plant > 1 then
+                        -- No way out at all: the metal back, and another elsewhere.
+                        bad_sites[#bad_sites + 1] = { x = px, z = pz, till = me.tick + 1200 * SECOND }
+                        block = plant
+                        if DEBUG then print("scraps a shut factory") end
+                    end
+                    if hand ~= nil and block ~= nil and (block == plant or field(block.type, "buildcostmetal") <= 800) and hand:reclaim(block) == true then
+                        busy_until[hand.id] = me.tick + (block == plant and 75 or 25) * SECOND
+                        helping[hand.id] = nil
+                        if DEBUG then print("takes down " .. more.name(block.type) .. " in a doorway") end
+                    elseif hand ~= nil then more.clear_door(hand, px, pz) end
+                end
                 -- Everybody off the floor and out of the doorway.
                 no_guard[id] = me.tick + 40 * SECOND
                 local px, pz = at(plant)
@@ -1704,6 +1833,24 @@ function more.go_on_searching()
     end
 end
 
+-- Whether nothing of ours stands, or is about to, before a door at this place.
+function more.in_doorway(x, z)
+    local found
+    me:each_unit(function(unit)
+        local record = unit.type
+        if found == nil and record ~= nil and structure(record) and not is_plant(record) then
+            local ux, uz = at(unit)
+            local half = field(record, "footprintx") * 8
+            if math.abs(ux - x) < 40 + half and uz > z + 40 and uz < z + 176 then found = unit end
+        end
+    end)
+    return found
+end
+
+function more.doorway_free(x, z)
+    return more.in_doorway(x, z) == nil
+end
+
 -- The nearest of the places found that is still free.
 function more.use_search(builder, record)
     local search = more.search
@@ -1719,7 +1866,9 @@ function more.use_search(builder, record)
     end)
     for index = 1, math.min(#list, 12) do
         local _, _, px, pz = brain.place(record, { x = list[index].x, z = list[index].z }, 32, 0)
+        -- Much may have been built since it was found: the way out is looked at again.
         if px ~= nil and not near_yard(num(px), num(pz), 215) and not covers_metal(record, num(px), num(pz))
+            and more.doorway_free(num(px), num(pz)) and door_open(record, num(px), num(pz), true, search.probe)
             and builder:build(record, { x = px, z = pz }, 0) == true then
             more.search = nil
             return true, num(px), num(pz)
@@ -2399,6 +2548,7 @@ local function look_at_rising()
     if me.tick - rising_at < 2 * SECOND then return end
     rising_at = me.tick
     rising = {}
+    more.rising = rising
     me:each_unit(function(unit)
         if unit.finished == false and unit.type ~= nil and structure(unit.type) then
             rising[#rising + 1] = unit
@@ -2763,7 +2913,7 @@ function more.place_big(builder, record)
         local lot = more.lots[index]
         if not lot.used then
             local _, _, px, pz = brain.place(record, { x = lot.x, z = lot.z }, 48, 0)
-            if px ~= nil and builder:build(record, { x = px, z = pz }, 0) == true then
+            if px ~= nil and not more.before_door(record, num(px), num(pz)) and builder:build(record, { x = px, z = pz }, 0) == true then
                 lot.used = true
                 if DEBUG then print("lot taken by " .. more.name(record)) end
                 return true
@@ -3235,6 +3385,10 @@ end
 
 local function produce(plant)
     if not free(plant) then return end
+    -- Somebody still stands on the floor, behind where the next one is built:
+    -- that one would shut him in. He walks out first.
+    local held = hard() and more.floor[plant.id]
+    if held and me.tick - held.tick >= (held.back and 5 or 15) * SECOND then return end
     local menu = plant_menu(plant.type)
     if hard() and more.name(plant.type) == "CORGANT" then
         more.gantry = plant
@@ -4149,6 +4303,7 @@ local function step()
     drop_stale_yards()
     mind_makers()
     mind_plants()
+    more.mind_leaving()
     mind_guns()
     review_army()
     mind_guards()
@@ -4210,6 +4365,41 @@ local function spot_at(x, z)
         if math.abs(spots[index].x - x) < 40 and math.abs(spots[index].z - z) < 40 then return spots[index] end
     end
     return nil
+end
+
+-- A factory's front door is its south side. The kbot labs and some of the
+-- advanced factories are open at the back too, and a unit sent straight to the
+-- front leaves that way: into a rock or a wall behind the factory, with the next
+-- one already being built in front of it. Every new unit walks out of the front
+-- door first, and only then gets on with its orders.
+more.leaving = {}
+function more.step_out(unit, maker)
+    if not hard() or not alive(maker) or maker.type == nil or not is_plant(maker.type) or unit.type.canfly == true then return end
+    local px, pz = at(maker)
+    local x, z = at(unit)
+    if math.abs(x - px) > 48 or math.abs(z - pz) > 56 then return end
+    more.leaving[unit.id] = { unit = unit, x = math.floor(px), z = math.floor(pz), after = 0, till = me.tick + 20 * SECOND }
+    more.mind_leaving()
+end
+
+function more.mind_leaving()
+    for id, going in pairs(more.leaving) do
+        local unit = going.unit
+        if not alive(unit) then more.leaving[id] = nil
+        else
+            local x, z = at(unit)
+            if z > going.z + 80 or math.abs(x - going.x) > 80 or me.tick > going.till then
+                more.leaving[id] = nil
+                if guards[id] ~= nil then patrol(unit)
+                elseif reserve[id] ~= nil or army[id] ~= nil then more.muster(unit)
+                elseif builders[id] ~= nil then busy_until[id] = nil end
+            elseif me.tick >= going.after then
+                going.after = me.tick + 3 * SECOND
+                unit:move({ x = going.x, z = going.z + 136 })
+                if builders[id] ~= nil then busy_until[id] = me.tick + 5 * SECOND end
+            end
+        end
+    end
 end
 
 function hooks.onUnitFinished(unit, maker)
@@ -4312,6 +4502,7 @@ function hooks.onUnitFinished(unit, maker)
             unit:move({ x = math.floor(x + dx / far * 220), z = math.floor(z + dz / far * 220) })
             busy_until[id] = me.tick + 5 * SECOND
         end
+        more.step_out(unit, maker)
     elseif is_combat(record) then
         if DEBUG and more.name(record) == "CORKROG" then print("krogoth ready") end
         kinds[id], roles[id] = "combat", role_of(record)
@@ -4323,6 +4514,7 @@ function hooks.onUnitFinished(unit, maker)
         end
         if guards[id] ~= nil then patrol(unit)
         else more.muster(unit) end
+        more.step_out(unit, maker)
     elseif not air_war and record.canfly == true and record.canattack == true and role_of(record) ~= nil then
         kinds[id], roles[id] = "plane", role_of(record)
         planes[id] = unit

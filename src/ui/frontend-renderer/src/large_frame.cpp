@@ -409,6 +409,31 @@ uint64_t art_key(const DrawOp& op) noexcept {
     return mix(hash, op.pixels.data(), op.pixels.size());
 }
 
+uint64_t quick_art_key(const DrawOp& op) noexcept {
+    // Eight bytes at a time, in four lanes the processor works side by side.
+    constexpr uint64_t odd = 0x9e3779b97f4a7c15U;
+    std::array<uint64_t, 4> lanes{1, 2, 3, 4};
+    const uint8_t* at = op.pixels.data();
+    std::size_t left = op.pixels.size();
+    for (; left >= sizeof lanes; left -= sizeof lanes, at += sizeof lanes) {
+        std::array<uint64_t, 4> words{};
+        std::memcpy(words.data(), at, sizeof words);
+        for (std::size_t lane = 0; lane < lanes.size(); ++lane) {
+            lanes[lane] = (lanes[lane] ^ words[lane]) * odd;
+            lanes[lane] ^= lanes[lane] >> 32U;
+        }
+    }
+    uint64_t hash = mix(fnv_start, at, left);
+    for (const uint64_t lane : lanes) {
+        hash = (hash ^ lane) * odd;
+        hash ^= hash >> 32U;
+    }
+    const uint8_t kind = op.kind == DrawKind::picture ? 1 : 2;
+    hash = mix(hash, &kind, 1);
+    hash = mix(hash, op.width);
+    return mix(hash, op.height);
+}
+
 std::string art_file(uint64_t key) {
     static constexpr char digits[] = "0123456789abcdef";
     std::string name(large_art_folder);
@@ -483,11 +508,11 @@ std::optional<LargeArt> read_large_art(std::span<const uint8_t> file) {
     return art;
 }
 
-std::vector<DrawPart> changed_parts(const DrawList& before, const DrawList& after) {
+std::vector<DrawPart>
+changed_parts(const DrawList& before, const DrawList& after, const LargeArtSource& art) {
     // Past this many parts one that holds them all costs less than each alone.
     constexpr std::size_t most_parts = 16;
-    if (before.width != after.width || before.height != after.height ||
-        before.ops.size() != after.ops.size())
+    if (before.width != after.width || before.height != after.height)
         return {{0, 0, after.width, after.height}};
     const Inside frame{0, 0, after.width, after.height};
     std::vector<Inside> parts;
@@ -511,16 +536,73 @@ std::vector<DrawPart> changed_parts(const DrawList& before, const DrawList& afte
         }
         parts.push_back(place);
     };
-    for (std::size_t at = 0; at < after.ops.size(); ++at) {
-        const DrawOp& old = before.ops[at];
-        const DrawOp& now = after.ops[at];
-        if (old.kind == now.kind && old.x == now.x && old.y == now.y && old.width == now.width &&
-            old.height == now.height && old.colour == now.colour && old.pixels == now.pixels)
-            continue;
-        for (const DrawOp* op : {&old, &now})
-            if (const Inside place = inside(op->x, op->y, op->width, op->height, frame);
+    const auto same = [](const DrawOp& old, const DrawOp& now) {
+        return old.kind == now.kind && old.x == now.x && old.y == now.y && old.width == now.width &&
+               old.height == now.height && old.colour == now.colour && old.pixels == now.pixels;
+    };
+    // Adds where two pictures in one place differ. False, with nothing
+    // added, for ops that are not two such pictures of one larger picture.
+    const auto add_difference = [&](const DrawOp& old, const DrawOp& now) {
+        if (!art || old.kind != DrawKind::picture || now.kind != DrawKind::picture ||
+            old.x != now.x || old.y != now.y || old.width != now.width ||
+            old.height != now.height || !whole(old) || !whole(now) || art(old) != art(now))
+            return false;
+        const std::size_t stride = static_cast<std::size_t>(now.width) * 3U;
+        uint32_t left = now.width;
+        uint32_t right = 0;
+        uint32_t top = now.height;
+        uint32_t bottom = 0;
+        for (uint32_t row = 0; row < now.height; ++row) {
+            const uint8_t* was = old.pixels.data() + row * stride;
+            const uint8_t* is = now.pixels.data() + row * stride;
+            if (std::memcmp(was, is, stride) == 0)
+                continue;
+            const auto alike = [&](uint32_t column) {
+                return std::memcmp(was + column * 3U, is + column * 3U, 3) == 0;
+            };
+            top = std::min(top, row);
+            bottom = row + 1U;
+            uint32_t first = 0;
+            while (first < left && alike(first))
+                ++first;
+            left = first;
+            uint32_t end = now.width;
+            while (end > right && alike(end - 1U))
+                --end;
+            right = end;
+        }
+        if (left < right)
+            if (const Inside place = inside(
+                    int64_t{now.x} + left, int64_t{now.y} + top, right - left, bottom - top, frame
+                );
                 !place.empty())
                 add(place);
+        return true;
+    };
+    // A panel with more buttons than the one before it moves every op after
+    // them along, so what the lists end with alike is paired from the ends.
+    const std::size_t common = std::min(before.ops.size(), after.ops.size());
+    std::size_t first = 0;
+    while (first < common && (same(before.ops[first], after.ops[first]) ||
+                              add_difference(before.ops[first], after.ops[first])))
+        ++first;
+    std::size_t before_end = before.ops.size();
+    std::size_t after_end = after.ops.size();
+    while (before_end > first && after_end > first &&
+           same(before.ops[before_end - 1U], after.ops[after_end - 1U])) {
+        --before_end;
+        --after_end;
+    }
+    for (std::size_t at = first; at < std::max(before_end, after_end); ++at) {
+        const DrawOp* old = at < before_end ? &before.ops[at] : nullptr;
+        const DrawOp* now = at < after_end ? &after.ops[at] : nullptr;
+        if (old != nullptr && now != nullptr && same(*old, *now))
+            continue;
+        for (const DrawOp* op : {old, now})
+            if (op != nullptr)
+                if (const Inside place = inside(op->x, op->y, op->width, op->height, frame);
+                    !place.empty())
+                    add(place);
     }
     if (parts.size() > most_parts) {
         Inside all = parts.front();

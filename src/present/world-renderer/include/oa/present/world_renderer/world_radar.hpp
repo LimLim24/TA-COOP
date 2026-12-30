@@ -216,6 +216,21 @@ struct RadarContactHost {
     bool allied_units_shown = false;
 };
 
+/// Visits each projectile the viewpoint player's radar shows, in the order
+/// the radar image draws them.
+///
+/// @param world the match
+/// @param host what the viewer sees and which shots stay off the radar
+/// @param visit called for each shot; `icon` is true for one that shows its
+///     owner's icon, a nuclear missile or an interceptor, and false for a dot
+/// @param user passed to visit
+void radar_each_shot(
+    const World& world,
+    const RadarContactHost& host,
+    void (*visit)(void* user, const Projectile& shot, bool icon),
+    void* user
+) noexcept;
+
 /// Composes the final radar image.
 ///
 /// Copies the mapped image into the final image, then draws every shown unit's

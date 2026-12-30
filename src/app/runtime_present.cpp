@@ -32,6 +32,7 @@
 #include <array>
 #include <chrono>
 #include <cfenv>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1837,7 +1838,9 @@ void Runtime::present_front_end() {
 void Runtime::find_large_art() {
     release_large_frame_texture();
     large_art_.clear();
+    large_art_keys_.clear();
     large_art_bytes_ = 0;
+    build_pictures_read_ = false;
     large_art_scale_ = 0;
     large_frame_mark_.reset();
     hud_large_drawing_ = {};
@@ -2447,37 +2450,104 @@ bool Runtime::large_frame_wanted() const noexcept {
            gamma_identity_ && sdl_.renderer != nullptr;
 }
 
-const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
-    // The most bytes of larger pictures kept read. Past it they are all
-    // dropped, and read again as they are drawn.
-    constexpr std::size_t most_kept_bytes = std::size_t{96} * 1024 * 1024;
-    const uint64_t key = renderer::art_key(op);
-    if (const auto kept = large_art_.find(key); kept != large_art_.end())
-        return kept->second ? &*kept->second : nullptr;
-    std::optional<renderer::LargeArt> art;
-    try {
-        if (const auto file = assets_.read_if_present(renderer::art_file(key)))
-            art = renderer::read_large_art(file->bytes);
-    } catch (const std::exception&) {
-        // A picture that cannot be read is a picture the game does not hold.
-        art.reset();
-    }
-    if (art && large_art_scale_ == 2)
-        smooth_button_face(*art);
-    if (art && large_art_scale_ == 2 && op.kind == renderer::DrawKind::sprite &&
-        art->channels == 4 && art->width >= 96 && art->width <= 256 &&
+namespace {
+
+/// Reckons the key of the plate remaster_hud_bezel draws for a picture: of
+/// the picture it takes only its top bar's lettering, so the panels of every
+/// unit of a side share one plate.
+[[nodiscard]] uint64_t
+hud_plate_key(const renderer::DrawOp& op, const oa::ui::display_layout::Rect& panel) {
+    // The top bar's 32 rows, and the one the last of them is blended with.
+    constexpr std::size_t bar_rows = 33;
+    renderer::DrawOp bar;
+    bar.kind = renderer::DrawKind::picture;
+    bar.width = op.width;
+    bar.height = op.height;
+    const std::size_t bytes = std::min(op.pixels.size(), std::size_t{op.width} * bar_rows * 3U);
+    bar.pixels.assign(op.pixels.begin(), op.pixels.begin() + static_cast<std::ptrdiff_t>(bytes));
+    for (const int32_t value : {panel.x, panel.y, panel.width, panel.height})
+        for (int shift = 0; shift < 32; shift += 8)
+            bar.pixels.push_back(static_cast<uint8_t>(static_cast<uint32_t>(value) >> shift));
+    return renderer::quick_art_key(bar);
+}
+
+/// Reads a larger picture and finishes it as the game's screens show it.
+///
+/// @param file the PNG file
+/// @param scale how many times larger the game's larger pictures are
+/// @param sprite true for a sprite's picture
+/// @return the picture, or nullopt for a file that is no such picture
+[[nodiscard]] std::optional<renderer::LargeArt>
+finished_large_art(std::span<const uint8_t> file, uint32_t scale, bool sprite) {
+    auto art = renderer::read_large_art(file);
+    if (!art || scale != 2)
+        return art;
+    smooth_button_face(*art);
+    if (sprite && art->channels == 4 && art->width >= 96 && art->width <= 256 &&
         (art->height == 36 || art->height == 42 || art->height == 60 || art->height == 62)) {
         for (uint32_t y = 0; y < art->height; ++y)
             for (uint32_t x = 0; x < art->width; ++x)
                 match_finish::steel(art->pixels.data() + (y * art->width + x) * 4U, x, y);
     }
+    return art;
+}
+
+/// Tells whether a PNG file's header names a build picture's size, larger.
+[[nodiscard]] bool build_picture_size(std::span<const uint8_t> file) {
+    if (file.size() < 24)
+        return false;
+    const auto side = [&file](std::size_t at) {
+        return uint32_t{file[at]} << 24U | uint32_t{file[at + 1]} << 16U |
+               uint32_t{file[at + 2]} << 8U | uint32_t{file[at + 3]};
+    };
+    // 64 by 64, give or take the odd one drawn two pixels off, at 2 to 4 times.
+    const uint32_t width = side(16);
+    const uint32_t height = side(20);
+    return width >= 120 && width <= 264 && height >= 120 && height <= 264;
+}
+
+} // namespace
+
+const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
+    const bool match_plate =
+        screen_ == Screen::match && op.kind == renderer::DrawKind::picture && large_art_scale_ >= 2;
+    const auto panel = match_plate ? preferences_panel_rows() : oa::ui::display_layout::Rect{};
+    // A match's plate is drawn round the open Options page, so that names it too.
+    const uint64_t quick =
+        renderer::quick_art_key(op) ^ (match_plate ? hud_plate_key(op, panel) : 0U);
+    const auto kept_as = [&](uint64_t key) -> const std::optional<renderer::LargeArt>* {
+        const auto kept = large_art_.find(key);
+        if (kept == large_art_.end())
+            return nullptr;
+        large_art_keys_.insert_or_assign(quick, key);
+        return &kept->second;
+    };
+    if (const auto known = large_art_keys_.find(quick); known != large_art_keys_.end())
+        if (const auto* kept = kept_as(known->second))
+            return *kept ? &**kept : nullptr;
+    uint64_t key = renderer::art_key(op);
+    if (!match_plate)
+        if (const auto* kept = kept_as(key))
+            return *kept ? &**kept : nullptr;
+    std::optional<renderer::LargeArt> art;
+    try {
+        if (const auto file = assets_.read_if_present(renderer::art_file(key)))
+            art = finished_large_art(
+                file->bytes, large_art_scale_, op.kind == renderer::DrawKind::sprite
+            );
+    } catch (const std::exception&) {
+        // A picture that cannot be read is a picture the game does not hold.
+        art.reset();
+    }
+    if (!art && match_plate) {
+        key = hud_plate_key(op, panel);
+        if (const auto* kept = kept_as(key))
+            return *kept ? &**kept : nullptr;
+    }
     if (!art && large_art_scale_ >= 2) {
-        if (screen_ == Screen::match && op.kind == renderer::DrawKind::picture)
+        if (match_plate)
             art = remaster_hud_bezel(
-                op,
-                large_art_scale_,
-                hud_bezel_art_ ? &*hud_bezel_art_ : nullptr,
-                preferences_panel_rows()
+                op, large_art_scale_, hud_bezel_art_ ? &*hud_bezel_art_ : nullptr, panel
             );
         else if (op.kind == renderer::DrawKind::text)
             art = remaster_menu_text(op, large_art_scale_);
@@ -2486,14 +2556,86 @@ const renderer::LargeArt* Runtime::large_art_of(const renderer::DrawOp& op) {
         if (!art && op.kind != renderer::DrawKind::text)
             art = remaster_unit_portrait(op, large_art_scale_);
     }
-    const std::size_t bytes = art ? art->pixels.size() : 0;
-    if (large_art_bytes_ + bytes > most_kept_bytes) {
+    large_art_bytes_ += art ? art->pixels.size() : 0;
+    large_art_.insert_or_assign(key, std::move(art));
+    const auto* kept = kept_as(key);
+    return *kept ? &**kept : nullptr;
+}
+
+void Runtime::trim_large_art() {
+    // The most bytes of larger pictures kept read. The build pictures are
+    // about 55 MB of them. Past it the screens' own, which are few and
+    // large, are dropped and read again as they are drawn; the small ones
+    // go only when they are too many by themselves.
+    constexpr std::size_t most_kept_bytes = std::size_t{192} * 1024 * 1024;
+    constexpr std::size_t large_picture_bytes = std::size_t{1024} * 1024;
+    if (large_art_bytes_ <= most_kept_bytes)
+        return;
+    std::erase_if(large_art_, [this](const auto& entry) {
+        const std::size_t bytes = entry.second ? entry.second->pixels.size() : 0;
+        if (bytes < large_picture_bytes)
+            return false;
+        large_art_bytes_ -= bytes;
+        return true;
+    });
+    if (large_art_bytes_ > most_kept_bytes) {
         large_art_.clear();
         large_art_bytes_ = 0;
+        build_pictures_read_ = false;
     }
-    large_art_bytes_ += bytes;
-    const auto placed = large_art_.emplace(key, std::move(art)).first;
-    return placed->second ? &*placed->second : nullptr;
+    large_art_keys_.clear();
+}
+
+void Runtime::read_build_pictures() {
+    if (large_art_scale_ == 0 || build_pictures_read_ || options_.headless_check)
+        return;
+    build_pictures_read_ = true;
+
+    struct Picture {
+        uint64_t key = 0;
+        std::vector<uint8_t> file;
+        std::optional<renderer::LargeArt> art;
+    };
+
+    std::vector<Picture> pictures;
+    try {
+        for (const std::string& name : assets_.list_effective(
+                 renderer::large_art_folder.substr(0, renderer::large_art_folder.size() - 1U),
+                 ".png"
+             )) {
+            const std::size_t slash = name.find_last_of("/\\");
+            const std::string stem =
+                name.substr(slash == std::string::npos ? 0 : slash + 1, name.size());
+            Picture picture;
+            const char* const digits = stem.data();
+            const auto read = std::from_chars(digits, digits + stem.size(), picture.key, 16);
+            if (read.ec != std::errc{} || read.ptr != digits + 16 ||
+                large_art_.contains(picture.key))
+                continue;
+            auto file = assets_.read_if_present(name);
+            if (!file || !build_picture_size(file->bytes))
+                continue;
+            picture.file = std::move(file->bytes);
+            pictures.push_back(std::move(picture));
+        }
+    } catch (const std::exception&) {
+        // What is left is read as it is drawn.
+    }
+    oa::platform::job_pool::run_bands(
+        draw_pool_.get(), static_cast<uint32_t>(pictures.size()), [&](uint32_t at) {
+            try {
+                pictures[at].art = finished_large_art(pictures[at].file, large_art_scale_, true);
+            } catch (const std::exception&) {
+                pictures[at].art.reset();
+            }
+        }
+    );
+    for (Picture& picture : pictures) {
+        if (!picture.art)
+            continue;
+        large_art_bytes_ += picture.art->pixels.size();
+        large_art_.insert_or_assign(picture.key, std::move(picture.art));
+    }
 }
 
 void Runtime::present_hud_large_frame() {
@@ -2507,9 +2649,10 @@ void Runtime::present_hud_large_frame() {
     // Only the parts of the HUD drawn otherwise than before are drawn larger
     // again: a resource's number changes many times a second, and the panels
     // round it seldom.
+    trim_large_art();
     const auto larger_art = [this](const renderer::DrawOp& op) { return large_art_of(op); };
     const std::vector<renderer::DrawPart> changed =
-        renderer::changed_parts(hud_large_drawing_, hud_drawing_);
+        renderer::changed_parts(hud_large_drawing_, hud_drawing_, larger_art);
     if (!changed.empty()) {
         if (hud_large_frame_.width != hud_drawing_.width * large_art_scale_ ||
             hud_large_frame_.height != hud_drawing_.height * large_art_scale_ ||
@@ -2543,8 +2686,11 @@ void Runtime::present_hud_large_frame() {
          static_cast<int>(texture_w) != width || static_cast<int>(texture_h) != height))
         release_hud_large_texture();
     if (hud_large_texture_ == nullptr) {
+        // Static, not streaming: SDL's OpenGL ES renderer, the browser's, sends
+        // the whole of a streaming texture for every part of it updated, and
+        // the bar's figures alone update several parts a frame.
         hud_large_texture_ = SDL_CreateTexture(
-            sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, width, height
+            sdl_.renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, width, height
         );
         if (hud_large_texture_ == nullptr ||
             !SDL_SetTextureScaleMode(hud_large_texture_, SDL_SCALEMODE_LINEAR) ||
@@ -2963,8 +3109,9 @@ void Runtime::present_hd_minimap() {
                          now - hd_minimap_fogged_ns_ >= fog_interval_ns;
     if (fog_due)
         hd_minimap_fogged_ns_ = now;
+    // Shots cross the map in a second or two, so every other tick is drawn.
     const std::array<uint64_t, 7> shown{
-        match_->simulation().tick / 3U,
+        match_->simulation().tick / 2U,
         pair(game.radar_view_rect.x1, game.radar_view_rect.y1),
         pair(game.radar_view_rect.x2, game.radar_view_rect.y2),
         pair(game.radar_offset_x, game.radar_offset_y),
@@ -3136,6 +3283,7 @@ void Runtime::present_hd_minimap() {
         uint16_t in_a{};  // 0..256
         uint8_t hi{};     // 0 or 34
     };
+
     const auto build_blip_stamp = [](double radius) {
         std::vector<BlipTap> taps;
         const double outer = radius + 1.15;
@@ -3171,52 +3319,47 @@ void Runtime::present_hd_minimap() {
     static const std::vector<BlipTap> kNormalBlipStamp = build_blip_stamp(2.5);
     static const std::vector<BlipTap> kMajorBlipStamp = build_blip_stamp(3.2);
 
-    const auto draw_aa_blip = [&](double cx,
-                                  double cy,
-                                  bool major,
-                                  uint8_t r,
-                                  uint8_t g,
-                                  uint8_t b,
-                                  bool hovered) {
-        const int ix = static_cast<int>(std::floor(cx));
-        const int iy = static_cast<int>(std::floor(cy));
-        const int w_i = static_cast<int>(hd_w);
-        const int h_i = static_cast<int>(hd_h);
-        const auto& stamp = major ? kMajorBlipStamp : kNormalBlipStamp;
-        uint8_t* const rgb = hd_minimap_rgb_.data();
-        for (const BlipTap& tap : stamp) {
-            const int px = ix + tap.dx;
-            const int py = iy + tap.dy;
-            if (static_cast<unsigned>(px) >= static_cast<unsigned>(w_i) ||
-                static_cast<unsigned>(py) >= static_cast<unsigned>(h_i))
-                continue;
-            const std::size_t off =
-                (static_cast<std::size_t>(py) * hd_w + static_cast<std::size_t>(px)) * 3U;
-            uint32_t dr = rgb[off + 0];
-            uint32_t dg = rgb[off + 1];
-            uint32_t db = rgb[off + 2];
-            if (tap.out_a != 0U) {
-                const uint32_t inv = 256U - tap.out_a;
-                dr = (dr * inv + 10U * tap.out_a + 128U) >> 8U;
-                dg = (dg * inv + 13U * tap.out_a + 128U) >> 8U;
-                db = (db * inv + 16U * tap.out_a + 128U) >> 8U;
+    const auto draw_aa_blip =
+        [&](double cx, double cy, bool major, uint8_t r, uint8_t g, uint8_t b, bool hovered) {
+            const int ix = static_cast<int>(std::floor(cx));
+            const int iy = static_cast<int>(std::floor(cy));
+            const int w_i = static_cast<int>(hd_w);
+            const int h_i = static_cast<int>(hd_h);
+            const auto& stamp = major ? kMajorBlipStamp : kNormalBlipStamp;
+            uint8_t* const rgb = hd_minimap_rgb_.data();
+            for (const BlipTap& tap : stamp) {
+                const int px = ix + tap.dx;
+                const int py = iy + tap.dy;
+                if (static_cast<unsigned>(px) >= static_cast<unsigned>(w_i) ||
+                    static_cast<unsigned>(py) >= static_cast<unsigned>(h_i))
+                    continue;
+                const std::size_t off =
+                    (static_cast<std::size_t>(py) * hd_w + static_cast<std::size_t>(px)) * 3U;
+                uint32_t dr = rgb[off + 0];
+                uint32_t dg = rgb[off + 1];
+                uint32_t db = rgb[off + 2];
+                if (tap.out_a != 0U) {
+                    const uint32_t inv = 256U - tap.out_a;
+                    dr = (dr * inv + 10U * tap.out_a + 128U) >> 8U;
+                    dg = (dg * inv + 13U * tap.out_a + 128U) >> 8U;
+                    db = (db * inv + 16U * tap.out_a + 128U) >> 8U;
+                }
+                if (tap.in_a != 0U) {
+                    const uint32_t inv = 256U - tap.in_a;
+                    const uint32_t sr = std::min<uint32_t>(255U, static_cast<uint32_t>(r) + tap.hi);
+                    const uint32_t sg = std::min<uint32_t>(255U, static_cast<uint32_t>(g) + tap.hi);
+                    const uint32_t sb = std::min<uint32_t>(255U, static_cast<uint32_t>(b) + tap.hi);
+                    dr = (dr * inv + sr * tap.in_a + 128U) >> 8U;
+                    dg = (dg * inv + sg * tap.in_a + 128U) >> 8U;
+                    db = (db * inv + sb * tap.in_a + 128U) >> 8U;
+                }
+                rgb[off + 0] = static_cast<uint8_t>(dr);
+                rgb[off + 1] = static_cast<uint8_t>(dg);
+                rgb[off + 2] = static_cast<uint8_t>(db);
             }
-            if (tap.in_a != 0U) {
-                const uint32_t inv = 256U - tap.in_a;
-                const uint32_t sr = std::min<uint32_t>(255U, static_cast<uint32_t>(r) + tap.hi);
-                const uint32_t sg = std::min<uint32_t>(255U, static_cast<uint32_t>(g) + tap.hi);
-                const uint32_t sb = std::min<uint32_t>(255U, static_cast<uint32_t>(b) + tap.hi);
-                dr = (dr * inv + sr * tap.in_a + 128U) >> 8U;
-                dg = (dg * inv + sg * tap.in_a + 128U) >> 8U;
-                db = (db * inv + sb * tap.in_a + 128U) >> 8U;
-            }
-            rgb[off + 0] = static_cast<uint8_t>(dr);
-            rgb[off + 1] = static_cast<uint8_t>(dg);
-            rgb[off + 2] = static_cast<uint8_t>(db);
-        }
-        if (hovered)
-            draw_aa_ring(cx, cy, (major ? 3.2 : 2.5) + 2.6, 255.0, 248.0, 196.0, false, false);
-    };
+            if (hovered)
+                draw_aa_ring(cx, cy, (major ? 3.2 : 2.5) + 2.6, 255.0, 248.0, 196.0, false, false);
+        };
 
     const auto unit_hd_x = [&](const oa::FixedVec3& pos) {
         const double wx =
@@ -3315,7 +3458,46 @@ void Runtime::present_hd_minimap() {
         );
     }
 
-    // 4. Crisp golden-yellow camera viewport rectangle with corner brackets.
+    // 4. Shots over the blips: a bright dot for each, and for a nuclear
+    // missile or an interceptor its owner's colour in a light ring.
+    if (redraw) {
+        const auto mark = palette_rgb(
+            oa::present::world_renderer::game_ui_color(
+                game, oa::present::world_renderer::ui_color_radar_marks
+            )
+        );
+        auto draw_shot = [&](const oa::Projectile& shot, bool icon) {
+            const double cx = unit_hd_x(shot.position);
+            const double cy = unit_hd_y(shot.position);
+            if (icon) {
+                const auto ink =
+                    shot.owner_index < OA_PLAYER_COUNT ? player_inks[shot.owner_index] : mark;
+                draw_aa_blip(cx, cy, true, ink[0], ink[1], ink[2], false);
+                draw_aa_ring(cx, cy, 5.2, 255.0, 248.0, 196.0, false, false);
+                return;
+            }
+            // Two pixels a side, the size of the first game's dot here, on a
+            // dark edge that keeps it in sight over snow and sand.
+            const int left = static_cast<int>(std::floor(cx));
+            const int top = static_cast<int>(std::floor(cy));
+            for (int dy = -1; dy < 3; ++dy)
+                for (int dx = -1; dx < 3; ++dx)
+                    blend_px(left + dx, top + dy, 8.0, 10.0, 12.0, 0.6);
+            for (int dy = 0; dy < 2; ++dy)
+                for (int dx = 0; dx < 2; ++dx)
+                    blend_px(left + dx, top + dy, mark[0], mark[1], mark[2], 1.0);
+        };
+        oa::present::world_renderer::radar_each_shot(
+            world,
+            radar_contact_host(),
+            [](void* user, const oa::Projectile& shot, bool icon) {
+                (*static_cast<decltype(draw_shot)*>(user))(shot, icon);
+            },
+            &draw_shot
+        );
+    }
+
+    // 5. Crisp golden-yellow camera viewport rectangle with corner brackets.
     const int off_x = game.radar_offset_x;
     const int off_y = game.radar_offset_y;
     const int vx0 =
@@ -3359,7 +3541,7 @@ void Runtime::present_hd_minimap() {
         }
     }
 
-    // 5. Upload & present over the minimap well with a clean dark brushed-steel recess.
+    // 6. Upload & present over the minimap well with a clean dark brushed-steel recess.
     float tex_w = 0.0F;
     float tex_h = 0.0F;
     if (hd_minimap_texture_ != nullptr &&
@@ -3434,6 +3616,7 @@ void Runtime::present_large_frame(const SDL_FRect& picture) {
     // when it is not the drawing of the frame before.
     const uint64_t mark = renderer::draw_list_mark(menu_drawing_);
     if (!large_frame_mark_ || *large_frame_mark_ != mark) {
+        trim_large_art();
         renderer::replay_small(menu_drawing_, large_frame_check_);
         // Larger pictures read for this frame stay alive until it is drawn:
         // the kept ones are dropped only between two reads, so each is

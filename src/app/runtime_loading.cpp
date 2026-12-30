@@ -394,7 +394,8 @@ void Runtime::draw_loading_screen() {
             false
         );
         if (noted)
-            lettering.push_back(drawn_words(before, target, kLoadLabelX, bar_y[i], loading_palette_)
+            lettering.push_back(
+                drawn_words(before, target, kLoadLabelX, bar_y[i], loading_palette_)
             );
         const oa::Rect32 chip{
             kLoadChipLeft, bar_y[i], kLoadChipLeft + (percent * 7) / 2, bar_y[i] + kLoadChipHeight
@@ -579,6 +580,7 @@ void Runtime::enter_match_view() {
         append_gaf_file(match_fx_, "anims/FX.GAF");
     if (match_fog_.sequences.empty())
         append_gaf_file(match_fog_, "anims/FOG.GAF");
+    read_build_pictures();
     load_side_hud();
     load_match_chrome();
     screen_ = Screen::match;
