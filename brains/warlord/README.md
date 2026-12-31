@@ -167,6 +167,14 @@ On Hard, since 4.9:
 - A Big Bertha or Intimidator is built where its shells reach the enemy's base.
   The missile silo waits for it. An Annihilator or Doomsday Machine needs a
   finished fusion plant.
+- With metal in store there are up to four vehicle plants of the first level, and
+  an advanced factory between the third and the fourth. Once there is fusion and
+  the income carries it, up to three advanced vehicle plants.
+- The price of a soldier counts for less as the income grows, so later waves are
+  of heavier units. After the third, a wave is at least half its full size.
+- What no longer fits goes to the sides of the base and behind it, never ahead.
+- Which factories are of use is settled in the first seconds. Asked later, from
+  a base that is built over, the answer was none.
 - Second-level builders stay behind the front line. Beside the one that repairs
   and picks up scrap, one other builder at a time goes to the front.
 
