@@ -157,6 +157,27 @@ the game starts. `Runtime::resolve_brain_seats` then seats it for Hard
 computers (`with_hard_brain` in `src/app/brain_seats.cpp`). Choosing another
 brain for a seat, or making another brain the default, takes precedence.
 
+On Hard, since 4.9:
+
+- Builders do not stand by factories. One with nothing on its list picks up
+  scrap, adds a factory, converters or power out of spare metal, or joins a
+  building going up; up to four go to a fusion plant, a long gun or a beam gun.
+- With the store full, advanced factories come sooner, and room for factories
+  is looked for further out.
+- A Big Bertha or Intimidator is built where its shells reach the enemy's base.
+  The missile silo waits for it. An Annihilator or Doomsday Machine needs a
+  finished fusion plant.
+- With metal in store there are up to four vehicle plants of the first level, and
+  an advanced factory between the third and the fourth. Once there is fusion and
+  the income carries it, up to three advanced vehicle plants.
+- The price of a soldier counts for less as the income grows, so later waves are
+  of heavier units. After the third, a wave is at least half its full size.
+- What no longer fits goes to the sides of the base and behind it, never ahead.
+- Which factories are of use is settled in the first seconds. Asked later, from
+  a base that is built over, the answer was none.
+- Second-level builders stay behind the front line. Beside the one that repairs
+  and picks up scrap, one other builder at a time goes to the front.
+
 ## Ideas from other players' AIs
 
 The converter rule (off when energy runs low, on above 90%) and
