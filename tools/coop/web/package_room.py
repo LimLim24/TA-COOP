@@ -16,7 +16,14 @@ import large_art
 import updates
 
 # The window and what starts the game's server: never tests or checks.
-RUNTIME = ("room.py", "room_window.py", "game_look.py", "large_art.py", "README.md")
+RUNTIME = (
+    "room.py",
+    "room_window.py",
+    "open_game.py",
+    "game_look.py",
+    "large_art.py",
+    "README.md",
+)
 
 # The engine app's build (engine-app/build.sh) and the page files its build
 # copies beside them, where engine-app/serve.py serves them.
@@ -107,8 +114,8 @@ your Total Annihilation game files and click Start the server.
 The window shows a link and a password. Give both to the people you are
 playing with: they open the link in Chrome or Edge 137 or newer (not
 Firefox or Safari), type the password, and play from this computer in their
-own browser. Play on this computer opens the game for you, already signed
-in.
+own browser. Play on this computer opens the game for you in Chrome or
+Edge, whichever browser is your default, already signed in.
 
 On the game's page: Play alone is the game's own menu, with skirmish and
 the campaigns. Host a multiplayer game opens the battle room; the others

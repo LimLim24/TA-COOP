@@ -40,6 +40,7 @@ from tkinter import messagebox
 import queue
 
 import game_look
+import open_game
 
 # Dark steel, pale blue lettering and one bright colour for what to press.
 PAGE = "#05070a"
@@ -215,7 +216,7 @@ class RoomWindow:
             state = "Server running"
             room = self.room
             buttons = [
-                ("PLAY HERE", "raised", lambda: webbrowser.open(room["open"])),
+                ("PLAY HERE", "raised", lambda: open_game.open_game(room["open"])),
                 ("STOP SERVER", "green", self.close),
             ]
             clicks = [None] + [
@@ -595,7 +596,7 @@ class RoomWindow:
             self.note = RUNNING_NOTE if "Password" in rows else room.get("note", "")
             self._paint()
             self.root.after(1000, self._watch)
-            webbrowser.open(room["open"])
+            open_game.open_game(room["open"])
             return
         self._clear()
         self._status("Server running", CYAN)
@@ -615,11 +616,11 @@ class RoomWindow:
         self._button(
             row,
             "Play on this computer",
-            lambda: webbrowser.open(room["open"]),
+            lambda: open_game.open_game(room["open"]),
             main=True,
         ).pack(side="left", fill="x", expand=True, padx=(0, self.px(10)))
         self.root.after(1000, self._watch)
-        webbrowser.open(room["open"])
+        open_game.open_game(room["open"])
 
     def _copy(self, button, value):
         self.root.clipboard_clear()
@@ -803,7 +804,7 @@ def main():
         ):
             window._say(line)
     elif screen == "running":
-        webbrowser.open = lambda address: None
+        open_game.open_game = lambda address: None
         window.show_running(
             dict(
                 rows=[

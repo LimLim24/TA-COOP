@@ -13,6 +13,9 @@ It takes the extracted ZIP and the single EXE:
    held open, as the EXE holds its own, then puts the new program in its
    place and starts it.
 
+4. The game's address is opened in Chrome or Edge, by the package's own
+   Python, whichever browser is the default (open_game.py).
+
 The game itself is not played here: its build takes longer than this job
 may. Every wait has a limit. Screenshots go to the output folder.
 """
@@ -28,6 +31,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 
@@ -186,6 +190,52 @@ def check_cmd(package, out):
         kill_tree(started.pid)
 
 
+def check_browser(package):
+    """A page asked for by open_game.py arrives, whole address and all, from Chrome or Edge."""
+    import http.server
+
+    asked = []
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append((self.path, self.headers.get("User-Agent") or ""))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    folder = package / "tools" / "coop" / "web"
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        address = f"http://127.0.0.1:{server.server_address[1]}/?k=key"
+        found = subprocess.run(
+            [
+                str(package / "python" / "python.exe"),
+                "-E",
+                "-s",
+                "-B",
+                "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); import open_game;"
+                " print(open_game.find_browser()); open_game.open_game(sys.argv[2])",
+                str(folder),
+                address,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=STEP,
+        )
+        print("open_game.py found", found.stdout.strip(), found.stderr, flush=True)
+        assert found.returncode == 0, found.stderr
+        assert Path(found.stdout.strip()).name.lower() in ("chrome.exe", "msedge.exe")
+        end = time.monotonic() + STEP
+        while time.monotonic() < end and not any(p == "/?k=key" for p, _ in asked):
+            time.sleep(0.25)
+        server.shutdown()
+    assert any(p == "/?k=key" and "Chrome/" in agent for p, agent in asked), asked
+    print("The game's address opened in", asked[0][1], flush=True)
+
+
 def check_exe(exe, archive, out):
     """The single EXE: the ZIP's files, unpacked for the session and removed after."""
     import psutil
@@ -293,6 +343,7 @@ def run(opts):
         check_swap()
     if "cmd" in steps:
         check_cmd(package, out)
+        check_browser(package)
     if "exe" in steps:
         check_exe(opts.exe.resolve(), opts.zip.resolve(), out)
     print("Windows room checks passed:", ", ".join(steps), flush=True)
